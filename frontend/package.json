@@ -1,0 +1,68 @@
+{
+  "name": "frontend",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "codegen": "graphql-codegen --config codegen.ts",
+    "codegen:contract": "GRAPHQL_SCHEMA=./schema.graphql graphql-codegen --config codegen.ts"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.9.0",
+    "@hookform/resolvers": "^7.0.12",
+    "@tanstack/react-query": "^5.108.5",
+    "@tanstack/react-table": "^9.3.1",
+    "@templatical/editor": "~0.64",
+    "@templatical/import-html": "~0.64",
+    "@templatical/quality": "~0.64",
+    "@templatical/renderer": "~0.64",
+    "class-variance-authority": "^0.7.1",
+    "cmdk": "^1.1.1",
+    "cn": "^0.5.2",
+    "date-fns": "^4.4.0",
+    "graphql": "^16",
+    "graphql-request": "^7.4.0",
+    "graphql-ws": "^6.4.3",
+    "input-otp": "^1.5.0",
+    "lucide-react": "^1.88.0",
+    "next": "16.5.0",
+    "next-themes": "^0.4.6",
+    "react": "19.3.1",
+    "react-day-picker": "^10.0.2",
+    "react-dom": "19.3.1",
+    "react-hook-form": "^7.92.0",
+    "recharts": "3.8.0",
+    "server-only": "^0.0.1",
+    "shadcn": "^4.24.1",
+    "tw-animate-css": "^1.4.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@graphql-codegen/cli": "^8.0.0",
+    "@graphql-codegen/typescript": "^7.0.1",
+    "@graphql-codegen/typescript-graphql-request": "^8.0.2",
+    "@graphql-codegen/typescript-operations": "^7.0.3",
+    "@parcel/watcher": "^2.6.0",
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.0",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5"
+  },
+  "packageManager": "bun@1.4.5",
+  "ignoreScripts": [
+    "sharp",
+    "unrs-resolver"
+  ],
+  "trustedDependencies": [
+    "sharp",
+    "unrs-resolver"
+  ]
+}
