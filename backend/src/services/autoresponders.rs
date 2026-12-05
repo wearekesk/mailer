@@ -1,245 +1,104 @@
-//! Autoresponders service.
+//! Autoresponders (drip sequences attached to a list) and their emails.
+//!
+//! Every public operation takes the calling [`Actor`]; ownership goes
+//! through [`authz`] and the sub-user area is [`Area::Lists`].
+//!
+//! Storage: `ares.type` 0 = relative to the subscribe date, 1 = relative to
+//! a DATE custom field (`ares.custom_field`). An email's delay is the legacy
+//! `time_condition` string (`"3 days"`, empty = immediately).
+
+use std::collections::HashMap;
+use std::path::Path;
 
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    QueryOrder,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
+    EntityTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
 
-use crate::database::entities::{ares, ares_emails, lists};
+use crate::auth::{Actor, Area};
+use crate::database::entities::{
+    ares, ares_email_sends, ares_emails, links, lists, seg, tracking_events,
+};
+use crate::services::attachments::{self, Owner, StoredAttachment};
+use crate::services::authz;
+use crate::services::campaigns::{EmailContent, ids_csv, is_valid_email, parse_ids};
+use crate::services::pagination::{Page, PageRequest};
 use crate::utils::errors::{AppError, AppResult};
 
-pub async fn list_for_brand(db: &DatabaseConnection, brand_id: i32) -> AppResult<Vec<ares::Model>> {
-    // ares is keyed by list, lists are keyed by app — join via list ids.
-    let list_ids: Vec<i32> = lists::Entity::find()
-        .filter(lists::Column::App.eq(brand_id))
-        .all(db)
-        .await?
-        .into_iter()
-        .map(|l| l.id)
-        .collect();
-    if list_ids.is_empty() {
-        return Ok(Vec::new());
+// ── Types ───────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AresType {
+    Signup,
+    CustomFieldDate,
+}
+
+impl AresType {
+    pub fn of(a: &ares::Model) -> Self {
+        if a.r#type.unwrap_or(0) == 1 {
+            Self::CustomFieldDate
+        } else {
+            Self::Signup
+        }
     }
-    Ok(ares::Entity::find()
-        .filter(ares::Column::List.is_in(list_ids))
-        .order_by_asc(ares::Column::Id)
-        .all(db)
-        .await?)
+
+    fn code(self) -> i32 {
+        match self {
+            Self::Signup => 0,
+            Self::CustomFieldDate => 1,
+        }
+    }
 }
 
-/// Every autoresponder attached to a single list.
-pub async fn list_for_list(db: &DatabaseConnection, list_id: i32) -> AppResult<Vec<ares::Model>> {
-    Ok(ares::Entity::find()
-        .filter(ares::Column::List.eq(list_id))
-        .order_by_asc(ares::Column::Id)
-        .all(db)
-        .await?)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DelayUnit {
+    Minutes,
+    Hours,
+    Days,
+    Weeks,
+    Months,
 }
 
-pub async fn find(db: &DatabaseConnection, id: i32) -> AppResult<Option<ares::Model>> {
-    Ok(ares::Entity::find_by_id(id).one(db).await?)
+impl DelayUnit {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Minutes => "minutes",
+            Self::Hours => "hours",
+            Self::Days => "days",
+            Self::Weeks => "weeks",
+            Self::Months => "months",
+        }
+    }
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct AutoresponderInput {
-    pub name: String,
-    pub list_id: i32,
-    pub kind: i32, // 0 = signup, 1 = custom field date
-    pub custom_field: Option<String>,
+/// Encode a delay as the legacy `time_condition` string.
+pub fn format_delay(amount: i32, unit: DelayUnit) -> String {
+    if amount <= 0 {
+        String::new()
+    } else {
+        format!("{amount} {}", unit.word())
+    }
 }
 
-pub async fn create(db: &DatabaseConnection, input: AutoresponderInput) -> AppResult<i32> {
-    let active = ares::ActiveModel {
-        name: Set(Some(input.name)),
-        list: Set(Some(input.list_id)),
-        r#type: Set(Some(input.kind)),
-        custom_field: Set(input.custom_field),
-        ..Default::default()
+/// Decode `time_condition` into `(amount, unit)`. Unknown → immediately.
+pub fn parse_delay(raw: &str) -> (i32, DelayUnit) {
+    let lower = raw.trim().to_ascii_lowercase();
+    let mut parts = lower.split_whitespace();
+    let Some(n) = parts.next().and_then(|n| n.parse::<i32>().ok()) else {
+        return (0, DelayUnit::Days);
     };
-    Ok(active.insert(db).await?.id)
-}
-
-pub async fn update_title(db: &DatabaseConnection, id: i32, name: &str) -> AppResult<()> {
-    let row = ares::Entity::find_by_id(id)
-        .one(db)
-        .await?
-        .ok_or_else(|| AppError::NotFound(format!("autoresponder {id}")))?;
-    let mut active: ares::ActiveModel = row.into();
-    active.name = Set(Some(name.to_string()));
-    active.update(db).await?;
-    Ok(())
-}
-
-pub async fn delete(db: &DatabaseConnection, id: i32) -> AppResult<()> {
-    ares_emails::Entity::delete_many()
-        .filter(ares_emails::Column::AresId.eq(id))
-        .exec(db)
-        .await?;
-    ares::Entity::delete_by_id(id).exec(db).await?;
-    Ok(())
-}
-
-// ── Emails inside an autoresponder ──────────────────────────────────────────
-
-pub async fn list_emails(
-    db: &DatabaseConnection,
-    autoresponder_id: i32,
-) -> AppResult<Vec<ares_emails::Model>> {
-    Ok(ares_emails::Entity::find()
-        .filter(ares_emails::Column::AresId.eq(autoresponder_id))
-        .order_by_asc(ares_emails::Column::Id)
-        .all(db)
-        .await?)
-}
-
-pub async fn find_email(db: &DatabaseConnection, id: i32) -> AppResult<Option<ares_emails::Model>> {
-    Ok(ares_emails::Entity::find_by_id(id).one(db).await?)
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct AutoresponderEmailInput {
-    pub ares_id: i32,
-    pub title: String,
-    pub from_name: Option<String>,
-    pub from_email: Option<String>,
-    pub reply_to: Option<String>,
-    pub plain_text: Option<String>,
-    pub html_text: Option<String>,
-    pub time_condition: Option<String>,
-    pub timezone: Option<String>,
-    pub opens_tracking: bool,
-    pub links_tracking: bool,
-    /// CSV of segment ids — only subscribers in at least one of these
-    /// segments receive the email. Empty = no include filter.
-    pub segs: Option<String>,
-    /// CSV of segment ids — anyone in any of these segments is skipped.
-    pub segs_excl: Option<String>,
-}
-
-/// Create a new autoresponder email row, disabled by default so the AR
-/// owner can review the body before turning it on.
-pub async fn create_email(
-    db: &DatabaseConnection,
-    input: AutoresponderEmailInput,
-) -> AppResult<i32> {
-    let now = chrono::Utc::now().timestamp();
-    let active = ares_emails::ActiveModel {
-        ares_id: Set(Some(input.ares_id)),
-        title: Set(Some(input.title)),
-        from_name: Set(input.from_name),
-        from_email: Set(input.from_email),
-        reply_to: Set(input.reply_to),
-        plain_text: Set(input.plain_text),
-        html_text: Set(input.html_text),
-        time_condition: Set(input.time_condition),
-        timezone: Set(input.timezone),
-        opens_tracking: Set(Some(if input.opens_tracking { 1 } else { 0 })),
-        links_tracking: Set(Some(if input.links_tracking { 1 } else { 0 })),
-        segs: Set(input.segs),
-        segs_excl: Set(input.segs_excl),
-        enabled: Set(Some(0)),
-        created: Set(Some(now)),
-        wysiwyg: Set(Some(1)),
-        ..Default::default()
+    let unit = match parts.next().unwrap_or("days").trim_end_matches('s') {
+        "minute" | "min" => DelayUnit::Minutes,
+        "hour" | "hr" => DelayUnit::Hours,
+        "week" => DelayUnit::Weeks,
+        "month" => DelayUnit::Months,
+        _ => DelayUnit::Days,
     };
-    Ok(active.insert(db).await?.id)
+    (n.max(0), unit)
 }
 
-/// Update body, subject, schedule, and tracking flags for an existing
-/// autoresponder email.
-pub async fn update_email(
-    db: &DatabaseConnection,
-    id: i32,
-    input: AutoresponderEmailInput,
-) -> AppResult<()> {
-    let row = ares_emails::Entity::find_by_id(id)
-        .one(db)
-        .await?
-        .ok_or_else(|| AppError::NotFound(format!("autoresponder email {id}")))?;
-    let mut active: ares_emails::ActiveModel = row.into();
-    active.title = Set(Some(input.title));
-    active.from_name = Set(input.from_name);
-    active.from_email = Set(input.from_email);
-    active.reply_to = Set(input.reply_to);
-    active.plain_text = Set(input.plain_text);
-    active.html_text = Set(input.html_text);
-    active.time_condition = Set(input.time_condition);
-    active.timezone = Set(input.timezone);
-    active.opens_tracking = Set(Some(if input.opens_tracking { 1 } else { 0 }));
-    active.links_tracking = Set(Some(if input.links_tracking { 1 } else { 0 }));
-    active.segs = Set(input.segs);
-    active.segs_excl = Set(input.segs_excl);
-    active.update(db).await?;
-    Ok(())
-}
-
-/// Toggle the `enabled` flag on an autoresponder email; returns the new
-/// state.
-pub async fn toggle_email(db: &DatabaseConnection, id: i32) -> AppResult<bool> {
-    let row = ares_emails::Entity::find_by_id(id)
-        .one(db)
-        .await?
-        .ok_or_else(|| AppError::NotFound(format!("autoresponder email {id}")))?;
-    let new_value: i16 = if row.enabled.unwrap_or(0) == 1 { 0 } else { 1 };
-    let mut active: ares_emails::ActiveModel = row.into();
-    active.enabled = Set(Some(new_value));
-    active.update(db).await?;
-    Ok(new_value == 1)
-}
-
-pub async fn delete_email(db: &DatabaseConnection, id: i32) -> AppResult<()> {
-    ares_emails::Entity::delete_by_id(id).exec(db).await?;
-    Ok(())
-}
-
-/// Clone an autoresponder email, returning the new id. The clone keeps
-/// the same body / schedule / tracking flags but resets `recipients` and
-/// `opens` and starts disabled, so the AR owner can review the copy
-/// before enabling it.
-pub async fn duplicate_email(db: &DatabaseConnection, id: i32) -> AppResult<i32> {
-    let row = ares_emails::Entity::find_by_id(id)
-        .one(db)
-        .await?
-        .ok_or_else(|| AppError::NotFound(format!("autoresponder email {id}")))?;
-    let now = chrono::Utc::now().timestamp();
-    let cloned = ares_emails::ActiveModel {
-        ares_id: Set(row.ares_id),
-        from_name: Set(row.from_name),
-        from_email: Set(row.from_email),
-        reply_to: Set(row.reply_to),
-        title: Set(row.title.map(|t| format!("{t} (copy)"))),
-        plain_text: Set(row.plain_text),
-        html_text: Set(row.html_text),
-        query_string: Set(row.query_string),
-        time_condition: Set(row.time_condition),
-        timezone: Set(row.timezone),
-        created: Set(Some(now)),
-        recipients: Set(Some(0)),
-        opens: Set(None),
-        wysiwyg: Set(row.wysiwyg),
-        opens_tracking: Set(row.opens_tracking),
-        links_tracking: Set(row.links_tracking),
-        enabled: Set(Some(0)),
-        segs: Set(row.segs),
-        segs_excl: Set(row.segs_excl),
-        ..Default::default()
-    };
-    Ok(cloned.insert(db).await?.id)
-}
-
-/// Every enabled autoresponder email across the install. Scheduler walks
-/// these once per tick.
-pub async fn enabled_emails(db: &DatabaseConnection) -> AppResult<Vec<ares_emails::Model>> {
-    Ok(ares_emails::Entity::find()
-        .filter(ares_emails::Column::Enabled.eq(1i16))
-        .order_by_asc(ares_emails::Column::Id)
-        .all(db)
-        .await?)
-}
-
-/// Parse `time_condition` strings like `"3 days"`, `"2 hour"`, `"30 minutes"`,
-/// `"1 week"`. Returns the offset in seconds, or `None` if the string is
-/// unparseable. Empty string parses to 0 (send immediately on signup).
+/// Offset in seconds for `time_condition` (`None` if unparseable).
+/// Empty string = 0 (immediately).
 pub fn parse_time_condition(raw: &str) -> Option<i64> {
     let lower = raw.trim().to_ascii_lowercase();
     if lower.is_empty() {
@@ -261,6 +120,572 @@ pub fn parse_time_condition(raw: &str) -> Option<i64> {
     Some(n * secs)
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct CreateAutoresponder {
+    pub list_id: i32,
+    pub name: String,
+    pub kind: Option<AresType>,
+    pub custom_field: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct EmailInput {
+    pub subject: String,
+    pub from_name: Option<String>,
+    pub from_email: Option<String>,
+    pub reply_to: Option<String>,
+    pub delay_amount: i32,
+    pub delay_unit: DelayUnit,
+    pub timezone: Option<String>,
+    pub track_opens: bool,
+    pub track_clicks: bool,
+    /// `None` leaves the segments unchanged.
+    pub segment_ids: Option<Vec<i32>>,
+    pub excluded_segment_ids: Option<Vec<i32>>,
+    pub content: Option<EmailContent>,
+}
+
+fn name_field(field: &str, v: &str, max: usize) -> AppResult<String> {
+    let v = v.trim();
+    if v.is_empty() {
+        return Err(AppError::validation(field, "This field is required"));
+    }
+    if v.chars().count() > max {
+        return Err(AppError::validation(
+            field,
+            format!("Must be at most {max} characters"),
+        ));
+    }
+    Ok(v.to_string())
+}
+
+fn opt_email(field: &str, v: Option<String>) -> AppResult<Option<String>> {
+    match v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        Some(e) if !is_valid_email(&e) => {
+            Err(AppError::validation(field, "Enter a valid email address"))
+        }
+        other => Ok(other),
+    }
+}
+
+// ── Autoresponders ──────────────────────────────────────────────────────────
+
+/// Autoresponders of every list in a brand.
+pub async fn list_for_brand<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    brand_id: i32,
+    page: PageRequest,
+) -> AppResult<Page<ares::Model>> {
+    use sea_orm::sea_query::{Expr, ExprTrait, Query};
+    actor.require(Area::Lists)?;
+    authz::brand(db, actor, brand_id).await?;
+    let select = ares::Entity::find()
+        .filter(
+            Expr::col(ares::Column::List).in_subquery(
+                Query::select()
+                    .column(lists::Column::Id)
+                    .from(lists::Entity)
+                    .and_where(Expr::col(lists::Column::App).eq(brand_id))
+                    .to_owned(),
+            ),
+        )
+        .order_by_asc(ares::Column::Id);
+    crate::services::pagination::fetch(db, select, page).await
+}
+
+/// Autoresponders of one list.
+pub async fn list_for_list<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    list_id: i32,
+    page: PageRequest,
+) -> AppResult<Page<ares::Model>> {
+    actor.require(Area::Lists)?;
+    authz::list(db, actor, list_id).await?;
+    let select = ares::Entity::find()
+        .filter(ares::Column::List.eq(list_id))
+        .order_by_asc(ares::Column::Id);
+    crate::services::pagination::fetch(db, select, page).await
+}
+
+pub async fn get<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+) -> AppResult<(ares::Model, lists::Model)> {
+    actor.require(Area::Lists)?;
+    authz::autoresponder(db, actor, id).await
+}
+
+fn check_custom_field(list: &lists::Model, name: &str) -> AppResult<String> {
+    use crate::services::lists::{CustomFieldType, parse_custom_fields};
+    let fields = parse_custom_fields(list.custom_fields.as_deref().unwrap_or(""));
+    match fields
+        .iter()
+        .find(|f| f.name.eq_ignore_ascii_case(name.trim()))
+    {
+        Some(f) if f.kind == CustomFieldType::Date => Ok(f.name.clone()),
+        Some(_) => Err(AppError::validation(
+            "customField",
+            "The custom field must be a DATE field",
+        )),
+        None => Err(AppError::validation("customField", "Unknown custom field")),
+    }
+}
+
+pub async fn create<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    input: CreateAutoresponder,
+) -> AppResult<ares::Model> {
+    actor.require(Area::Lists)?;
+    let list = authz::list(db, actor, input.list_id).await?;
+    let name = name_field("name", &input.name, 100)?;
+    let kind = input.kind.unwrap_or(AresType::Signup);
+    let custom_field = match kind {
+        AresType::Signup => None,
+        AresType::CustomFieldDate => {
+            let f = input
+                .custom_field
+                .filter(|f| !f.trim().is_empty())
+                .ok_or_else(|| AppError::validation("customField", "Choose a DATE custom field"))?;
+            Some(check_custom_field(&list, &f)?)
+        }
+    };
+    Ok(ares::ActiveModel {
+        name: Set(Some(name)),
+        list: Set(Some(list.id)),
+        r#type: Set(Some(kind.code())),
+        custom_field: Set(custom_field),
+        ..Default::default()
+    }
+    .insert(db)
+    .await?)
+}
+
+pub async fn rename<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+    name: &str,
+) -> AppResult<ares::Model> {
+    actor.require(Area::Lists)?;
+    let (row, _) = authz::autoresponder(db, actor, id).await?;
+    let mut a: ares::ActiveModel = row.into();
+    a.name = Set(Some(name_field("name", name, 100)?));
+    Ok(a.update(db).await?)
+}
+
+/// Delete rows belonging to the given emails (links, events, send log).
+async fn delete_email_rows<C: ConnectionTrait>(db: &C, ids: &[i32]) -> AppResult<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    links::Entity::delete_many()
+        .filter(links::Column::AresEmailsId.is_in(ids.iter().copied()))
+        .exec(db)
+        .await?;
+    tracking_events::Entity::delete_many()
+        .filter(tracking_events::Column::AresEmailId.is_in(ids.iter().copied()))
+        .exec(db)
+        .await?;
+    ares_email_sends::Entity::delete_many()
+        .filter(ares_email_sends::Column::AresEmailId.is_in(ids.iter().copied()))
+        .exec(db)
+        .await?;
+    ares_emails::Entity::delete_many()
+        .filter(ares_emails::Column::Id.is_in(ids.iter().copied()))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+/// Delete an autoresponder with all its emails (one transaction).
+pub async fn delete(
+    db: &DatabaseConnection,
+    actor: &Actor,
+    uploads: &Path,
+    id: i32,
+) -> AppResult<()> {
+    actor.require(Area::Lists)?;
+    authz::autoresponder(db, actor, id).await?;
+    let email_ids: Vec<i32> = ares_emails::Entity::find()
+        .filter(ares_emails::Column::AresId.eq(id))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
+    let txn = db.begin().await?;
+    delete_email_rows(&txn, &email_ids).await?;
+    ares::Entity::delete_by_id(id).exec(&txn).await?;
+    txn.commit().await?;
+    for eid in email_ids {
+        attachments::delete_all(uploads, Owner::AresEmail(eid)).await;
+    }
+    Ok(())
+}
+
+// ── Emails ──────────────────────────────────────────────────────────────────
+
+/// Delay of an email in seconds (sort key).
+pub fn delay_secs(e: &ares_emails::Model) -> i64 {
+    parse_time_condition(e.time_condition.as_deref().unwrap_or("")).unwrap_or(0)
+}
+
+/// Emails of an autoresponder, ordered by delay.
+pub async fn list_emails<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    ares_id: i32,
+    page: PageRequest,
+) -> AppResult<Page<ares_emails::Model>> {
+    actor.require(Area::Lists)?;
+    authz::autoresponder(db, actor, ares_id).await?;
+    let mut rows = ares_emails::Entity::find()
+        .filter(ares_emails::Column::AresId.eq(ares_id))
+        .order_by_asc(ares_emails::Column::Id)
+        .all(db)
+        .await?;
+    rows.sort_by_key(|e| (delay_secs(e), e.id));
+    Ok(Page::from_vec(rows, page))
+}
+
+pub async fn get_email<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+) -> AppResult<(ares_emails::Model, ares::Model, lists::Model)> {
+    actor.require(Area::Lists)?;
+    authz::autoresponder_email(db, actor, id).await
+}
+
+/// Segments must exist in the brand and belong to the autoresponder's list.
+async fn check_segments<C: ConnectionTrait>(
+    db: &C,
+    list: &lists::Model,
+    field: &str,
+    ids: &[i32],
+) -> AppResult<()> {
+    authz::segments_in_brand(db, list.app.unwrap_or_default(), ids).await?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let rows = seg::Entity::find()
+        .filter(seg::Column::Id.is_in(ids.iter().copied()))
+        .all(db)
+        .await?;
+    if rows.iter().any(|s| s.list != Some(list.id)) {
+        return Err(AppError::validation(
+            field,
+            "Segments must belong to the autoresponder's list",
+        ));
+    }
+    Ok(())
+}
+
+async fn apply_input<C: ConnectionTrait>(
+    db: &C,
+    list: &lists::Model,
+    a: &mut ares_emails::ActiveModel,
+    input: EmailInput,
+) -> AppResult<()> {
+    a.title = Set(Some(name_field("subject", &input.subject, 500)?));
+    a.from_name = Set(input
+        .from_name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty()));
+    a.from_email = Set(opt_email("fromEmail", input.from_email)?);
+    a.reply_to = Set(opt_email("replyTo", input.reply_to)?);
+    if !(0..=100_000).contains(&input.delay_amount) {
+        return Err(AppError::validation(
+            "delayAmount",
+            "Enter a delay between 0 and 100000",
+        ));
+    }
+    a.time_condition = Set(Some(format_delay(input.delay_amount, input.delay_unit)));
+    let tz = match input
+        .timezone
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+    {
+        Some(t) => Some(
+            t.parse::<chrono_tz::Tz>()
+                .map_err(|_| AppError::validation("timezone", "Unknown timezone"))?
+                .name()
+                .to_string(),
+        ),
+        None => None,
+    };
+    a.timezone = Set(tz);
+    a.opens_tracking = Set(Some(input.track_opens as i16));
+    a.links_tracking = Set(Some(input.track_clicks as i16));
+    if let Some(ids) = input.segment_ids {
+        let ids = parse_ids(ids_csv(&ids).as_deref());
+        check_segments(db, list, "segmentIds", &ids).await?;
+        a.segs = Set(ids_csv(&ids));
+    }
+    if let Some(ids) = input.excluded_segment_ids {
+        let ids = parse_ids(ids_csv(&ids).as_deref());
+        check_segments(db, list, "excludedSegmentIds", &ids).await?;
+        a.segs_excl = Set(ids_csv(&ids));
+    }
+    if let Some(c) = input.content {
+        a.html_text = Set(Some(c.html));
+        a.plain_text = Set(c.plain_text);
+        a.template_json = Set(c.template_json);
+    }
+    Ok(())
+}
+
+/// Create an email (disabled until explicitly enabled, so the owner can
+/// review it first).
+pub async fn create_email<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    ares_id: i32,
+    input: EmailInput,
+) -> AppResult<ares_emails::Model> {
+    actor.require(Area::Lists)?;
+    let (ar, list) = authz::autoresponder(db, actor, ares_id).await?;
+    let mut a = ares_emails::ActiveModel {
+        ares_id: Set(Some(ar.id)),
+        created: Set(Some(chrono::Utc::now().timestamp())),
+        recipients: Set(Some(0)),
+        enabled: Set(Some(0)),
+        wysiwyg: Set(Some(1)),
+        ..Default::default()
+    };
+    apply_input(db, &list, &mut a, input).await?;
+    Ok(a.insert(db).await?)
+}
+
+pub async fn update_email<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+    input: EmailInput,
+) -> AppResult<ares_emails::Model> {
+    actor.require(Area::Lists)?;
+    let (row, _, list) = authz::autoresponder_email(db, actor, id).await?;
+    let mut a: ares_emails::ActiveModel = row.into();
+    apply_input(db, &list, &mut a, input).await?;
+    Ok(a.update(db).await?)
+}
+
+pub async fn update_email_content<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+    content: EmailContent,
+) -> AppResult<ares_emails::Model> {
+    actor.require(Area::Lists)?;
+    let (row, _, _) = authz::autoresponder_email(db, actor, id).await?;
+    if content.html.len() > crate::services::remote_fetch::MAX_BODY_BYTES {
+        return Err(AppError::validation("html", "Content is too large"));
+    }
+    let mut a: ares_emails::ActiveModel = row.into();
+    a.html_text = Set(Some(content.html));
+    a.plain_text = Set(content.plain_text);
+    a.template_json = Set(content.template_json);
+    Ok(a.update(db).await?)
+}
+
+pub async fn set_email_enabled<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+    enabled: bool,
+) -> AppResult<ares_emails::Model> {
+    actor.require(Area::Lists)?;
+    let (row, _, _) = authz::autoresponder_email(db, actor, id).await?;
+    if enabled && row.html_text.as_deref().unwrap_or("").trim().is_empty() {
+        return Err(AppError::validation(
+            "html",
+            "Add content before enabling the email",
+        ));
+    }
+    let mut a: ares_emails::ActiveModel = row.into();
+    a.enabled = Set(Some(enabled as i16));
+    Ok(a.update(db).await?)
+}
+
+/// Copy an email (disabled, counters reset, attachments copied).
+pub async fn duplicate_email<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    uploads: &Path,
+    id: i32,
+) -> AppResult<ares_emails::Model> {
+    actor.require(Area::Lists)?;
+    let (row, _, _) = authz::autoresponder_email(db, actor, id).await?;
+    let copy = ares_emails::ActiveModel {
+        ares_id: Set(row.ares_id),
+        from_name: Set(row.from_name.clone()),
+        from_email: Set(row.from_email.clone()),
+        reply_to: Set(row.reply_to.clone()),
+        title: Set(row.title.clone().map(|t| format!("{t} (copy)"))),
+        plain_text: Set(row.plain_text.clone()),
+        html_text: Set(row.html_text.clone()),
+        template_json: Set(row.template_json.clone()),
+        query_string: Set(row.query_string.clone()),
+        time_condition: Set(row.time_condition.clone()),
+        timezone: Set(row.timezone.clone()),
+        created: Set(Some(chrono::Utc::now().timestamp())),
+        recipients: Set(Some(0)),
+        wysiwyg: Set(row.wysiwyg),
+        opens_tracking: Set(row.opens_tracking),
+        links_tracking: Set(row.links_tracking),
+        enabled: Set(Some(0)),
+        segs: Set(row.segs.clone()),
+        segs_excl: Set(row.segs_excl.clone()),
+        ..Default::default()
+    }
+    .insert(db)
+    .await?;
+    if let Err(e) =
+        attachments::copy_all(uploads, Owner::AresEmail(row.id), Owner::AresEmail(copy.id)).await
+    {
+        tracing::warn!(error = %e, email = row.id, "failed to copy attachments");
+    }
+    Ok(copy)
+}
+
+pub async fn delete_email(
+    db: &DatabaseConnection,
+    actor: &Actor,
+    uploads: &Path,
+    id: i32,
+) -> AppResult<()> {
+    actor.require(Area::Lists)?;
+    authz::autoresponder_email(db, actor, id).await?;
+    let txn = db.begin().await?;
+    delete_email_rows(&txn, &[id]).await?;
+    txn.commit().await?;
+    attachments::delete_all(uploads, Owner::AresEmail(id)).await;
+    Ok(())
+}
+
+/// Included (`excluded = false`) or excluded segments of an email.
+pub async fn email_segments<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+    excluded: bool,
+    page: PageRequest,
+) -> AppResult<Page<seg::Model>> {
+    actor.require(Area::Lists)?;
+    let (row, _, _) = authz::autoresponder_email(db, actor, id).await?;
+    let ids = parse_ids(if excluded {
+        row.segs_excl.as_deref()
+    } else {
+        row.segs.as_deref()
+    });
+    if ids.is_empty() {
+        return Ok(Page::from_vec(Vec::new(), page));
+    }
+    let select = seg::Entity::find()
+        .filter(seg::Column::Id.is_in(ids))
+        .order_by_asc(seg::Column::Id);
+    crate::services::pagination::fetch(db, select, page).await
+}
+
+// ── Attachments ─────────────────────────────────────────────────────────────
+
+pub async fn attachments<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    uploads: &Path,
+    id: i32,
+) -> AppResult<Vec<StoredAttachment>> {
+    actor.require(Area::Lists)?;
+    authz::autoresponder_email(db, actor, id).await?;
+    Ok(attachments::list(uploads, Owner::AresEmail(id)).await)
+}
+
+pub async fn upload_attachment<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    uploads: &Path,
+    id: i32,
+    filename: &str,
+    bytes: &[u8],
+) -> AppResult<Vec<StoredAttachment>> {
+    actor.require(Area::Lists)?;
+    let (_, _, list) = authz::autoresponder_email(db, actor, id).await?;
+    let brand = authz::brand(db, actor, list.app.unwrap_or_default()).await?;
+    let owner = Owner::AresEmail(id);
+    crate::services::campaigns::check_attachment(&brand, uploads, owner, filename, bytes).await?;
+    attachments::save(uploads, owner, filename, bytes).await?;
+    Ok(attachments::list(uploads, owner).await)
+}
+
+pub async fn delete_attachment<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    uploads: &Path,
+    id: i32,
+    filename: &str,
+) -> AppResult<Vec<StoredAttachment>> {
+    actor.require(Area::Lists)?;
+    authz::autoresponder_email(db, actor, id).await?;
+    let owner = Owner::AresEmail(id);
+    attachments::delete(uploads, owner, filename).await?;
+    Ok(attachments::list(uploads, owner).await)
+}
+
+pub async fn read_attachment<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    uploads: &Path,
+    id: i32,
+    filename: &str,
+) -> AppResult<(Vec<u8>, String)> {
+    actor.require(Area::Lists)?;
+    authz::autoresponder_email(db, actor, id).await?;
+    attachments::read(uploads, Owner::AresEmail(id), filename)
+        .await
+        .ok_or_else(|| AppError::not_found("attachment"))
+}
+
+// ── Scheduler helpers (system, no actor) ────────────────────────────────────
+
+/// Every enabled autoresponder email with its autoresponder and list.
+pub(crate) async fn enabled_emails(
+    db: &DatabaseConnection,
+) -> AppResult<Vec<(ares_emails::Model, ares::Model, lists::Model)>> {
+    let emails = ares_emails::Entity::find()
+        .filter(ares_emails::Column::Enabled.eq(1i16))
+        .order_by_asc(ares_emails::Column::Id)
+        .all(db)
+        .await?;
+    let ares_ids: Vec<i32> = emails.iter().filter_map(|e| e.ares_id).collect();
+    let ars: HashMap<i32, ares::Model> = ares::Entity::find()
+        .filter(ares::Column::Id.is_in(ares_ids))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|a| (a.id, a))
+        .collect();
+    let list_ids: Vec<i32> = ars.values().filter_map(|a| a.list).collect();
+    let ls: HashMap<i32, lists::Model> = lists::Entity::find()
+        .filter(lists::Column::Id.is_in(list_ids))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|l| (l.id, l))
+        .collect();
+    Ok(emails
+        .into_iter()
+        .filter_map(|e| {
+            let a = ars.get(&e.ares_id?)?.clone();
+            let l = ls.get(&a.list?)?.clone();
+            Some((e, a, l))
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -269,9 +694,29 @@ mod tests {
     fn parses_time_conditions() {
         assert_eq!(parse_time_condition(""), Some(0));
         assert_eq!(parse_time_condition("3 days"), Some(3 * 86_400));
+        assert_eq!(parse_time_condition("+3 days"), Some(3 * 86_400));
         assert_eq!(parse_time_condition("2 hour"), Some(2 * 3_600));
         assert_eq!(parse_time_condition("30 minutes"), Some(30 * 60));
         assert_eq!(parse_time_condition("1 week"), Some(7 * 86_400));
         assert_eq!(parse_time_condition("garbage"), None);
+    }
+
+    #[test]
+    fn delay_roundtrip() {
+        for unit in [
+            DelayUnit::Minutes,
+            DelayUnit::Hours,
+            DelayUnit::Days,
+            DelayUnit::Weeks,
+            DelayUnit::Months,
+        ] {
+            let s = format_delay(5, unit);
+            assert_eq!(parse_delay(&s), (5, unit));
+            assert!(parse_time_condition(&s).unwrap() > 0);
+        }
+        assert_eq!(format_delay(0, DelayUnit::Hours), "");
+        assert_eq!(parse_delay(""), (0, DelayUnit::Days));
+        assert_eq!(parse_delay("1 hour"), (1, DelayUnit::Hours));
+        assert_eq!(parse_delay("2"), (2, DelayUnit::Days));
     }
 }
