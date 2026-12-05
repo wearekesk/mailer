@@ -10,6 +10,7 @@ pub use super::queue::Entity as Queue;
 pub use super::rules::Entity as Rules;
 pub use super::seg::Entity as Seg;
 pub use super::seg_cons::Entity as SegCons;
+pub use super::sessions::Entity as Sessions;
 pub use super::skipped_emails::Entity as SkippedEmails;
 pub use super::subscribers::Entity as Subscribers;
 pub use super::subscribers_seg::Entity as SubscribersSeg;

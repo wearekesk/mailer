@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use poem::{listener::TcpListener, Server};
+use poem::{Server, listener::TcpListener};
 use sea_orm::Database;
 use sea_orm_migration::MigratorTrait;
 
 use mailer::database::migrations::Migrator;
 use mailer::utils::config::Config;
-use mailer::{routes, services, utils, AppState};
+use mailer::{AppState, routes, services, utils};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

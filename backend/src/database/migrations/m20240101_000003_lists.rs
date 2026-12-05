@@ -3,7 +3,7 @@ use sea_orm_migration::prelude::*;
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
-#[derive(Iden)]
+#[derive(DeriveIden)]
 enum Lists {
     Table,
     Id,
@@ -56,11 +56,7 @@ impl MigrationTrait for Migration {
                     .col(ColumnDef::new(Lists::App).integer().null())
                     .col(ColumnDef::new(Lists::UserId).integer().null())
                     .col(ColumnDef::new(Lists::PrevCount).integer().null())
-                    .col(
-                        ColumnDef::new(Lists::CurrentlyProcessing)
-                            .integer()
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Lists::CurrentlyProcessing).integer().null())
                     .col(ColumnDef::new(Lists::TotalRecords).integer().null())
                     .col(ColumnDef::new(Lists::OptIn).small_integer().null())
                     .col(ColumnDef::new(Lists::Thankyou).small_integer().null())
@@ -75,30 +71,18 @@ impl MigrationTrait for Migration {
                             .small_integer()
                             .null(),
                     )
-                    .col(
-                        ColumnDef::new(Lists::GdprEnabled)
-                            .small_integer()
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Lists::GdprEnabled).small_integer().null())
                     .col(ColumnDef::new(Lists::Gdpr).small_integer().null())
                     .col(ColumnDef::new(Lists::Hide).small_integer().null())
                     .col(ColumnDef::new(Lists::Name).string_len(100).null())
                     .col(ColumnDef::new(Lists::ConfirmUrl).string_len(100).null())
-                    .col(
-                        ColumnDef::new(Lists::SubscribedUrl)
-                            .string_len(100)
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Lists::SubscribedUrl).string_len(100).null())
                     .col(
                         ColumnDef::new(Lists::UnsubscribedUrl)
                             .string_len(100)
                             .null(),
                     )
-                    .col(
-                        ColumnDef::new(Lists::NoConsentUrl)
-                            .string_len(100)
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Lists::NoConsentUrl).string_len(100).null())
                     .col(
                         ColumnDef::new(Lists::AlreadySubscribedUrl)
                             .string_len(100)
@@ -114,29 +98,13 @@ impl MigrationTrait for Migration {
                             .string_len(100)
                             .null(),
                     )
-                    .col(
-                        ColumnDef::new(Lists::GoodbyeSubject)
-                            .string_len(100)
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Lists::GoodbyeSubject).string_len(100).null())
                     .col(ColumnDef::new(Lists::ThankyouMessage).text().null())
                     .col(ColumnDef::new(Lists::GoodbyeMessage).text().null())
-                    .col(
-                        ColumnDef::new(Lists::ConfirmationSubject)
-                            .text()
-                            .null(),
-                    )
-                    .col(
-                        ColumnDef::new(Lists::ConfirmationEmail)
-                            .text()
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Lists::ConfirmationSubject).text().null())
+                    .col(ColumnDef::new(Lists::ConfirmationEmail).text().null())
                     .col(ColumnDef::new(Lists::CustomFields).text().null())
-                    .col(
-                        ColumnDef::new(Lists::MarketingPermission)
-                            .text()
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Lists::MarketingPermission).text().null())
                     .col(ColumnDef::new(Lists::WhatToExpect).text().null())
                     .to_owned(),
             )

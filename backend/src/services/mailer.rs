@@ -6,7 +6,6 @@ use lettre::message::header::ContentType;
 use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
-use rand::Rng;
 
 use crate::database::entities::apps;
 use crate::utils::errors::AppError;
@@ -133,8 +132,8 @@ impl EmailProvider for SmtpMailer {
                     .content_type
                     .parse()
                     .unwrap_or_else(|_| ContentType::parse("application/octet-stream").unwrap());
-                let part: SinglePart = Attachment::new(att.filename.clone())
-                    .body(att.bytes.clone(), ct);
+                let part: SinglePart =
+                    Attachment::new(att.filename.clone()).body(att.bytes.clone(), ct);
                 mixed = mixed.singlepart(part);
             }
             mixed
@@ -180,7 +179,7 @@ impl EmailProvider for StubMailer {
             subject = %email.subject,
             "StubMailer: would send email (not actually sent)"
         );
-        Ok(format!("stub-{}", random_hex_id()))
+        Ok(format!("stub-{}", crate::utils::crypto::random_hex(16)))
     }
 }
 
@@ -202,10 +201,7 @@ pub fn mailer_for_brand(brand: &apps::Model) -> Box<dyn EmailProvider> {
 }
 
 /// Helper used by the scheduler.
-pub async fn send_via_brand(
-    brand: &apps::Model,
-    email: OutboundEmail,
-) -> Result<String, AppError> {
+pub async fn send_via_brand(brand: &apps::Model, email: OutboundEmail) -> Result<String, AppError> {
     let mailer = mailer_for_brand(brand);
     mailer
         .send(email)
@@ -214,18 +210,6 @@ pub async fn send_via_brand(
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
-
-fn random_hex_id() -> String {
-    let mut rng = rand::thread_rng();
-    format!(
-        "{:08x}-{:04x}-4{:03x}-{:04x}-{:012x}",
-        rng.r#gen::<u32>(),
-        rng.r#gen::<u16>(),
-        rng.r#gen::<u16>() & 0x0fff,
-        (rng.r#gen::<u16>() & 0x3fff) | 0x8000,
-        rng.r#gen::<u64>() & 0x0000_ffff_ffff_ffff,
-    )
-}
 
 #[cfg(test)]
 mod tests {
@@ -324,10 +308,7 @@ mod tests {
         b.smtp_ssl = Some("ssl".into());
         let cfg = SmtpConfig::from_brand(&b).unwrap();
         assert_eq!(cfg.port, 465);
-        assert!(
-            !cfg.use_starttls,
-            "ssl on 465 should not enable starttls"
-        );
+        assert!(!cfg.use_starttls, "ssl on 465 should not enable starttls");
     }
 
     #[test]

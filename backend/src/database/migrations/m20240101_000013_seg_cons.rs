@@ -3,7 +3,7 @@ use sea_orm_migration::prelude::*;
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
-#[derive(Iden)]
+#[derive(DeriveIden)]
 enum SegCons {
     Table,
     Id,
@@ -43,6 +43,7 @@ impl MigrationTrait for Migration {
         manager
             .create_index(
                 Index::create()
+                    .if_not_exists()
                     .name("s_seg_id")
                     .table(SegCons::Table)
                     .col(SegCons::SegId)
@@ -55,12 +56,7 @@ impl MigrationTrait for Migration {
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager
-            .drop_table(
-                Table::drop()
-                    .table(SegCons::Table)
-                    .if_exists()
-                    .to_owned(),
-            )
+            .drop_table(Table::drop().table(SegCons::Table).if_exists().to_owned())
             .await
     }
 }

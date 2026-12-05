@@ -20,18 +20,17 @@
 use std::collections::HashMap;
 
 use poem::{
-    handler,
+    Response, handler,
     http::StatusCode,
     web::{Data, Form, Path, Query},
-    Response,
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::Deserialize;
 
+use crate::AppState;
 use crate::database::entities::{lists as lists_entity, subscribers as subscribers_entity};
 use crate::services::subscribers::{self, SubscribeOutcome, SubscribeParams};
 use crate::utils::opaque_id::{List, OpaqueId, Subscriber};
-use crate::AppState;
 
 // ── Form / query types ───────────────────────────────────────────────────────
 
@@ -136,7 +135,9 @@ pub async fn subscribe(
         Ok(SubscribeOutcome::ConfirmationSent) => {
             html("<h2>Thank you, a confirmation email has been sent to you.</h2>".into())
         }
-        Ok(SubscribeOutcome::AlreadySubscribed) => html("<h2>You're already subscribed!</h2>".into()),
+        Ok(SubscribeOutcome::AlreadySubscribed) => {
+            html("<h2>You're already subscribed!</h2>".into())
+        }
         Ok(SubscribeOutcome::Suppressed) => bad_request("Email is suppressed."),
         Ok(SubscribeOutcome::Bounced) => bad_request("Bounced email address."),
         Ok(SubscribeOutcome::InvalidList) => text_404("Invalid list ID."),
@@ -227,10 +228,7 @@ async fn do_unsubscribe(
 
 /// `GET /confirm?e=<sid>&l=<list>` — double-opt-in confirmation link.
 #[handler]
-pub async fn confirm(
-    Query(q): Query<ConfirmQuery>,
-    Data(state): Data<&AppState>,
-) -> Response {
+pub async fn confirm(Query(q): Query<ConfirmQuery>, Data(state): Data<&AppState>) -> Response {
     let subscriber_id: i32 = match q.e.parse::<OpaqueId<Subscriber>>() {
         Ok(id) => id.raw(),
         Err(_) => return bad_request("Invalid confirm token"),
@@ -309,7 +307,11 @@ pub async fn subscription_page(
     let mut rows = String::new();
     for l in &brand_lists {
         let name = l.name.clone().unwrap_or_else(|| format!("List {}", l.id));
-        let checked = if subscribed_ids.contains(&l.id) { "checked" } else { "" };
+        let checked = if subscribed_ids.contains(&l.id) {
+            "checked"
+        } else {
+            ""
+        };
         rows.push_str(&format!(
             r#"<label class="flex items-center gap-3 py-2 border-b border-slate-100 dark:border-gray-700 last:border-b-0">
                 <input type="checkbox" name="list_{lid}" value="1" {checked}
@@ -467,10 +469,8 @@ async fn load_preferences(
             tracing::error!(error = ?e, "load subscribed lists failed");
             internal_error("Failed to load preferences.")
         })?;
-    let subscribed_ids: std::collections::HashSet<i32> = subscribed_rows
-        .into_iter()
-        .filter_map(|s| s.list)
-        .collect();
+    let subscribed_ids: std::collections::HashSet<i32> =
+        subscribed_rows.into_iter().filter_map(|s| s.list).collect();
 
     Ok((subscriber, brand_lists, subscribed_ids))
 }

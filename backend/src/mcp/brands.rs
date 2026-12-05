@@ -1,17 +1,17 @@
 use rmcp::{
+    ErrorData,
     handler::server::wrapper::{Json as McpJson, Parameters},
     schemars::JsonSchema,
-    ErrorData,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::routes::api::{
     brands::{BrandResponse, CreateBrandBody, UpdateBrandBody},
     subscribers::AckResponse,
 };
 use crate::services::brands as brands_svc;
 use crate::utils::opaque_id::{Brand, OpaqueId};
-use crate::AppState;
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 pub struct EmptyParams {}
@@ -71,7 +71,10 @@ pub async fn get_brand(
             subscriber_count: None,
         })),
         Ok(None) => Err(ErrorData::invalid_params("Brand does not exist", None)),
-        Err(e) => Err(ErrorData::internal_error(format!("find_brand error: {e}"), None)),
+        Err(e) => Err(ErrorData::internal_error(
+            format!("find_brand error: {e}"),
+            None,
+        )),
     }
 }
 
@@ -81,7 +84,10 @@ pub async fn create_brand(
 ) -> Result<McpJson<BrandResponse>, ErrorData> {
     let body = params.body;
     if body.name.trim().is_empty() {
-        return Err(ErrorData::invalid_params("Brand name cannot be empty", None));
+        return Err(ErrorData::invalid_params(
+            "Brand name cannot be empty",
+            None,
+        ));
     }
     let input = brands_svc::BrandInput {
         app_name: body.name.trim().to_string(),
@@ -121,11 +127,18 @@ pub async fn update_brand(
     let existing = match brands_svc::find_brand(&state.db, raw).await {
         Ok(Some(b)) => b,
         Ok(None) => return Err(ErrorData::invalid_params("Brand does not exist", None)),
-        Err(e) => return Err(ErrorData::internal_error(format!("find_brand error: {e}"), None)),
+        Err(e) => {
+            return Err(ErrorData::internal_error(
+                format!("find_brand error: {e}"),
+                None,
+            ));
+        }
     };
     let body = params.body;
     let input = brands_svc::BrandInput {
-        app_name: body.name.unwrap_or_else(|| existing.app_name.clone().unwrap_or_default()),
+        app_name: body
+            .name
+            .unwrap_or_else(|| existing.app_name.clone().unwrap_or_default()),
         from_name: body.from_name.or(existing.from_name),
         from_email: body.from_email.or(existing.from_email),
         reply_to: body.reply_to.or(existing.reply_to),

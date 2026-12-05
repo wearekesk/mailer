@@ -3,7 +3,7 @@ use sea_orm_migration::prelude::*;
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
-#[derive(Iden)]
+#[derive(DeriveIden)]
 enum BlockedDomains {
     Table,
     Id,
@@ -29,9 +29,21 @@ impl MigrationTrait for Migration {
                             .primary_key(),
                     )
                     .col(ColumnDef::new(BlockedDomains::App).integer().null())
-                    .col(ColumnDef::new(BlockedDomains::BlockAttempts).integer().null())
-                    .col(ColumnDef::new(BlockedDomains::Timestamp).big_integer().null())
-                    .col(ColumnDef::new(BlockedDomains::Domain).string_len(100).null())
+                    .col(
+                        ColumnDef::new(BlockedDomains::BlockAttempts)
+                            .integer()
+                            .null(),
+                    )
+                    .col(
+                        ColumnDef::new(BlockedDomains::Timestamp)
+                            .big_integer()
+                            .null(),
+                    )
+                    .col(
+                        ColumnDef::new(BlockedDomains::Domain)
+                            .string_len(100)
+                            .null(),
+                    )
                     .to_owned(),
             )
             .await?;

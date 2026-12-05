@@ -3,8 +3,10 @@ use sea_orm_migration::prelude::*;
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
-#[derive(Iden)]
+#[derive(DeriveIden)]
 enum Rules {
+    #[sea_orm(iden = "trigger")]
+    Trigger,
     Table,
     Id,
     Brand,
@@ -39,9 +41,13 @@ impl MigrationTrait for Migration {
                     .col(ColumnDef::new(Rules::App).integer().null())
                     .col(ColumnDef::new(Rules::AresId).integer().null())
                     .col(ColumnDef::new(Rules::Enabled).small_integer().null())
-                    .col(ColumnDef::new(Alias::new("trigger")).string_len(100).null())
+                    .col(ColumnDef::new(Rules::Trigger).string_len(100).null())
                     .col(ColumnDef::new(Rules::Action).string_len(100).null())
-                    .col(ColumnDef::new(Rules::NotificationEmail).string_len(100).null())
+                    .col(
+                        ColumnDef::new(Rules::NotificationEmail)
+                            .string_len(100)
+                            .null(),
+                    )
                     .col(ColumnDef::new(Rules::Endpoint).string_len(255).null())
                     .to_owned(),
             )
@@ -50,6 +56,7 @@ impl MigrationTrait for Migration {
         manager
             .create_index(
                 Index::create()
+                    .if_not_exists()
                     .name("s_brand")
                     .table(Rules::Table)
                     .col(Rules::Brand)
@@ -60,9 +67,10 @@ impl MigrationTrait for Migration {
         manager
             .create_index(
                 Index::create()
+                    .if_not_exists()
                     .name("s_trigger")
                     .table(Rules::Table)
-                    .col(Alias::new("trigger"))
+                    .col(Rules::Trigger)
                     .to_owned(),
             )
             .await?;
@@ -70,6 +78,7 @@ impl MigrationTrait for Migration {
         manager
             .create_index(
                 Index::create()
+                    .if_not_exists()
                     .name("s_action")
                     .table(Rules::Table)
                     .col(Rules::Action)
@@ -80,6 +89,7 @@ impl MigrationTrait for Migration {
         manager
             .create_index(
                 Index::create()
+                    .if_not_exists()
                     .name("s_list_rules")
                     .table(Rules::Table)
                     .col(Rules::List)
@@ -90,6 +100,7 @@ impl MigrationTrait for Migration {
         manager
             .create_index(
                 Index::create()
+                    .if_not_exists()
                     .name("s_app_rules")
                     .table(Rules::Table)
                     .col(Rules::App)
@@ -102,12 +113,7 @@ impl MigrationTrait for Migration {
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager
-            .drop_table(
-                Table::drop()
-                    .table(Rules::Table)
-                    .if_exists()
-                    .to_owned(),
-            )
+            .drop_table(Table::drop().table(Rules::Table).if_exists().to_owned())
             .await
     }
 }

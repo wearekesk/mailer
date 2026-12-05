@@ -7,10 +7,12 @@ use std::sync::OnceLock;
 
 use chrono::Datelike;
 use regex::Regex;
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter,
+};
 
 use crate::database::entities::{links, subscribers as subscribers_entity};
-use crate::services::lists::{parse_custom_fields, CustomFieldType};
+use crate::services::lists::{CustomFieldType, parse_custom_fields};
 use crate::utils::errors::AppResult;
 use crate::utils::opaque_id::{Campaign, Link, List, OpaqueId, Subscriber};
 
@@ -152,12 +154,12 @@ pub fn render(body: &str, ctx: &Context) -> String {
         .into_owned();
 
     // If the template is written in MJML, compile it to responsive HTML.
-    if out.contains("<mjml") || out.contains("<mj-") {
-        if let Ok(root) = mrml::parse(&out) {
-            let opts = mrml::prelude::render::RenderOptions::default();
-            if let Ok(html) = root.element.render(&opts) {
-                return html;
-            }
+    if (out.contains("<mjml") || out.contains("<mj-"))
+        && let Ok(root) = mrml::parse(&out)
+    {
+        let opts = mrml::prelude::render::RenderOptions::default();
+        if let Ok(html) = root.element.render(&opts) {
+            return html;
         }
     }
 
@@ -171,10 +173,10 @@ fn substitute_field(field: &str, ctx: &Context) -> Option<String> {
         "unsubscribe" => Some(ctx.unsubscribe_url()),
         "webversion" => Some(ctx.webversion_url()),
         "preferences" => Some(ctx.preferences_url()),
-        other => match ctx.custom_fields.get(other) {
-            Some(v) => Some(format_custom_field(other, v, ctx)),
-            None => None,
-        },
+        other => ctx
+            .custom_fields
+            .get(other)
+            .map(|v| format_custom_field(other, v, ctx)),
     }
 }
 
@@ -185,10 +187,10 @@ fn format_custom_field(key: &str, raw: &str, ctx: &Context) -> String {
     match ctx.custom_field_types.get(key) {
         Some(CustomFieldType::Date) => {
             // Date custom fields are stored as Unix epochs.
-            if let Ok(ts) = raw.parse::<i64>() {
-                if let Some(dt) = chrono::DateTime::<chrono::Utc>::from_timestamp(ts, 0) {
-                    return dt.format("%b %d, %Y").to_string();
-                }
+            if let Ok(ts) = raw.parse::<i64>()
+                && let Some(dt) = chrono::DateTime::<chrono::Utc>::from_timestamp(ts, 0)
+            {
+                return dt.format("%b %d, %Y").to_string();
             }
             raw.to_string()
         }
@@ -262,7 +264,10 @@ fn extract_hrefs(html: &str) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for caps in href_re().captures_iter(html) {
-        let url = caps.get(1).map(|m| m.as_str().to_string()).unwrap_or_default();
+        let url = caps
+            .get(1)
+            .map(|m| m.as_str().to_string())
+            .unwrap_or_default();
         if !url.is_empty() && seen.insert(url.clone()) {
             out.push(url);
         }
@@ -291,9 +296,8 @@ pub fn insert_open_pixel(html: &str, ctx: &Context) -> String {
         OpaqueId::<Campaign>::new(ctx.campaign_id),
         OpaqueId::<Subscriber>::new(ctx.subscriber_id),
     );
-    let img = format!(
-        r#"<img src="{pixel_url}" alt="" width="1" height="1" style="display:none;" />"#
-    );
+    let img =
+        format!(r#"<img src="{pixel_url}" alt="" width="1" height="1" style="display:none;" />"#);
     if let Some(idx) = html.to_ascii_lowercase().rfind("</body>") {
         let mut out = html.to_string();
         out.insert_str(idx, &img);
@@ -340,9 +344,18 @@ fn weekday_name(d: chrono::Weekday) -> &'static str {
 
 fn month_name(m: u32) -> &'static str {
     match m {
-        1 => "January", 2 => "February", 3 => "March", 4 => "April",
-        5 => "May", 6 => "June", 7 => "July", 8 => "August",
-        9 => "September", 10 => "October", 11 => "November", 12 => "December",
+        1 => "January",
+        2 => "February",
+        3 => "March",
+        4 => "April",
+        5 => "May",
+        6 => "June",
+        7 => "July",
+        8 => "August",
+        9 => "September",
+        10 => "October",
+        11 => "November",
+        12 => "December",
         _ => "",
     }
 }

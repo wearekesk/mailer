@@ -1,3 +1,4 @@
+use sea_orm::sea_query::ExprTrait;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
     PaginatorTrait, QueryFilter,
@@ -24,7 +25,9 @@ pub struct SubscribeParams {
 }
 
 /// Outcome of a `subscribe` call.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SubscribeOutcome {
     Subscribed,
@@ -36,7 +39,9 @@ pub enum SubscribeOutcome {
 }
 
 /// Typed subscription status for an email/list pair.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SubscriptionStatus {
     Subscribed,
@@ -180,7 +185,8 @@ pub async fn subscribe(
 
     if opt_in {
         // Double opt-in: send confirmation email.
-        let _ = crate::services::list_emails::send_confirmation(db, &inserted, &list, &app_url).await;
+        let _ =
+            crate::services::list_emails::send_confirmation(db, &inserted, &list, &app_url).await;
     } else {
         // Single opt-in: fire rule + thank-you (if list has it enabled).
         let _ = crate::services::rules::dispatch_subscriber_event(db, "subscribe", &inserted).await;
@@ -267,7 +273,9 @@ pub async fn confirm_subscription(
     subscriber_id: i32,
     list_id: i32,
 ) -> AppResult<bool> {
-    let row = subscribers::Entity::find_by_id(subscriber_id).one(db).await?;
+    let row = subscribers::Entity::find_by_id(subscriber_id)
+        .one(db)
+        .await?;
     let Some(row) = row else { return Ok(false) };
     if row.list != Some(list_id) {
         return Ok(false);
@@ -280,7 +288,7 @@ pub async fn confirm_subscription(
     let mut active: subscribers::ActiveModel = row.into();
     active.confirmed = Set(Some(1));
     active.timestamp = Set(Some(now));
-    if active.join_date.as_ref() == &None {
+    if active.join_date.as_ref().is_none() {
         active.join_date = Set(Some((now / 60) * 60));
     }
     let updated = active.update(db).await?;
@@ -289,7 +297,8 @@ pub async fn confirm_subscription(
     // Fire thank-you email if the list has it enabled.
     if let Some(list_row) = lists::Entity::find_by_id(list_id).one(db).await? {
         let app_url = std::env::var("APP_URL").unwrap_or_else(|_| "http://localhost:3000".into());
-        let _ = crate::services::list_emails::send_thank_you(db, &updated, &list_row, &app_url).await;
+        let _ =
+            crate::services::list_emails::send_thank_you(db, &updated, &list_row, &app_url).await;
     }
     Ok(true)
 }
@@ -396,21 +405,23 @@ pub async fn get_status(
     let complaint = s.complaint.unwrap_or(0) == 1;
     let bounce_soft = s.bounce_soft.unwrap_or(0);
 
-    Ok(if confirmed && !unsubscribed && !bounced && !complaint && bounce_soft == 0 {
-        SubscriptionStatus::Subscribed
-    } else if !confirmed {
-        SubscriptionStatus::Unconfirmed
-    } else if unsubscribed {
-        SubscriptionStatus::Unsubscribed
-    } else if bounced {
-        SubscriptionStatus::Bounced
-    } else if bounce_soft > 0 {
-        SubscriptionStatus::SoftBounced
-    } else if complaint {
-        SubscriptionStatus::Complained
-    } else {
-        SubscriptionStatus::Subscribed
-    })
+    Ok(
+        if confirmed && !unsubscribed && !bounced && !complaint && bounce_soft == 0 {
+            SubscriptionStatus::Subscribed
+        } else if !confirmed {
+            SubscriptionStatus::Unconfirmed
+        } else if unsubscribed {
+            SubscriptionStatus::Unsubscribed
+        } else if bounced {
+            SubscriptionStatus::Bounced
+        } else if bounce_soft > 0 {
+            SubscriptionStatus::SoftBounced
+        } else if complaint {
+            SubscriptionStatus::Complained
+        } else {
+            SubscriptionStatus::Subscribed
+        },
+    )
 }
 
 /// Return the count of active (confirmed, non-bounced, non-unsubscribed) subscribers.
@@ -486,10 +497,9 @@ pub async fn paginated(
     status: StatusFilter,
     q: Option<&str>,
 ) -> AppResult<(Vec<SubscriberRow>, u64)> {
-    use sea_orm::sea_query::Condition;
     use sea_orm::QueryOrder;
-    let mut query =
-        subscribers::Entity::find().filter(subscribers::Column::List.eq(list_id));
+    use sea_orm::sea_query::Condition;
+    let mut query = subscribers::Entity::find().filter(subscribers::Column::List.eq(list_id));
     query = match status {
         StatusFilter::All => query,
         StatusFilter::Active => query
@@ -523,7 +533,8 @@ pub async fn paginated(
             let bounced = s.bounced.unwrap_or(0) == 1;
             let complaint = s.complaint.unwrap_or(0) == 1;
             let bounce_soft = s.bounce_soft.unwrap_or(0);
-            let status = if confirmed && !unsubscribed && !bounced && !complaint && bounce_soft == 0 {
+            let status = if confirmed && !unsubscribed && !bounced && !complaint && bounce_soft == 0
+            {
                 SubscriptionStatus::Subscribed
             } else if !confirmed {
                 SubscriptionStatus::Unconfirmed
@@ -577,17 +588,15 @@ pub async fn unsubscribe_by_id(db: &DatabaseConnection, subscriber_id: i32) -> A
 
 /// Hard-delete a subscriber row by id.
 pub async fn delete_by_id(db: &DatabaseConnection, subscriber_id: i32) -> AppResult<()> {
-    subscribers::Entity::delete_by_id(subscriber_id).exec(db).await?;
+    subscribers::Entity::delete_by_id(subscriber_id)
+        .exec(db)
+        .await?;
     Ok(())
 }
 
 /// Bulk-delete a vector of subscriber ids on a single list. Scoped to
 /// `list_id` so a checkbox on a different list can't be smuggled in.
-pub async fn bulk_delete(
-    db: &DatabaseConnection,
-    list_id: i32,
-    ids: &[i32],
-) -> AppResult<u64> {
+pub async fn bulk_delete(db: &DatabaseConnection, list_id: i32, ids: &[i32]) -> AppResult<u64> {
     if ids.is_empty() {
         return Ok(0);
     }
@@ -691,13 +700,19 @@ pub async fn import_csv_rows<R: std::io::Read>(
     let mut skipped = 0usize;
 
     for record in reader.records() {
-        let Ok(record) = record else { skipped += 1; continue };
+        let Ok(record) = record else {
+            skipped += 1;
+            continue;
+        };
         let email = record.get(0).unwrap_or("").trim().to_lowercase();
         if email.is_empty() || !is_valid_email(&email) {
             skipped += 1;
             continue;
         }
-        let name = record.get(1).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let name = record
+            .get(1)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
 
         let existing = subscribers::Entity::find()
             .filter(subscribers::Column::Email.eq(&email))
@@ -792,11 +807,7 @@ async fn is_email_bounced_globally(db: &DatabaseConnection, email: &str) -> AppR
 /// Returns true when `email` is on the suppression list for `app_id` or its
 /// domain is on the blocked-domains list. When suppressed the row's
 /// `block_attempts` counter is incremented.
-async fn is_email_suppressed(
-    db: &DatabaseConnection,
-    app_id: i32,
-    email: &str,
-) -> AppResult<bool> {
+async fn is_email_suppressed(db: &DatabaseConnection, app_id: i32, email: &str) -> AppResult<bool> {
     let now = chrono::Utc::now().timestamp();
     let domain = email.split('@').nth(1).unwrap_or("").to_lowercase();
 
@@ -814,20 +825,19 @@ async fn is_email_suppressed(
         return Ok(true);
     }
 
-    if !domain.is_empty() {
-        if let Some(row) = blocked_domains::Entity::find()
+    if !domain.is_empty()
+        && let Some(row) = blocked_domains::Entity::find()
             .filter(blocked_domains::Column::Domain.eq(&domain))
             .filter(blocked_domains::Column::App.eq(app_id))
             .one(db)
             .await?
-        {
-            let next_attempts = row.block_attempts.unwrap_or(0) + 1;
-            let mut active: blocked_domains::ActiveModel = row.into();
-            active.block_attempts = Set(Some(next_attempts));
-            active.timestamp = Set(Some(now));
-            active.update(db).await?;
-            return Ok(true);
-        }
+    {
+        let next_attempts = row.block_attempts.unwrap_or(0) + 1;
+        let mut active: blocked_domains::ActiveModel = row.into();
+        active.block_attempts = Set(Some(next_attempts));
+        active.timestamp = Set(Some(now));
+        active.update(db).await?;
+        return Ok(true);
     }
     Ok(false)
 }

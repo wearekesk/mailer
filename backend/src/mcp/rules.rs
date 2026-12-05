@@ -1,17 +1,17 @@
 use rmcp::{
+    ErrorData,
     handler::server::wrapper::{Json as McpJson, Parameters},
     schemars::JsonSchema,
-    ErrorData,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::routes::api::{
     rules::{CreateRuleBody, RuleResponse},
     subscribers::AckResponse,
 };
 use crate::services::rules as rules_svc;
 use crate::utils::opaque_id::{Brand, OpaqueId};
-use crate::AppState;
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct CreateRuleParams {
@@ -58,7 +58,10 @@ pub async fn create_rule(
     let brand_raw = params.brand_id.raw();
     let body = params.body;
     if body.trigger.trim().is_empty() || body.action.trim().is_empty() {
-        return Err(ErrorData::invalid_params("Trigger and action are required", None));
+        return Err(ErrorData::invalid_params(
+            "Trigger and action are required",
+            None,
+        ));
     }
     let input = rules_svc::RuleInput {
         brand_id: brand_raw,

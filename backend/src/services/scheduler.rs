@@ -13,6 +13,7 @@
 //!    `campaigns.campaign_stopped` so an admin can abort a send mid-flight.
 //! 5. Releases the cron lock on the way out.
 
+use sea_orm::sea_query::ExprTrait;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,7 +23,7 @@ use sea_orm::{
 };
 
 use crate::database::entities::{apps, campaigns, lists, login, subscribers};
-use crate::services::mailer::{mailer_for_brand, EmailProvider, OutboundEmail, StubMailer};
+use crate::services::mailer::{EmailProvider, OutboundEmail, StubMailer, mailer_for_brand};
 use crate::services::personalization::{self, Context};
 use crate::utils::errors::AppResult;
 
@@ -135,7 +136,9 @@ async fn process_autoresponders(db: &DatabaseConnection, now: i64) -> AppResult<
     let app_url = std::env::var("APP_URL").unwrap_or_else(|_| "http://localhost:3000".into());
 
     for email in emails {
-        let Some(ares_id) = email.ares_id else { continue };
+        let Some(ares_id) = email.ares_id else {
+            continue;
+        };
         let Some(parent) = ares::Entity::find_by_id(ares_id).one(db).await? else {
             continue;
         };
@@ -206,11 +209,10 @@ async fn process_autoresponders(db: &DatabaseConnection, now: i64) -> AppResult<
             use std::collections::HashSet;
             let mut include: Option<HashSet<i32>> = None;
             for &seg_id in &segs_in {
-                let ids = crate::services::segments::get_matching_subscriber_ids(
-                    db, seg_id, list_id,
-                )
-                .await
-                .unwrap_or_default();
+                let ids =
+                    crate::services::segments::get_matching_subscriber_ids(db, seg_id, list_id)
+                        .await
+                        .unwrap_or_default();
                 let set: HashSet<i32> = ids.into_iter().collect();
                 include = Some(match include {
                     None => set,
@@ -219,11 +221,10 @@ async fn process_autoresponders(db: &DatabaseConnection, now: i64) -> AppResult<
             }
             let mut exclude: HashSet<i32> = HashSet::new();
             for &seg_id in &segs_out {
-                let ids = crate::services::segments::get_matching_subscriber_ids(
-                    db, seg_id, list_id,
-                )
-                .await
-                .unwrap_or_default();
+                let ids =
+                    crate::services::segments::get_matching_subscriber_ids(db, seg_id, list_id)
+                        .await
+                        .unwrap_or_default();
                 exclude.extend(ids);
             }
             candidates.retain(|s| {
@@ -234,8 +235,7 @@ async fn process_autoresponders(db: &DatabaseConnection, now: i64) -> AppResult<
 
         // Pre-load AR-email attachments once per email so each send clones
         // the bytes instead of re-reading the directory.
-        let ares_attachments =
-            crate::services::attachments::load_for_ares_email(email.id).await;
+        let ares_attachments = crate::services::attachments::load_for_ares_email(email.id).await;
 
         for sub in candidates {
             // Skip if already received this autoresponder email.
@@ -251,12 +251,11 @@ async fn process_autoresponders(db: &DatabaseConnection, now: i64) -> AppResult<
             let rendered_plain = personalization::render(&plain_template, &ctx);
             let rendered_subject = personalization::render(&subject_template, &ctx);
 
-            if email.links_tracking.unwrap_or(1) != 0 {
-                if let Ok(h) =
+            if email.links_tracking.unwrap_or(1) != 0
+                && let Ok(h) =
                     personalization::rewrite_links_for_send(db, &rendered_html, &ctx).await
-                {
-                    rendered_html = h;
-                }
+            {
+                rendered_html = h;
             }
             if email.opens_tracking.unwrap_or(1) != 0 {
                 rendered_html = personalization::insert_open_pixel(&rendered_html, &ctx);
@@ -304,11 +303,11 @@ async fn run_campaign(
     campaign: &campaigns::Model,
     now: i64,
 ) -> AppResult<()> {
-    if let Some(c) = campaigns::Entity::find_by_id(campaign.id).one(db).await? {
-        if c.campaign_stopped.unwrap_or(0) == 1 {
-            tracing::info!(campaign = campaign.id, "campaign stopped — skipping");
-            return Ok(());
-        }
+    if let Some(c) = campaigns::Entity::find_by_id(campaign.id).one(db).await?
+        && c.campaign_stopped.unwrap_or(0) == 1
+    {
+        tracing::info!(campaign = campaign.id, "campaign stopped — skipping");
+        return Ok(());
     }
 
     let send_date_in_past = campaign
@@ -387,13 +386,8 @@ async fn run_campaign(
     // Fully sent — fire campaign_sent rule and bail out.
     if already_sent >= recipient_set.len() {
         if let Some(b) = brand.as_ref() {
-            let _ = crate::services::rules::dispatch_campaign(
-                db,
-                b.id,
-                campaign,
-                "campaign_sent",
-            )
-            .await;
+            let _ = crate::services::rules::dispatch_campaign(db, b.id, campaign, "campaign_sent")
+                .await;
         }
         return Ok(());
     }
@@ -420,20 +414,14 @@ async fn run_campaign(
 
     let app_url = std::env::var("APP_URL").unwrap_or_else(|_| "http://localhost:3000".into());
 
-    let campaign_attachments =
-        crate::services::attachments::load_for_campaign(campaign.id).await;
+    let campaign_attachments = crate::services::attachments::load_for_campaign(campaign.id).await;
 
     // First batch — fire campaign_sending rule.
-    if already_sent == 0 {
-        if let Some(b) = brand.as_ref() {
-            let _ = crate::services::rules::dispatch_campaign(
-                db,
-                b.id,
-                campaign,
-                "campaign_sending",
-            )
-            .await;
-        }
+    if already_sent == 0
+        && let Some(b) = brand.as_ref()
+    {
+        let _ =
+            crate::services::rules::dispatch_campaign(db, b.id, campaign, "campaign_sending").await;
     }
 
     for sub in recipients {
@@ -489,12 +477,10 @@ async fn run_campaign(
         campaigns::Entity::update_many()
             .col_expr(
                 campaigns::Column::Recipients,
-                sea_orm::sea_query::Expr::expr(
-                    sea_orm::sea_query::Func::coalesce([
-                        sea_orm::sea_query::Expr::col(campaigns::Column::Recipients).into(),
-                        sea_orm::sea_query::Expr::val(0).into(),
-                    ])
-                )
+                sea_orm::sea_query::Expr::expr(sea_orm::sea_query::Func::coalesce([
+                    sea_orm::sea_query::Expr::col(campaigns::Column::Recipients),
+                    sea_orm::sea_query::Expr::val(0),
+                ]))
                 .add(1),
             )
             .filter(campaigns::Column::Id.eq(campaign.id))
@@ -502,11 +488,11 @@ async fn run_campaign(
             .await?;
 
         // Bail mid-batch if an admin clicks "stop".
-        if let Ok(Some(c)) = campaigns::Entity::find_by_id(campaign.id).one(db).await {
-            if c.campaign_stopped.unwrap_or(0) == 1 {
-                tracing::info!(campaign = campaign.id, "campaign stopped mid-send");
-                return Ok(());
-            }
+        if let Ok(Some(c)) = campaigns::Entity::find_by_id(campaign.id).one(db).await
+            && c.campaign_stopped.unwrap_or(0) == 1
+        {
+            tracing::info!(campaign = campaign.id, "campaign stopped mid-send");
+            return Ok(());
         }
     }
 

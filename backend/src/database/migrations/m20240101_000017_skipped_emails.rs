@@ -3,7 +3,7 @@ use sea_orm_migration::prelude::*;
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
-#[derive(Iden)]
+#[derive(DeriveIden)]
 enum SkippedEmails {
     Table,
     Id,
@@ -39,6 +39,7 @@ impl MigrationTrait for Migration {
         manager
             .create_index(
                 Index::create()
+                    .if_not_exists()
                     .name("s_list_skip")
                     .table(SkippedEmails::Table)
                     .col(SkippedEmails::List)

@@ -142,7 +142,11 @@ async fn fire_notify(
         return;
     };
 
-    let brand = apps::Entity::find_by_id(brand_id).one(db).await.ok().flatten();
+    let brand = apps::Entity::find_by_id(brand_id)
+        .one(db)
+        .await
+        .ok()
+        .flatten();
     let from_name = brand
         .as_ref()
         .and_then(|b| b.from_name.clone())
@@ -194,7 +198,10 @@ async fn fire_webhook(rule: &rules::Model, trigger: &str, context: &HashMap<Stri
         return;
     };
     let mut body = serde_json::Map::new();
-    body.insert("trigger".into(), serde_json::Value::String(trigger.to_string()));
+    body.insert(
+        "trigger".into(),
+        serde_json::Value::String(trigger.to_string()),
+    );
     for (k, v) in context {
         body.insert(k.clone(), serde_json::Value::String(v.clone()));
     }
@@ -227,14 +234,8 @@ pub async fn dispatch_subscriber_event(
     }
 
     let mut ctx = HashMap::new();
-    ctx.insert(
-        "name".into(),
-        subscriber.name.clone().unwrap_or_default(),
-    );
-    ctx.insert(
-        "email".into(),
-        subscriber.email.clone().unwrap_or_default(),
-    );
+    ctx.insert("name".into(), subscriber.name.clone().unwrap_or_default());
+    ctx.insert("email".into(), subscriber.email.clone().unwrap_or_default());
     if let Some(l) = list {
         ctx.insert("list_name".into(), l.name.unwrap_or_default());
         ctx.insert("list_id".into(), l.id.to_string());
@@ -254,7 +255,10 @@ pub async fn dispatch_campaign(
         "campaign_title".into(),
         campaign.title.clone().unwrap_or_default(),
     );
-    ctx.insert("subject".into(), campaign.subject.clone().unwrap_or_default());
+    ctx.insert(
+        "subject".into(),
+        campaign.subject.clone().unwrap_or_default(),
+    );
     ctx.insert(
         "from_name".into(),
         campaign.from_name.clone().unwrap_or_default(),

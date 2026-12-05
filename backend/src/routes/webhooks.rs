@@ -13,18 +13,17 @@
 //! complete the topic subscription handshake.
 
 use poem::{
-    handler,
+    IntoResponse, handler,
     http::StatusCode,
     web::{Data, Form, Json, Query},
-    IntoResponse,
 };
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 
+use crate::AppState;
 use crate::services::subscribers;
 use crate::utils::opaque_id::{List, OpaqueId};
-use crate::AppState;
 
 /// Default threshold before soft-bounces are promoted to hard-bounce.
 const HARD_BOUNCE_THRESHOLD: i32 = 3;
@@ -66,7 +65,10 @@ pub async fn sns_bounce(
         None => return StatusCode::OK,
     };
 
-    let bounce_type = bounce.get("bounceType").and_then(|v| v.as_str()).unwrap_or("");
+    let bounce_type = bounce
+        .get("bounceType")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     let bounce_subtype = bounce
         .get("bounceSubType")
         .and_then(|v| v.as_str())
@@ -84,7 +86,9 @@ pub async fn sns_bounce(
     }
 
     let result = match bounce_type {
-        "Permanent" => subscribers::mark_bounced(&state.db, problem_email).await.map(|_| ()),
+        "Permanent" => subscribers::mark_bounced(&state.db, problem_email)
+            .await
+            .map(|_| ()),
         "Transient" if bounce_subtype != "General" => {
             subscribers::record_soft_bounce(&state.db, problem_email, HARD_BOUNCE_THRESHOLD).await
         }
@@ -163,9 +167,7 @@ fn is_amazonaws_url(url: &str) -> bool {
     url::Url::parse(url)
         .ok()
         .and_then(|u| u.host_str().map(|h| h.to_string()))
-        .map(|host| {
-            host.ends_with(".amazonaws.com") || host == "amazonaws.com"
-        })
+        .map(|host| host.ends_with(".amazonaws.com") || host == "amazonaws.com")
         .unwrap_or(false)
 }
 
@@ -193,12 +195,8 @@ pub struct ElasticEmailQuery {
     pub postback: Option<String>,
 }
 
-const ELASTICEMAIL_HARD_BOUNCE_CATEGORIES: &[&str] = &[
-    "BlackListed",
-    "AccountProblem",
-    "DNSProblem",
-    "NoMailbox",
-];
+const ELASTICEMAIL_HARD_BOUNCE_CATEGORIES: &[&str] =
+    &["BlackListed", "AccountProblem", "DNSProblem", "NoMailbox"];
 
 /// `POST /webhooks/elasticemail` — Elastic Email sends events as GET-style
 /// query parameters.
@@ -259,13 +257,18 @@ pub async fn mailjet(
     Data(state): Data<&AppState>,
 ) -> impl IntoResponse {
     for evt in events {
-        let Some(email) = evt.email.as_deref() else { continue };
+        let Some(email) = evt.email.as_deref() else {
+            continue;
+        };
         if !subscribers::is_valid_email(email) {
             continue;
         }
         let list_id = evt.custom_id.as_deref().and_then(parse_list_token);
         let event = evt.event.as_deref().unwrap_or("");
-        let hard_bounce = matches!(evt.hard_bounce, Some(Value::Bool(true)) | Some(Value::Number(_)) | Some(Value::String(_)));
+        let hard_bounce = matches!(
+            evt.hard_bounce,
+            Some(Value::Bool(true)) | Some(Value::Number(_)) | Some(Value::String(_))
+        );
 
         match event {
             "bounce" if hard_bounce => {
@@ -305,11 +308,16 @@ pub async fn sendgrid(
     Data(state): Data<&AppState>,
 ) -> impl IntoResponse {
     for evt in events {
-        let Some(email) = evt.email.as_deref() else { continue };
+        let Some(email) = evt.email.as_deref() else {
+            continue;
+        };
         if !subscribers::is_valid_email(email) {
             continue;
         }
-        let list_id = evt.category.first().and_then(|s| parse_list_token(s.as_str()));
+        let list_id = evt
+            .category
+            .first()
+            .and_then(|s| parse_list_token(s.as_str()));
         let event = evt.event.as_deref().unwrap_or("");
 
         match event {

@@ -13,6 +13,8 @@ pub struct Model {
     pub from_name: Option<String>,
     pub from_email: Option<String>,
     pub reply_to: Option<String>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub template_json: Option<Json>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

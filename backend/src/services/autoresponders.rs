@@ -8,10 +8,7 @@ use sea_orm::{
 use crate::database::entities::{ares, ares_emails, lists};
 use crate::utils::errors::{AppError, AppResult};
 
-pub async fn list_for_brand(
-    db: &DatabaseConnection,
-    brand_id: i32,
-) -> AppResult<Vec<ares::Model>> {
+pub async fn list_for_brand(db: &DatabaseConnection, brand_id: i32) -> AppResult<Vec<ares::Model>> {
     // ares is keyed by list, lists are keyed by app — join via list ids.
     let list_ids: Vec<i32> = lists::Entity::find()
         .filter(lists::Column::App.eq(brand_id))
@@ -31,10 +28,7 @@ pub async fn list_for_brand(
 }
 
 /// Every autoresponder attached to a single list.
-pub async fn list_for_list(
-    db: &DatabaseConnection,
-    list_id: i32,
-) -> AppResult<Vec<ares::Model>> {
+pub async fn list_for_list(db: &DatabaseConnection, list_id: i32) -> AppResult<Vec<ares::Model>> {
     Ok(ares::Entity::find()
         .filter(ares::Column::List.eq(list_id))
         .order_by_asc(ares::Column::Id)
@@ -54,10 +48,7 @@ pub struct AutoresponderInput {
     pub custom_field: Option<String>,
 }
 
-pub async fn create(
-    db: &DatabaseConnection,
-    input: AutoresponderInput,
-) -> AppResult<i32> {
+pub async fn create(db: &DatabaseConnection, input: AutoresponderInput) -> AppResult<i32> {
     let active = ares::ActiveModel {
         name: Set(Some(input.name)),
         list: Set(Some(input.list_id)),
@@ -68,11 +59,7 @@ pub async fn create(
     Ok(active.insert(db).await?.id)
 }
 
-pub async fn update_title(
-    db: &DatabaseConnection,
-    id: i32,
-    name: &str,
-) -> AppResult<()> {
+pub async fn update_title(db: &DatabaseConnection, id: i32, name: &str) -> AppResult<()> {
     let row = ares::Entity::find_by_id(id)
         .one(db)
         .await?
@@ -105,10 +92,7 @@ pub async fn list_emails(
         .await?)
 }
 
-pub async fn find_email(
-    db: &DatabaseConnection,
-    id: i32,
-) -> AppResult<Option<ares_emails::Model>> {
+pub async fn find_email(db: &DatabaseConnection, id: i32) -> AppResult<Option<ares_emails::Model>> {
     Ok(ares_emails::Entity::find_by_id(id).one(db).await?)
 }
 

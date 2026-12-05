@@ -123,11 +123,12 @@ pub async fn build(db: &DatabaseConnection, campaign_id: i32) -> AppResult<Campa
             });
         }
     }
-    top_links.sort_by(|a, b| b.clicks.cmp(&a.clicks));
+    top_links.sort_by_key(|l| std::cmp::Reverse(l.clicks));
     top_links.truncate(10);
 
     // Per-status subscriber lists, scoped to last_campaign = this campaign.
-    let unsubscribed_subs = scope_recipients(db, campaign_id, RecipientFilter::Unsubscribed).await?;
+    let unsubscribed_subs =
+        scope_recipients(db, campaign_id, RecipientFilter::Unsubscribed).await?;
     let bounced_subs = scope_recipients(db, campaign_id, RecipientFilter::Bounced).await?;
     let complained_subs = scope_recipients(db, campaign_id, RecipientFilter::Complained).await?;
 
@@ -180,7 +181,7 @@ fn summarize_opens(raw: &str) -> (i64, i64, Vec<(String, i64)>) {
         *by_country.entry(country).or_insert(0) += 1;
     }
     let mut sorted: Vec<(String, i64)> = by_country.into_iter().collect();
-    sorted.sort_by(|a, b| b.1.cmp(&a.1));
+    sorted.sort_by_key(|c| std::cmp::Reverse(c.1));
     sorted.truncate(12);
     (unique.len() as i64, total, sorted)
 }
@@ -197,8 +198,8 @@ async fn scope_recipients(
     campaign_id: i32,
     filter: RecipientFilter,
 ) -> AppResult<Vec<RecipientRow>> {
-    let mut query = subscribers::Entity::find()
-        .filter(subscribers::Column::LastCampaign.eq(campaign_id));
+    let mut query =
+        subscribers::Entity::find().filter(subscribers::Column::LastCampaign.eq(campaign_id));
     query = match filter {
         RecipientFilter::Unsubscribed => query.filter(subscribers::Column::Unsubscribed.eq(1i16)),
         RecipientFilter::Bounced => query.filter(subscribers::Column::Bounced.eq(1i16)),
@@ -294,7 +295,7 @@ pub async fn build_ares_email(
             });
         }
     }
-    top_links.sort_by(|a, b| b.clicks.cmp(&a.clicks));
+    top_links.sort_by_key(|l| std::cmp::Reverse(l.clicks));
     top_links.truncate(10);
 
     Ok(AresEmailReport {

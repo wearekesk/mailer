@@ -2,10 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use sea_orm::{
-    ColumnTrait, DatabaseBackend, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
-    Statement,
-};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder};
 
 use crate::database::entities::{campaigns, links, lists, subscribers};
 use crate::utils::errors::AppResult;
@@ -66,10 +63,10 @@ pub async fn purge_no_opens(
     let mut openers: HashSet<i32> = HashSet::new();
     for c in &recent_campaigns {
         for entry in c.opens.as_deref().unwrap_or("").split(',') {
-            if let Some(sid_str) = entry.split(':').next() {
-                if let Ok(sid) = sid_str.trim().parse::<i32>() {
-                    openers.insert(sid);
-                }
+            if let Some(sid_str) = entry.split(':').next()
+                && let Ok(sid) = sid_str.trim().parse::<i32>()
+            {
+                openers.insert(sid);
             }
         }
     }
@@ -113,17 +110,18 @@ async fn campaigns_sent_since(
     db: &DatabaseConnection,
     cutoff: i64,
 ) -> AppResult<Vec<campaigns::Model>> {
-    // `campaigns.sent` is stored as a stringified epoch — use raw SQL to
-    // cast and filter.
-    let stmt = Statement::from_sql_and_values(
-        DatabaseBackend::Postgres,
-        r#"SELECT * FROM campaigns
-           WHERE sent IS NOT NULL
-             AND sent <> ''
-             AND CAST(sent AS BIGINT) >= $1"#,
-        [cutoff.into()],
-    );
-    let rows = campaigns::Entity::find().from_raw_sql(stmt).all(db).await?;
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait};
+    // `campaigns.sent` is a stringified epoch; cast it for the comparison.
+    let rows = campaigns::Entity::find()
+        .filter(campaigns::Column::Sent.is_not_null())
+        .filter(campaigns::Column::Sent.ne(""))
+        .filter(
+            Expr::col((campaigns::Entity, campaigns::Column::Sent))
+                .cast_as(Alias::new("BIGINT"))
+                .gte(cutoff),
+        )
+        .all(db)
+        .await?;
     Ok(rows)
 }
 
@@ -233,7 +231,10 @@ pub async fn detect_conflicts(
         if key.is_empty() {
             continue;
         }
-        by_email.entry(key).or_default().push(s.list.unwrap_or_default());
+        by_email
+            .entry(key)
+            .or_default()
+            .push(s.list.unwrap_or_default());
     }
 
     let mut out: Vec<ConflictRow> = by_email

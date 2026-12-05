@@ -53,11 +53,7 @@ pub async fn create(
     Ok(active.insert(db).await?.id)
 }
 
-pub async fn update(
-    db: &DatabaseConnection,
-    id: i32,
-    input: TemplateInput,
-) -> AppResult<()> {
+pub async fn update(db: &DatabaseConnection, id: i32, input: TemplateInput) -> AppResult<()> {
     let row = template::Entity::find_by_id(id)
         .one(db)
         .await?

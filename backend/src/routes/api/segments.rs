@@ -1,15 +1,17 @@
 use poem::{
-    handler,
+    IntoResponse, Response, handler,
     web::{Data, Json, Path},
-    IntoResponse, Response,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::routes::api::{auth::ApiAuth, bad_request, internal_error, not_found};
-use crate::services::{brands, segments::{self, SegmentInput}};
-use crate::utils::opaque_id::{Brand, List, OpaqueId, Segment};
 use crate::AppState;
+use crate::routes::api::{auth::ApiAuth, bad_request, internal_error, not_found};
+use crate::services::{
+    brands,
+    segments::{self, SegmentInput},
+};
+use crate::utils::opaque_id::{Brand, List, OpaqueId, Segment};
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct SegmentResponse {

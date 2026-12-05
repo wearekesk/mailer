@@ -3,7 +3,7 @@ use sea_orm_migration::prelude::*;
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
-#[derive(Iden)]
+#[derive(DeriveIden)]
 enum Login {
     Table,
     Id,
@@ -81,17 +81,9 @@ impl MigrationTrait for Migration {
                     .col(ColumnDef::new(Login::CronAres).small_integer().null())
                     .col(ColumnDef::new(Login::CronCsv).small_integer().null())
                     .col(ColumnDef::new(Login::CronSeg).small_integer().null())
-                    .col(
-                        ColumnDef::new(Login::AuthEnabled)
-                            .small_integer()
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Login::AuthEnabled).small_integer().null())
                     .col(ColumnDef::new(Login::DarkMode).small_integer().null())
-                    .col(
-                        ColumnDef::new(Login::StrictDelete)
-                            .small_integer()
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Login::StrictDelete).small_integer().null())
                     .to_owned(),
             )
             .await

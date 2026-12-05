@@ -7,8 +7,8 @@
 use sea_orm::{DatabaseConnection, EntityTrait};
 
 use crate::database::entities::{apps, lists, subscribers};
-use crate::services::mailer::{mailer_for_brand, OutboundEmail, StubMailer};
-use crate::services::personalization::{render, Context};
+use crate::services::mailer::{OutboundEmail, StubMailer, mailer_for_brand};
+use crate::services::personalization::{Context, render};
 use crate::utils::errors::AppResult;
 use crate::utils::opaque_id::{List, OpaqueId, Subscriber};
 

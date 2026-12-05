@@ -1,17 +1,17 @@
 use rmcp::{
+    ErrorData,
     handler::server::wrapper::{Json as McpJson, Parameters},
     schemars::JsonSchema,
-    ErrorData,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::routes::api::{
     settings::{BlockedDomainResponse, SuppressionResponse},
     subscribers::AckResponse,
 };
 use crate::services::settings as settings_svc;
 use crate::utils::opaque_id::{Brand, OpaqueId};
-use crate::AppState;
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct AddSuppressionParams {
@@ -123,6 +123,8 @@ pub async fn delete_blocked_domain(
 ) -> Result<McpJson<AckResponse>, ErrorData> {
     settings_svc::delete_blocked_domain(&state.db, params.id)
         .await
-        .map_err(|e| ErrorData::internal_error(format!("delete blocked domain error: {e}"), None))?;
+        .map_err(|e| {
+            ErrorData::internal_error(format!("delete blocked domain error: {e}"), None)
+        })?;
     Ok(McpJson(AckResponse { ok: true }))
 }

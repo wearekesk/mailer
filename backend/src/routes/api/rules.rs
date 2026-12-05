@@ -1,15 +1,17 @@
 use poem::{
-    handler,
+    IntoResponse, Response, handler,
     web::{Data, Json, Path},
-    IntoResponse, Response,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::routes::api::{auth::ApiAuth, bad_request, internal_error, not_found};
-use crate::services::{brands, rules::{self, RuleInput}};
-use crate::utils::opaque_id::{Brand, OpaqueId};
 use crate::AppState;
+use crate::routes::api::{auth::ApiAuth, bad_request, internal_error, not_found};
+use crate::services::{
+    brands,
+    rules::{self, RuleInput},
+};
+use crate::utils::opaque_id::{Brand, OpaqueId};
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct RuleResponse {

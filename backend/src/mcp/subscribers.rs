@@ -1,18 +1,18 @@
 use rmcp::{
+    ErrorData,
     handler::server::wrapper::{Json as McpJson, Parameters},
     schemars::JsonSchema,
-    ErrorData,
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::database::entities::subscribers as db_subscribers;
 use crate::routes::api::subscribers::{
-    nonempty, AckResponse, CountResponse, StatusResponse, SubscribeBody, SubscribeResponse,
+    AckResponse, CountResponse, StatusResponse, SubscribeBody, SubscribeResponse, nonempty,
 };
 use crate::services::{lists as lists_svc, subscribers as subscribers_svc};
 use crate::utils::opaque_id::{List, OpaqueId};
-use crate::AppState;
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct SubscribeParams {
@@ -105,7 +105,12 @@ pub async fn get_subscriber_count(
     match lists_svc::find_list(&state.db, raw).await {
         Ok(Some(_)) => {}
         Ok(None) => return Err(ErrorData::invalid_params("List does not exist", None)),
-        Err(e) => return Err(ErrorData::internal_error(format!("find_list error: {e}"), None)),
+        Err(e) => {
+            return Err(ErrorData::internal_error(
+                format!("find_list error: {e}"),
+                None,
+            ));
+        }
     }
 
     let active = subscribers_svc::active_count(&state.db, raw)
@@ -137,7 +142,12 @@ pub async fn delete_subscriber(
     match lists_svc::find_list(&state.db, raw).await {
         Ok(Some(_)) => {}
         Ok(None) => return Err(ErrorData::invalid_params("List does not exist", None)),
-        Err(e) => return Err(ErrorData::internal_error(format!("find_list error: {e}"), None)),
+        Err(e) => {
+            return Err(ErrorData::internal_error(
+                format!("find_list error: {e}"),
+                None,
+            ));
+        }
     }
 
     subscribers_svc::delete(&state.db, &params.email, raw)

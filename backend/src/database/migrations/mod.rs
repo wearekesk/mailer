@@ -19,6 +19,7 @@ mod m20240101_000016_blocked_domains;
 mod m20240101_000017_skipped_emails;
 mod m20240101_000018_rules;
 mod m20240101_000019_webhooks_log;
+mod m20261206_000020_sessions_and_template_json;
 
 pub struct Migrator;
 
@@ -45,6 +46,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20240101_000017_skipped_emails::Migration),
             Box::new(m20240101_000018_rules::Migration),
             Box::new(m20240101_000019_webhooks_log::Migration),
+            Box::new(m20261206_000020_sessions_and_template_json::Migration),
         ]
     }
 }

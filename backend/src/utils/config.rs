@@ -13,8 +13,7 @@ impl Config {
         Ok(Self {
             database_url: std::env::var("DATABASE_URL")
                 .unwrap_or_else(|_| "postgres://localhost/mailer".to_string()),
-            bind_addr: std::env::var("BIND_ADDR")
-                .unwrap_or_else(|_| "0.0.0.0:3000".to_string()),
+            bind_addr: std::env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:3000".to_string()),
             app_url: std::env::var("APP_URL")
                 .unwrap_or_else(|_| "http://localhost:3000".to_string()),
             secret_key: std::env::var("SECRET_KEY")

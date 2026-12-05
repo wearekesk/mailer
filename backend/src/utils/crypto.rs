@@ -21,9 +21,9 @@
 
 use std::sync::OnceLock;
 
-use aes::cipher::{generic_array::GenericArray, BlockDecrypt, BlockEncrypt, KeyInit};
 use aes::Aes128;
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit, generic_array::GenericArray};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 
 const MAGIC: [u8; 4] = *b"SNDY";
@@ -125,6 +125,25 @@ pub fn decode_tracking_token(token: &str) -> Option<(i32, i32)> {
     Some((id1, id2))
 }
 
+// ── Random tokens ────────────────────────────────────────────────────────────
+
+/// Cryptographically secure random alphanumeric string (ThreadRng is a CSPRNG).
+pub fn random_alphanumeric(len: usize) -> String {
+    use rand::RngExt;
+    const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    let mut rng = rand::rng();
+    (0..len)
+        .map(|_| CHARS[rng.random_range(0..CHARS.len())] as char)
+        .collect()
+}
+
+/// `n` random bytes, hex-encoded (2n chars).
+pub fn random_hex(n: usize) -> String {
+    let mut buf = vec![0u8; n];
+    rand::fill(&mut buf[..]);
+    hex::encode(buf)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,7 +201,13 @@ mod tests {
     #[test]
     fn tracking_token_round_trip() {
         init_secret("test-secret-key");
-        for (a, b) in [(0, 0), (1, 2), (-1, 1), (i32::MAX, i32::MIN), (12345, 67890)] {
+        for (a, b) in [
+            (0, 0),
+            (1, 2),
+            (-1, 1),
+            (i32::MAX, i32::MIN),
+            (12345, 67890),
+        ] {
             let tok = encode_tracking_token(a, b);
             assert_eq!(decode_tracking_token(&tok), Some((a, b)));
         }

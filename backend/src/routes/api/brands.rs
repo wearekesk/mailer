@@ -1,15 +1,14 @@
 use poem::{
-    handler,
+    IntoResponse, Response, handler,
     web::{Data, Json, Path},
-    IntoResponse, Response,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::routes::api::{auth::ApiAuth, bad_request, internal_error, not_found};
 use crate::services::brands::{self, BrandInput};
 use crate::utils::opaque_id::{Brand, OpaqueId};
-use crate::AppState;
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct BrandResponse {
@@ -192,7 +191,9 @@ pub async fn update(
     };
 
     let input = BrandInput {
-        app_name: body.name.unwrap_or_else(|| existing.app_name.clone().unwrap_or_default()),
+        app_name: body
+            .name
+            .unwrap_or_else(|| existing.app_name.clone().unwrap_or_default()),
         from_name: body.from_name.or(existing.from_name),
         from_email: body.from_email.or(existing.from_email),
         reply_to: body.reply_to.or(existing.reply_to),

@@ -38,6 +38,8 @@ pub struct Model {
     pub web_version_lang: Option<String>,
     pub campaign_stopped: Option<i16>,
     pub ignore_checks: Option<i16>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub template_json: Option<Json>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

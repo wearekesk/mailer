@@ -1,3 +1,4 @@
+use sea_orm::sea_query::ExprTrait;
 use std::collections::HashSet;
 
 use sea_orm::{
@@ -83,8 +84,8 @@ pub async fn create(
         .await
         .map_err(|e| AppError::BadRequest(e.to_string()))?;
 
-        let derived_brand = derived_brand
-            .ok_or_else(|| AppError::BadRequest("no targets supplied".to_string()))?;
+        let derived_brand =
+            derived_brand.ok_or_else(|| AppError::BadRequest("no targets supplied".to_string()))?;
         brand_id = Some(derived_brand);
 
         let gdpr_only = apps::Entity::find_by_id(derived_brand)
@@ -172,13 +173,13 @@ pub async fn create(
         };
         let inserted = row.insert(db).await?;
 
-        if let Some(brand) = apps::Entity::find_by_id(app).one(db).await? {
-            if brand.allocated_quota.unwrap_or(-1) != -1 {
-                let new_quota = brand.current_quota.unwrap_or(0) + to_send;
-                let mut active: apps::ActiveModel = brand.into();
-                active.current_quota = Set(Some(new_quota));
-                active.update(db).await?;
-            }
+        if let Some(brand) = apps::Entity::find_by_id(app).one(db).await?
+            && brand.allocated_quota.unwrap_or(-1) != -1
+        {
+            let new_quota = brand.current_quota.unwrap_or(0) + to_send;
+            let mut active: apps::ActiveModel = brand.into();
+            active.current_quota = Set(Some(new_quota));
+            active.update(db).await?;
         }
 
         return Ok(CampaignOutcome::Sending {
@@ -356,10 +357,7 @@ pub async fn resolve_recipient_ids(
         }
     }
 
-    let rows = query
-        .order_by_asc(subscribers::Column::Id)
-        .all(db)
-        .await?;
+    let rows = query.order_by_asc(subscribers::Column::Id).all(db).await?;
 
     // Dedup by email (lowest id wins) so a subscriber on multiple lists
     // gets exactly one send.
@@ -429,10 +427,7 @@ pub fn check_broken_links(html: &str) -> Vec<String> {
 
 /// Flip `campaigns.ignore_checks = 1` so the editor stops nagging about
 /// suspicious hrefs before send.
-pub async fn dismiss_broken_link_check(
-    db: &DatabaseConnection,
-    campaign_id: i32,
-) -> AppResult<()> {
+pub async fn dismiss_broken_link_check(db: &DatabaseConnection, campaign_id: i32) -> AppResult<()> {
     use sea_orm::ActiveModelTrait;
     let row = campaigns::Entity::find_by_id(campaign_id)
         .one(db)

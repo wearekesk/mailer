@@ -14,14 +14,15 @@
 
 use std::collections::BTreeMap;
 
+use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend,
-    DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Statement,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, DatabaseConnection, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect,
 };
 
-use crate::database::entities::{lists as lists_entity, seg, seg_cons};
-use crate::services::lists::{parse_custom_fields, CustomFieldType};
-use crate::utils::errors::{AppError, AppResult};
+use crate::database::entities::{lists as lists_entity, seg, seg_cons, subscribers};
+use crate::services::lists::{CustomFieldType, parse_custom_fields};
+use crate::utils::errors::AppResult;
 
 #[derive(Debug, Clone, Default)]
 pub struct SegmentInput {
@@ -40,10 +41,7 @@ pub struct ConditionInput {
 
 // ── CRUD ────────────────────────────────────────────────────────────────────
 
-pub async fn list_for_brand(
-    db: &DatabaseConnection,
-    brand_id: i32,
-) -> AppResult<Vec<seg::Model>> {
+pub async fn list_for_brand(db: &DatabaseConnection, brand_id: i32) -> AppResult<Vec<seg::Model>> {
     Ok(seg::Entity::find()
         .filter(seg::Column::App.eq(brand_id))
         .order_by_asc(seg::Column::Id)
@@ -52,10 +50,7 @@ pub async fn list_for_brand(
 }
 
 /// Every segment attached to a single list.
-pub async fn list_for_list(
-    db: &DatabaseConnection,
-    list_id: i32,
-) -> AppResult<Vec<seg::Model>> {
+pub async fn list_for_list(db: &DatabaseConnection, list_id: i32) -> AppResult<Vec<seg::Model>> {
     Ok(seg::Entity::find()
         .filter(seg::Column::List.eq(list_id))
         .order_by_asc(seg::Column::Id)
@@ -67,11 +62,7 @@ pub async fn find(db: &DatabaseConnection, id: i32) -> AppResult<Option<seg::Mod
     Ok(seg::Entity::find_by_id(id).one(db).await?)
 }
 
-pub async fn create(
-    db: &DatabaseConnection,
-    brand_id: i32,
-    input: SegmentInput,
-) -> AppResult<i32> {
+pub async fn create(db: &DatabaseConnection, brand_id: i32, input: SegmentInput) -> AppResult<i32> {
     let active = seg::ActiveModel {
         name: Set(Some(input.name)),
         app: Set(Some(brand_id)),
@@ -140,74 +131,47 @@ pub async fn get_matching_subscriber_ids(
     // Bucket by group_id.
     let mut groups: BTreeMap<i32, Vec<seg_cons::Model>> = BTreeMap::new();
     for c in conditions {
-        groups
-            .entry(c.group_id.unwrap_or(0))
-            .or_default()
-            .push(c);
+        groups.entry(c.group_id.unwrap_or(0)).or_default().push(c);
     }
 
-    let mut bind_values: Vec<sea_orm::Value> = Vec::new();
-    let mut bind_idx: usize = 1;
-    let mut group_sqls: Vec<String> = Vec::new();
+    // Each group → AND of its builtin conditions; groups → OR'ed together.
+    // Custom-field conditions are evaluated in memory afterwards.
+    let mut groups_cond = Condition::any();
     let mut group_custom: Vec<Vec<seg_cons::Model>> = Vec::new();
-
+    let has_groups = !groups.is_empty();
     for (_, conds) in groups {
-        let mut parts = Vec::new();
+        let mut all = Condition::all();
         let mut customs = Vec::new();
         for c in conds {
-            match translate_builtin(&c, &mut bind_idx) {
-                Some((frag, vals)) => {
-                    parts.push(frag);
-                    bind_values.extend(vals);
-                }
+            match builtin_condition(&c) {
+                Some(expr) => all = all.add(expr),
                 None => customs.push(c),
             }
         }
-        let sql = if parts.is_empty() {
-            // A group made entirely of custom-field conditions has no SQL
-            // contribution — every row may pass and we filter in-memory.
-            "TRUE".to_string()
-        } else {
-            format!("({})", parts.join(" AND "))
-        };
-        group_sqls.push(sql);
+        // An empty `Condition::all()` renders as TRUE, matching the old
+        // behaviour for groups made only of custom-field conditions.
+        groups_cond = groups_cond.add(all);
         group_custom.push(customs);
     }
 
-    // List filter binding.
-    let list_placeholder = next_bind(&mut bind_idx);
-    bind_values.push(sea_orm::Value::from(list_id));
-
-    let group_clause = if group_sqls.is_empty() {
-        String::new()
-    } else {
-        format!(" AND ({})", group_sqls.join(" OR "))
-    };
-
+    let mut query = subscribers::Entity::find()
+        .select_only()
+        .column(subscribers::Column::Id)
+        .column(subscribers::Column::CustomFields)
+        .filter(subscribers::Column::List.eq(list_id))
+        .filter(subscribers::Column::Unsubscribed.eq(0))
+        .filter(subscribers::Column::Bounced.eq(0))
+        .filter(subscribers::Column::Complaint.eq(0))
+        .filter(subscribers::Column::Confirmed.eq(1))
+        .order_by_asc(subscribers::Column::Id);
+    if has_groups {
+        query = query.filter(groups_cond);
+    }
     let need_custom = group_custom.iter().any(|g| !g.is_empty());
-    let select_cols = if need_custom {
-        "id, custom_fields"
-    } else {
-        "id, NULL::text AS custom_fields"
-    };
-
-    let sql = format!(
-        "SELECT {select_cols} \
-         FROM subscribers \
-         WHERE list = {list_placeholder} \
-           AND unsubscribed = 0 AND bounced = 0 AND complaint = 0 AND confirmed = 1\
-         {group_clause} \
-         ORDER BY id ASC"
-    );
-
-    let stmt = Statement::from_sql_and_values(DatabaseBackend::Postgres, &sql, bind_values);
-    let rows = db.query_all(stmt).await?;
+    let rows: Vec<(i32, Option<String>)> = query.into_tuple().all(db).await?;
 
     if !need_custom {
-        return Ok(rows
-            .into_iter()
-            .filter_map(|r| r.try_get::<i32>("", "id").ok())
-            .collect());
+        return Ok(rows.into_iter().map(|(id, _)| id).collect());
     }
 
     // In-memory filter for groups with custom-field conditions.
@@ -224,12 +188,8 @@ pub async fn get_matching_subscriber_ids(
         .collect();
 
     let mut out = Vec::new();
-    for row in rows {
-        let id: i32 = match row.try_get("", "id") {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-        let cf: String = row.try_get::<String>("", "custom_fields").unwrap_or_default();
+    for (id, cf) in rows {
+        let cf = cf.unwrap_or_default();
         let values: Vec<&str> = cf.split("%s%").collect();
 
         // Row passes if ANY group's custom conditions all hold (mirrors the
@@ -268,108 +228,79 @@ pub async fn get_matching_subscriber_ids(
     Ok(out)
 }
 
-// ── SQL translation helpers ─────────────────────────────────────────────────
+// ── Condition translation ───────────────────────────────────────────────────
 
-fn translate_builtin(
-    c: &seg_cons::Model,
-    bind_idx: &mut usize,
-) -> Option<(String, Vec<sea_orm::Value>)> {
-    let field = c.field.as_deref().unwrap_or("").to_ascii_lowercase();
-    let comparison = c.comparison.as_deref().unwrap_or("");
-    let raw_val = c.val.as_deref().unwrap_or("");
-    let column = builtin_column(&field)?;
-
-    match comparison {
-        "is" | "equals" | "=" => Some(eq(column, raw_val, bind_idx, false)),
-        "is_not" | "not_equals" | "!=" => Some(eq(column, raw_val, bind_idx, true)),
-        "contains" => Some(like(column, raw_val, bind_idx, false, false, false)),
-        "not_contains" => Some(like(column, raw_val, bind_idx, false, false, true)),
-        "starts_with" => Some(like(column, raw_val, bind_idx, true, false, false)),
-        "ends_with" => Some(like(column, raw_val, bind_idx, false, true, false)),
-        "is_empty" => Some((
-            format!("({column} IS NULL OR {column} = '')"),
-            Vec::new(),
-        )),
-        "is_not_empty" => Some((
-            format!("({column} IS NOT NULL AND {column} <> '')"),
-            Vec::new(),
-        )),
-        "greater_than" | ">" => num_compare(column, raw_val, ">", bind_idx),
-        "less_than" | "<" => num_compare(column, raw_val, "<", bind_idx),
-        _ => None,
-    }
+/// Whether a builtin column holds text or an integer. Comparisons are typed
+/// accordingly so Postgres never sees `integer = text`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ColKind {
+    Text,
+    Int,
 }
 
-fn builtin_column(field: &str) -> Option<&'static str> {
+/// Whitelisted builtin subscriber columns a segment condition may target.
+fn builtin_column(field: &str) -> Option<(subscribers::Column, ColKind)> {
+    use subscribers::Column as C;
     Some(match field {
-        "email" => "email",
-        "name" => "name",
-        "country" => "country",
-        "ip" => "ip",
-        "referrer" => "referrer",
-        "gdpr" => "gdpr",
-        "timestamp" => "timestamp",
-        "join_date" => "join_date",
-        "last_campaign" => "last_campaign",
-        "last_ares" => "last_ares",
-        "added_via" => "added_via",
+        "email" => (C::Email, ColKind::Text),
+        "name" => (C::Name, ColKind::Text),
+        "country" => (C::Country, ColKind::Text),
+        "ip" => (C::Ip, ColKind::Text),
+        "referrer" => (C::Referrer, ColKind::Text),
+        "gdpr" => (C::Gdpr, ColKind::Int),
+        "timestamp" => (C::Timestamp, ColKind::Int),
+        "join_date" => (C::JoinDate, ColKind::Int),
+        "last_campaign" => (C::LastCampaign, ColKind::Int),
+        "last_ares" => (C::LastAres, ColKind::Int),
+        "added_via" => (C::AddedVia, ColKind::Int),
         _ => return None,
     })
 }
 
-fn next_bind(bind_idx: &mut usize) -> String {
-    let s = format!("${bind_idx}");
-    *bind_idx += 1;
-    s
+/// Translate one condition on a builtin column into a typed expression.
+/// Returns `None` for custom fields (evaluated in memory) and for
+/// unsupported/ill-typed comparisons, which are ignored as before.
+fn builtin_condition(c: &seg_cons::Model) -> Option<Expr> {
+    // Scoped: ExprTrait's `contains`/`like` would shadow str methods elsewhere.
+    use sea_orm::sea_query::{ExprTrait, extension::postgres::PgExpr};
+    let field = c.field.as_deref().unwrap_or("").to_ascii_lowercase();
+    let comparison = c.comparison.as_deref().unwrap_or("");
+    let raw = c.val.as_deref().unwrap_or("");
+    let (column, kind) = builtin_column(&field)?;
+    let col = Expr::col((subscribers::Entity, column));
+    let num = || raw.trim().parse::<i64>().ok();
+
+    Some(match (comparison, kind) {
+        ("is" | "equals" | "=", ColKind::Text) => col.eq(raw),
+        ("is" | "equals" | "=", ColKind::Int) => col.eq(num()?),
+        ("is_not" | "not_equals" | "!=", ColKind::Text) => col.ne(raw),
+        ("is_not" | "not_equals" | "!=", ColKind::Int) => col.ne(num()?),
+        ("contains", ColKind::Text) => col.ilike(like_pattern(raw, true, true)),
+        ("not_contains", ColKind::Text) => col.not_ilike(like_pattern(raw, true, true)),
+        ("starts_with", ColKind::Text) => col.ilike(like_pattern(raw, false, true)),
+        ("ends_with", ColKind::Text) => col.ilike(like_pattern(raw, true, false)),
+        ("is_empty", ColKind::Text) => col.clone().is_null().or(col.eq("")),
+        ("is_empty", ColKind::Int) => col.is_null(),
+        ("is_not_empty", ColKind::Text) => col.clone().is_not_null().and(col.ne("")),
+        ("is_not_empty", ColKind::Int) => col.is_not_null(),
+        ("greater_than" | ">", ColKind::Int) => col.gt(num()?),
+        ("less_than" | "<", ColKind::Int) => col.lt(num()?),
+        _ => return None,
+    })
 }
 
-fn eq(
-    column: &str,
-    val: &str,
-    bind_idx: &mut usize,
-    negate: bool,
-) -> (String, Vec<sea_orm::Value>) {
-    let placeholder = next_bind(bind_idx);
-    let op = if negate { "<>" } else { "=" };
-    (
-        format!("{column} {op} {placeholder}"),
-        vec![sea_orm::Value::from(val.to_string())],
+/// Build an ILIKE pattern, escaping user-supplied `%`, `_` and `\` so they
+/// match literally.
+fn like_pattern(val: &str, leading: bool, trailing: bool) -> String {
+    let escaped = val
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    format!(
+        "{}{escaped}{}",
+        if leading { "%" } else { "" },
+        if trailing { "%" } else { "" }
     )
-}
-
-fn like(
-    column: &str,
-    val: &str,
-    bind_idx: &mut usize,
-    starts: bool,
-    ends: bool,
-    negate: bool,
-) -> (String, Vec<sea_orm::Value>) {
-    let placeholder = next_bind(bind_idx);
-    let pattern = match (starts, ends) {
-        (true, false) => format!("{val}%"),
-        (false, true) => format!("%{val}"),
-        _ => format!("%{val}%"),
-    };
-    let op = if negate { "NOT ILIKE" } else { "ILIKE" };
-    (
-        format!("{column} {op} {placeholder}"),
-        vec![sea_orm::Value::from(pattern)],
-    )
-}
-
-fn num_compare(
-    column: &str,
-    val: &str,
-    op: &str,
-    bind_idx: &mut usize,
-) -> Option<(String, Vec<sea_orm::Value>)> {
-    let n: i64 = val.parse().ok()?;
-    let placeholder = next_bind(bind_idx);
-    Some((
-        format!("{column} {op} {placeholder}"),
-        vec![sea_orm::Value::from(n)],
-    ))
 }
 
 fn text_compare(actual: &str, comparison: &str, target: &str) -> bool {
@@ -387,9 +318,6 @@ fn text_compare(actual: &str, comparison: &str, target: &str) -> bool {
         _ => false,
     }
 }
-
-#[allow(dead_code)]
-fn _ensure_app_error_used(_e: AppError) {}
 
 #[cfg(test)]
 mod tests {
@@ -434,19 +362,76 @@ mod tests {
         assert!(!text_compare("foo", "wat", "foo"));
     }
 
-    #[test]
-    fn num_compare_parses_integer() {
-        let mut idx = 0;
-        let (sql, vals) = num_compare("subs.id", "42", ">", &mut idx).unwrap();
-        assert!(sql.contains("subs.id > "));
-        assert_eq!(vals.len(), 1);
-        assert_eq!(idx, 1);
+    fn cond(field: &str, comparison: &str, val: &str) -> seg_cons::Model {
+        seg_cons::Model {
+            id: 1,
+            seg_id: Some(1),
+            group_id: Some(0),
+            operator: Some("AND".into()),
+            field: Some(field.into()),
+            comparison: Some(comparison.into()),
+            val: Some(val.into()),
+        }
+    }
+
+    fn sql(field: &str, comparison: &str, val: &str) -> Option<String> {
+        use sea_orm::sea_query::{PostgresQueryBuilder, Query};
+        let e = builtin_condition(&cond(field, comparison, val))?;
+        Some(
+            Query::select()
+                .column(subscribers::Column::Id)
+                .from(subscribers::Entity)
+                .and_where(e)
+                .to_string(PostgresQueryBuilder),
+        )
     }
 
     #[test]
-    fn num_compare_rejects_non_numeric() {
-        let mut idx = 0;
-        assert!(num_compare("subs.id", "x", ">", &mut idx).is_none());
-        assert_eq!(idx, 0);
+    fn text_equality_binds_string() {
+        let s = sql("email", "is", "a@b.c").unwrap();
+        assert!(s.contains(r#""subscribers"."email" = 'a@b.c'"#), "{s}");
+    }
+
+    #[test]
+    fn int_equality_binds_number() {
+        let s = sql("gdpr", "=", "1").unwrap();
+        assert!(s.contains(r#""subscribers"."gdpr" = 1"#), "{s}");
+        assert!(sql("gdpr", "=", "yes").is_none());
+    }
+
+    #[test]
+    fn contains_uses_escaped_ilike() {
+        let s = sql("name", "contains", "50%_off").unwrap();
+        assert!(s.contains("ILIKE"), "{s}");
+        assert!(s.contains(r"50\\%\\_off"), "{s}");
+        let s = sql("name", "starts_with", "jo").unwrap();
+        assert!(s.contains("'jo%'"), "{s}");
+        let s = sql("name", "ends_with", "jo").unwrap();
+        assert!(s.contains("'%jo'"), "{s}");
+    }
+
+    #[test]
+    fn numeric_comparisons() {
+        assert!(sql("timestamp", ">", "100").unwrap().contains("> 100"));
+        assert!(
+            sql("last_campaign", "less_than", "7")
+                .unwrap()
+                .contains("< 7")
+        );
+        assert!(sql("email", ">", "1").is_none());
+    }
+
+    #[test]
+    fn empty_checks_per_kind() {
+        let s = sql("country", "is_empty", "").unwrap();
+        assert!(s.contains("IS NULL") && s.contains("= ''"), "{s}");
+        let s = sql("join_date", "is_empty", "").unwrap();
+        assert!(s.contains("IS NULL") && !s.contains("''"), "{s}");
+    }
+
+    #[test]
+    fn unknown_field_or_operator_is_ignored() {
+        assert!(sql("favourite_colour", "is", "red").is_none());
+        assert!(sql("email", "wat", "x").is_none());
     }
 }

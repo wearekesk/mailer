@@ -54,11 +54,11 @@ pub async fn save_profile(
     active.brands_rows = Set(input.brands_rows);
     active.strict_delete = Set(Some(input.strict_delete));
     active.dark_mode = Set(Some(input.dark_mode));
-    if let Some(pw) = input.new_password.as_deref() {
-        if !pw.is_empty() {
-            let hashed = auth::hash_password(pw)?;
-            active.password = Set(Some(hashed));
-        }
+    if let Some(pw) = input.new_password.as_deref()
+        && !pw.is_empty()
+    {
+        let hashed = auth::hash_password(pw)?;
+        active.password = Set(Some(hashed));
     }
     active.update(db).await?;
     Ok(())
@@ -70,7 +70,7 @@ pub async fn regenerate_api_key(db: &DatabaseConnection, user_id: i32) -> AppRes
         .await?
         .ok_or_else(|| AppError::NotFound(format!("user {user_id}")))?;
     let prev = row.api_key.clone();
-    let new_key = random_alphanumeric(40);
+    let new_key = crate::utils::crypto::random_alphanumeric(40);
     let mut active: login::ActiveModel = row.into();
     active.api_key = Set(Some(new_key.clone()));
     active.api_key_prev = Set(prev);
@@ -129,11 +129,7 @@ pub async fn list_suppression(
     Ok((rows, total))
 }
 
-pub async fn add_suppression(
-    db: &DatabaseConnection,
-    app_id: i32,
-    email: &str,
-) -> AppResult<()> {
+pub async fn add_suppression(db: &DatabaseConnection, app_id: i32, email: &str) -> AppResult<()> {
     let email = email.trim().to_lowercase();
     if email.is_empty() {
         return Err(AppError::BadRequest("email required".into()));
@@ -183,7 +179,10 @@ pub async fn import_suppression_csv<R: std::io::Read>(
     let mut inserted = 0usize;
     let mut skipped = 0usize;
     for record in reader.records() {
-        let Ok(record) = record else { skipped += 1; continue };
+        let Ok(record) = record else {
+            skipped += 1;
+            continue;
+        };
         let email = record.get(0).unwrap_or("").trim().to_lowercase();
         if email.is_empty() || !email.contains('@') {
             skipped += 1;
@@ -300,7 +299,10 @@ pub async fn import_blocked_domains_csv<R: std::io::Read>(
     let mut inserted = 0usize;
     let mut skipped = 0usize;
     for record in reader.records() {
-        let Ok(record) = record else { skipped += 1; continue };
+        let Ok(record) = record else {
+            skipped += 1;
+            continue;
+        };
         let domain = record.get(0).unwrap_or("").trim().to_lowercase();
         if domain.is_empty() || !domain.contains('.') {
             skipped += 1;
@@ -330,12 +332,3 @@ pub async fn import_blocked_domains_csv<R: std::io::Read>(
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
-
-fn random_alphanumeric(len: usize) -> String {
-    use rand::Rng;
-    const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    let mut rng = rand::thread_rng();
-    (0..len)
-        .map(|_| CHARS[rng.gen_range(0..CHARS.len())] as char)
-        .collect()
-}

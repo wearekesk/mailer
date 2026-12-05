@@ -3,7 +3,7 @@ use sea_orm_migration::prelude::*;
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
-#[derive(Iden)]
+#[derive(DeriveIden)]
 enum SuppressionList {
     Table,
     Id,
@@ -29,9 +29,21 @@ impl MigrationTrait for Migration {
                             .primary_key(),
                     )
                     .col(ColumnDef::new(SuppressionList::App).integer().null())
-                    .col(ColumnDef::new(SuppressionList::BlockAttempts).integer().null())
-                    .col(ColumnDef::new(SuppressionList::Timestamp).big_integer().null())
-                    .col(ColumnDef::new(SuppressionList::Email).string_len(100).null())
+                    .col(
+                        ColumnDef::new(SuppressionList::BlockAttempts)
+                            .integer()
+                            .null(),
+                    )
+                    .col(
+                        ColumnDef::new(SuppressionList::Timestamp)
+                            .big_integer()
+                            .null(),
+                    )
+                    .col(
+                        ColumnDef::new(SuppressionList::Email)
+                            .string_len(100)
+                            .null(),
+                    )
                     .to_owned(),
             )
             .await?;

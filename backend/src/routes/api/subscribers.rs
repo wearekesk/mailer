@@ -1,17 +1,16 @@
 use poem::{
-    handler,
+    IntoResponse, Response, handler,
     web::{Data, Json, Path, Query},
-    IntoResponse, Response,
 };
 use schemars::JsonSchema;
 use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder};
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::database::entities::subscribers;
 use crate::routes::api::{auth::ApiAuth, bad_request, internal_error, not_found};
 use crate::services::{lists, subscribers as subscribers_svc};
 use crate::utils::opaque_id::{List, OpaqueId};
-use crate::AppState;
 
 // ── Request bodies ────────────────────────────────────────────────────────────
 

@@ -1,19 +1,19 @@
 use rmcp::{
+    ErrorData,
     handler::server::wrapper::{Json as McpJson, Parameters},
     schemars::JsonSchema,
-    ErrorData,
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::database::entities::campaigns;
 use crate::routes::api::{
-    campaigns::{clamped_track, parse_schedule, CreateCampaignBody, CreateCampaignOutcome},
+    campaigns::{CreateCampaignBody, CreateCampaignOutcome, clamped_track, parse_schedule},
     subscribers::AckResponse,
 };
 use crate::services::{campaigns as campaigns_svc, reports as reports_svc};
 use crate::utils::opaque_id::{Campaign, OpaqueId};
-use crate::AppState;
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 pub struct ListCampaignsParams {
@@ -74,7 +74,12 @@ pub async fn create_campaign(
 
     let schedule_date_time = match body.schedule_date_time.as_deref().map(parse_schedule) {
         Some(Some(t)) => Some(t),
-        Some(None) => return Err(ErrorData::invalid_params("schedule_date_time is invalid", None)),
+        Some(None) => {
+            return Err(ErrorData::invalid_params(
+                "schedule_date_time is invalid",
+                None,
+            ));
+        }
         None => None,
     };
 
@@ -104,7 +109,11 @@ pub async fn create_campaign(
         list_ids: body.list_ids.into_iter().map(|i| i.raw()).collect(),
         segment_ids: body.segment_ids.into_iter().map(|i| i.raw()).collect(),
         exclude_list_ids: body.exclude_list_ids.into_iter().map(|i| i.raw()).collect(),
-        exclude_segment_ids: body.exclude_segment_ids.into_iter().map(|i| i.raw()).collect(),
+        exclude_segment_ids: body
+            .exclude_segment_ids
+            .into_iter()
+            .map(|i| i.raw())
+            .collect(),
         track_opens: clamped_track(body.track_opens),
         track_clicks: clamped_track(body.track_clicks),
         send_campaign: body.send_campaign,

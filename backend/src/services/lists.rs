@@ -4,8 +4,11 @@
 //! where `Type` is `Text` or `Date`.
 
 use sea_orm::{
-    sea_query::Expr, ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition,
-    DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    ActiveModelTrait,
+    ActiveValue::Set,
+    ColumnTrait, Condition, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder,
+    sea_query::{Expr, Func},
 };
 
 use crate::database::entities::{lists, subscribers};
@@ -97,7 +100,7 @@ pub async fn list_for_brand(
     let rows = lists::Entity::find()
         .filter(lists::Column::App.eq(brand_id))
         .filter(hide_filter)
-        .order_by_asc(Expr::cust("LOWER(name)"))
+        .order_by_asc(Func::lower(Expr::col((lists::Entity, lists::Column::Name))))
         .all(db)
         .await?;
 
@@ -185,11 +188,7 @@ pub async fn create_list(
     Ok(active.insert(db).await?.id)
 }
 
-pub async fn update_list(
-    db: &DatabaseConnection,
-    list_id: i32,
-    input: ListInput,
-) -> AppResult<()> {
+pub async fn update_list(db: &DatabaseConnection, list_id: i32, input: ListInput) -> AppResult<()> {
     let row = lists::Entity::find_by_id(list_id)
         .one(db)
         .await?
@@ -273,7 +272,10 @@ pub fn parse_custom_fields(packed: &str) -> Vec<CustomField> {
         .filter_map(|entry| {
             let mut parts = entry.splitn(2, ':');
             let name = parts.next()?.trim().to_string();
-            let kind = parts.next().map(CustomFieldType::parse).unwrap_or(CustomFieldType::Text);
+            let kind = parts
+                .next()
+                .map(CustomFieldType::parse)
+                .unwrap_or(CustomFieldType::Text);
             if name.is_empty() {
                 None
             } else {
@@ -304,7 +306,9 @@ pub async fn add_custom_field(
     }
     let lower = name.to_ascii_lowercase();
     if lower == "name" || lower == "email" {
-        return Err(AppError::BadRequest("name and email are reserved fields".into()));
+        return Err(AppError::BadRequest(
+            "name and email are reserved fields".into(),
+        ));
     }
 
     let row = lists::Entity::find_by_id(list_id)

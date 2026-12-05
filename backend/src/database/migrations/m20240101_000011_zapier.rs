@@ -3,7 +3,7 @@ use sea_orm_migration::prelude::*;
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
-#[derive(Iden)]
+#[derive(DeriveIden)]
 enum Zapier {
     Table,
     Id,
@@ -30,7 +30,11 @@ impl MigrationTrait for Migration {
                     )
                     .col(ColumnDef::new(Zapier::List).integer().null())
                     .col(ColumnDef::new(Zapier::App).integer().null())
-                    .col(ColumnDef::new(Zapier::SubscribeEndpoint).string_len(100).null())
+                    .col(
+                        ColumnDef::new(Zapier::SubscribeEndpoint)
+                            .string_len(100)
+                            .null(),
+                    )
                     .col(ColumnDef::new(Zapier::Event).string_len(100).null())
                     .to_owned(),
             )
@@ -41,12 +45,7 @@ impl MigrationTrait for Migration {
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager
-            .drop_table(
-                Table::drop()
-                    .table(Zapier::Table)
-                    .if_exists()
-                    .to_owned(),
-            )
+            .drop_table(Table::drop().table(Zapier::Table).if_exists().to_owned())
             .await
     }
 }

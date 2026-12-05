@@ -67,10 +67,14 @@ pub async fn list_for_ares(email_id: i32) -> Vec<String> {
         Err(_) => return out,
     };
     while let Ok(Some(entry)) = rd.next_entry().await {
-        if entry.file_type().await.map(|t| t.is_file()).unwrap_or(false) {
-            if let Some(name) = entry.file_name().to_str() {
-                out.push(name.to_string());
-            }
+        if entry
+            .file_type()
+            .await
+            .map(|t| t.is_file())
+            .unwrap_or(false)
+            && let Some(name) = entry.file_name().to_str()
+        {
+            out.push(name.to_string());
         }
     }
     out.sort();
@@ -153,10 +157,14 @@ pub async fn list(campaign_id: i32) -> Vec<String> {
         Err(_) => return out,
     };
     while let Ok(Some(entry)) = rd.next_entry().await {
-        if entry.file_type().await.map(|t| t.is_file()).unwrap_or(false) {
-            if let Some(name) = entry.file_name().to_str() {
-                out.push(name.to_string());
-            }
+        if entry
+            .file_type()
+            .await
+            .map(|t| t.is_file())
+            .unwrap_or(false)
+            && let Some(name) = entry.file_name().to_str()
+        {
+            out.push(name.to_string());
         }
     }
     out.sort();
@@ -206,9 +214,7 @@ fn guess_content_type(path: &Path) -> String {
         "txt" => "text/plain",
         "html" | "htm" => "text/html",
         "doc" => "application/msword",
-        "docx" => {
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        }
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "xls" => "application/vnd.ms-excel",
         "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "zip" => "application/zip",
@@ -247,7 +253,10 @@ mod tests {
         // substring ".." as a parent reference).
         assert_eq!(sanitize_filename("../../etc/passwd"), "_.._etc_passwd");
         assert_eq!(sanitize_filename("name.pdf"), "name.pdf");
-        assert_eq!(sanitize_filename("file with spaces.pdf"), "file_with_spaces.pdf");
+        assert_eq!(
+            sanitize_filename("file with spaces.pdf"),
+            "file_with_spaces.pdf"
+        );
         assert_eq!(sanitize_filename(""), "attachment");
         assert_eq!(sanitize_filename(".hidden"), "hidden");
     }

@@ -3,14 +3,14 @@
 //! Event storage representation:
 //!
 //! - `links.clicks`      → CSV of subscriber ids: `"123,456,789"` (one
-//!                         entry per click event — no dedup).
+//!   entry per click event — no dedup).
 //! - `campaigns.opens`   → comma-separated `"<sid>:<country>"` pairs:
-//!                         `"123:US,456:GB,123:US"` (one entry per open
-//!                         event — no dedup; same sid may appear many
-//!                         times). The country is the recipient's
-//!                         `subscribers.country` at the moment of the
-//!                         open. Empty country renders as `""` after the
-//!                         colon.
+//!   `"123:US,456:GB,123:US"` (one entry per open
+//!   event — no dedup; same sid may appear many
+//!   times). The country is the recipient's
+//!   `subscribers.country` at the moment of the
+//!   open. Empty country renders as `""` after the
+//!   colon.
 //! - `ares_emails.opens` → same shape as campaigns.opens.
 //!
 //! Reports derive:
@@ -85,12 +85,14 @@ pub async fn record_click(
             .unwrap_or(0),
     } != 2;
 
-    if track_engagement {
-        if let Some(s) = subscribers::Entity::find_by_id(subscriber_id).one(db).await? {
-            let mut active: subscribers::ActiveModel = s.into();
-            active.timestamp = Set(Some(chrono::Utc::now().timestamp()));
-            active.update(db).await?;
-        }
+    if track_engagement
+        && let Some(s) = subscribers::Entity::find_by_id(subscriber_id)
+            .one(db)
+            .await?
+    {
+        let mut active: subscribers::ActiveModel = s.into();
+        active.timestamp = Set(Some(chrono::Utc::now().timestamp()));
+        active.update(db).await?;
     }
 
     Ok(ClickResult {

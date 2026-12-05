@@ -1,17 +1,16 @@
 use poem::{
-    handler,
+    IntoResponse, Response, handler,
     web::{Data, Json, Path, Query},
-    IntoResponse, Response,
 };
 use schemars::JsonSchema;
 use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder};
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::database::entities::campaigns;
 use crate::routes::api::{auth::ApiAuth, bad_request, internal_error, not_found};
 use crate::services::{campaigns as campaigns_svc, reports};
 use crate::utils::opaque_id::{Brand, Campaign, List, OpaqueId, Segment};
-use crate::AppState;
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 pub struct CampaignQuery {
@@ -94,11 +93,9 @@ pub enum CreateCampaignOutcome {
 impl From<campaigns_svc::CampaignOutcome> for CreateCampaignOutcome {
     fn from(o: campaigns_svc::CampaignOutcome) -> Self {
         match o {
-            campaigns_svc::CampaignOutcome::Draft { campaign_id } => {
-                CreateCampaignOutcome::Draft {
-                    campaign_id: OpaqueId::new(campaign_id),
-                }
-            }
+            campaigns_svc::CampaignOutcome::Draft { campaign_id } => CreateCampaignOutcome::Draft {
+                campaign_id: OpaqueId::new(campaign_id),
+            },
             campaigns_svc::CampaignOutcome::Scheduled { campaign_id } => {
                 CreateCampaignOutcome::Scheduled {
                     campaign_id: OpaqueId::new(campaign_id),
@@ -161,7 +158,10 @@ pub async fn get(
     Path(campaign_id): Path<OpaqueId<Campaign>>,
     Data(state): Data<&AppState>,
 ) -> Response {
-    match campaigns::Entity::find_by_id(campaign_id.raw()).one(&state.db).await {
+    match campaigns::Entity::find_by_id(campaign_id.raw())
+        .one(&state.db)
+        .await
+    {
         Ok(Some(c)) => {
             let resp = CampaignSummaryResponse {
                 id: OpaqueId::new(c.id),
@@ -325,11 +325,7 @@ pub async fn report(
 }
 
 pub(crate) fn clamped_track(value: i16) -> i16 {
-    if (0..=2).contains(&value) {
-        value
-    } else {
-        1
-    }
+    if (0..=2).contains(&value) { value } else { 1 }
 }
 
 pub(crate) fn parse_schedule(value: &str) -> Option<i64> {

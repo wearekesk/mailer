@@ -4,10 +4,11 @@
 //! its own from_name/from_email/reply_to, its own monthly quota and tracking
 //! preferences. Lists, campaigns, autoresponders all hang off a brand id.
 
+use std::collections::HashMap;
+
 use sea_orm::{
-    sea_query::{Expr, Query},
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend,
-    DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Statement,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
+    EntityTrait, JoinType, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
 };
 
 use crate::database::entities::{apps, lists, subscribers};
@@ -70,49 +71,76 @@ pub struct BrandInput {
 // ── Public API ───────────────────────────────────────────────────────────────
 
 /// List all brands with aggregated list and subscriber counts.
+///
+/// Three queries total regardless of brand count: brands, list counts grouped
+/// by brand, subscriber counts grouped by brand (subscribers ⨝ lists).
 pub async fn list_brands(db: &DatabaseConnection) -> AppResult<Vec<BrandSummary>> {
-    // We do this with two follow-up COUNT queries instead of a single GROUP BY
-    // join — easier to read and only runs on the brand list page.
     let rows = apps::Entity::find()
         .order_by_asc(apps::Column::Id)
         .all(db)
         .await?;
+    let ids: Vec<i32> = rows.iter().map(|a| a.id).collect();
+    let list_counts = list_counts_by_brand(db, &ids).await?;
+    let subscriber_counts = subscriber_counts_by_brand(db, &ids).await?;
 
-    let mut summaries = Vec::with_capacity(rows.len());
-    for a in rows {
-        let list_count = lists::Entity::find()
-            .filter(lists::Column::App.eq(a.id))
-            .count(db)
-            .await? as i64;
-        let subscriber_count = subscriber_count_for_brand(db, a.id).await? as i64;
-        summaries.push(BrandSummary {
+    Ok(rows
+        .into_iter()
+        .map(|a| BrandSummary {
             id: a.id,
+            list_count: list_counts.get(&a.id).copied().unwrap_or(0),
+            subscriber_count: subscriber_counts.get(&a.id).copied().unwrap_or(0),
             name: a.app_name.unwrap_or_default(),
             from_email: a.from_email,
             logo_filename: a.brand_logo_filename.filter(|s| !s.is_empty()),
-            list_count,
-            subscriber_count,
-        });
-    }
-
-    Ok(summaries)
+        })
+        .collect())
 }
 
-async fn subscriber_count_for_brand(db: &DatabaseConnection, brand_id: i32) -> AppResult<u64> {
-    // SELECT COUNT(*) FROM subscribers s JOIN lists l ON s.list = l.id
-    // WHERE l.app = brand_id
-    let stmt = Statement::from_sql_and_values(
-        DatabaseBackend::Postgres,
-        r#"SELECT COUNT(*) AS c FROM subscribers s
-           JOIN lists l ON s.list = l.id
-           WHERE l.app = $1"#,
-        [brand_id.into()],
-    );
-    let row = db.query_one(stmt).await?;
-    let count: i64 = row
-        .map(|r| r.try_get::<i64>("", "c").unwrap_or(0))
-        .unwrap_or(0);
-    Ok(count.max(0) as u64)
+/// `brand_id → number of lists` for the given brands.
+pub async fn list_counts_by_brand<C: ConnectionTrait>(
+    db: &C,
+    brand_ids: &[i32],
+) -> AppResult<HashMap<i32, i64>> {
+    if brand_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(Option<i32>, i64)> = lists::Entity::find()
+        .select_only()
+        .column(lists::Column::App)
+        .column_as(lists::Column::Id.count(), "c")
+        .filter(lists::Column::App.is_in(brand_ids.iter().copied()))
+        .group_by(lists::Column::App)
+        .into_tuple()
+        .all(db)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(app, c)| app.map(|a| (a, c)))
+        .collect())
+}
+
+/// `brand_id → number of subscriber rows` across all of the brand's lists.
+pub async fn subscriber_counts_by_brand<C: ConnectionTrait>(
+    db: &C,
+    brand_ids: &[i32],
+) -> AppResult<HashMap<i32, i64>> {
+    if brand_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(Option<i32>, i64)> = subscribers::Entity::find()
+        .select_only()
+        .column(lists::Column::App)
+        .column_as(subscribers::Column::Id.count(), "c")
+        .join(JoinType::InnerJoin, subscribers::Relation::Lists.def())
+        .filter(lists::Column::App.is_in(brand_ids.iter().copied()))
+        .group_by(lists::Column::App)
+        .into_tuple()
+        .all(db)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(app, c)| app.map(|a| (a, c)))
+        .collect())
 }
 
 /// Look up a single brand by id.
@@ -126,7 +154,7 @@ pub async fn create_brand(
     user_id: i32,
     input: BrandInput,
 ) -> AppResult<i32> {
-    let app_key = random_app_key();
+    let app_key = crate::utils::crypto::random_alphanumeric(30);
     let active = apps::ActiveModel {
         user_id: Set(Some(user_id)),
         app_name: Set(Some(input.app_name)),
@@ -260,25 +288,8 @@ pub async fn duplicate_brand(db: &DatabaseConnection, brand_id: i32) -> AppResul
     let mut new_active: apps::ActiveModel = row.into();
     new_active.id = sea_orm::ActiveValue::NotSet;
     new_active.app_name = Set(Some(format!("{original_name} (copy)")));
-    new_active.app_key = Set(Some(random_app_key()));
+    new_active.app_key = Set(Some(crate::utils::crypto::random_alphanumeric(30)));
     new_active.current_quota = Set(Some(0));
     let inserted = new_active.insert(db).await?;
     Ok(inserted.id)
 }
-
-fn random_app_key() -> String {
-    use rand::Rng;
-    const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    let mut rng = rand::thread_rng();
-    (0..30)
-        .map(|_| CHARS[rng.gen_range(0..CHARS.len())] as char)
-        .collect()
-}
-
-// PaginatorTrait import for `.count(db)` above.
-use sea_orm::PaginatorTrait;
-// keep the unused-import warnings quiet if we add helpers later
-#[allow(unused_imports)]
-use Expr as _Expr;
-#[allow(unused_imports)]
-use Query as _Query;

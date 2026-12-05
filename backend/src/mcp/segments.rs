@@ -1,17 +1,14 @@
 use rmcp::{
+    ErrorData,
     handler::server::wrapper::{Json as McpJson, Parameters},
     schemars::JsonSchema,
-    ErrorData,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::routes::api::{
-    segments::SegmentResponse,
-    subscribers::AckResponse,
-};
+use crate::AppState;
+use crate::routes::api::{segments::SegmentResponse, subscribers::AckResponse};
 use crate::services::segments as segments_svc;
 use crate::utils::opaque_id::{Brand, List, OpaqueId, Segment};
-use crate::AppState;
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct CreateSegmentParams {
@@ -56,7 +53,10 @@ pub async fn create_segment(
 ) -> Result<McpJson<SegmentResponse>, ErrorData> {
     let brand_raw = params.brand_id.raw();
     if params.name.trim().is_empty() {
-        return Err(ErrorData::invalid_params("Segment name cannot be empty", None));
+        return Err(ErrorData::invalid_params(
+            "Segment name cannot be empty",
+            None,
+        ));
     }
     let input = segments_svc::SegmentInput {
         name: params.name.trim().to_string(),

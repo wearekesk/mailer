@@ -9,8 +9,7 @@
 //! name so running startup seeding never duplicates rows.
 
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
-    QueryFilter,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter,
 };
 
 use crate::database::entities::{apps, lists, login};
@@ -26,8 +25,8 @@ pub async fn seed_if_needed(db: &DatabaseConnection) -> anyhow::Result<()> {
         .unwrap_or_else(|_| "ChangeMe!2026".into());
 
     let hashed = auth::hash_password(&password)?;
-    let api_key = random_alphanumeric(40);
-    let auth_salt = random_alphanumeric(16);
+    let api_key = crate::utils::crypto::random_alphanumeric(40);
+    let auth_salt = crate::utils::crypto::random_alphanumeric(16);
 
     let existing: Option<login::Model> = login::Entity::find()
         .filter(login::Column::Username.eq(&email))
@@ -89,10 +88,7 @@ const DEMO_BRANDS: &[DemoBrand] = &[
     },
 ];
 
-async fn seed_demo_brands(
-    db: &DatabaseConnection,
-    user_id: i32,
-) -> anyhow::Result<Vec<String>> {
+async fn seed_demo_brands(db: &DatabaseConnection, user_id: i32) -> anyhow::Result<Vec<String>> {
     let mut names = Vec::with_capacity(DEMO_BRANDS.len());
     for spec in DEMO_BRANDS {
         let existing: Option<apps::Model> = apps::Entity::find()
@@ -103,7 +99,7 @@ async fn seed_demo_brands(
         let brand_id = match existing {
             Some(b) => b.id,
             None => {
-                let app_key = random_alphanumeric(32);
+                let app_key = crate::utils::crypto::random_alphanumeric(32);
                 let new = apps::ActiveModel {
                     user_id: Set(Some(user_id)),
                     app_name: Set(Some(spec.name.to_string())),
@@ -119,7 +115,11 @@ async fn seed_demo_brands(
                     ..Default::default()
                 };
                 let inserted = new.insert(db).await?;
-                tracing::info!(brand_id = inserted.id, name = spec.name, "created demo brand");
+                tracing::info!(
+                    brand_id = inserted.id,
+                    name = spec.name,
+                    "created demo brand"
+                );
                 inserted.id
             }
         };
@@ -149,13 +149,4 @@ async fn seed_demo_brands(
         names.push(spec.name.to_string());
     }
     Ok(names)
-}
-
-fn random_alphanumeric(len: usize) -> String {
-    use rand::Rng;
-    const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    let mut rng = rand::thread_rng();
-    (0..len)
-        .map(|_| CHARS[rng.gen_range(0..CHARS.len())] as char)
-        .collect()
 }

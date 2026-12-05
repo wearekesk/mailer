@@ -3,7 +3,7 @@ use sea_orm_migration::prelude::*;
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
-#[derive(Iden)]
+#[derive(DeriveIden)]
 enum Apps {
     Table,
     Id,
@@ -72,51 +72,23 @@ impl MigrationTrait for Migration {
                     .col(ColumnDef::new(Apps::AllocatedQuota).integer().null())
                     .col(ColumnDef::new(Apps::CurrentQuota).integer().null())
                     .col(ColumnDef::new(Apps::DayOfReset).integer().null())
-                    .col(
-                        ColumnDef::new(Apps::CampaignReportRows)
-                            .integer()
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Apps::CampaignReportRows).integer().null())
                     .col(ColumnDef::new(Apps::NoExpiry).small_integer().null())
                     .col(ColumnDef::new(Apps::BounceSetup).small_integer().null())
-                    .col(
-                        ColumnDef::new(Apps::ComplaintSetup)
-                            .small_integer()
-                            .null(),
-                    )
-                    .col(
-                        ColumnDef::new(Apps::CampaignsOnly)
-                            .small_integer()
-                            .null(),
-                    )
-                    .col(
-                        ColumnDef::new(Apps::TemplatesOnly)
-                            .small_integer()
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Apps::ComplaintSetup).small_integer().null())
+                    .col(ColumnDef::new(Apps::CampaignsOnly).small_integer().null())
+                    .col(ColumnDef::new(Apps::TemplatesOnly).small_integer().null())
                     .col(ColumnDef::new(Apps::ListsOnly).small_integer().null())
                     .col(ColumnDef::new(Apps::GdprOnly).small_integer().null())
                     .col(ColumnDef::new(Apps::GdprOnlyAr).small_integer().null())
-                    .col(
-                        ColumnDef::new(Apps::GdprOptions)
-                            .small_integer()
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Apps::GdprOptions).small_integer().null())
                     .col(
                         ColumnDef::new(Apps::CustomDomainEnabled)
                             .small_integer()
                             .null(),
                     )
-                    .col(
-                        ColumnDef::new(Apps::OpensTracking)
-                            .small_integer()
-                            .null(),
-                    )
-                    .col(
-                        ColumnDef::new(Apps::LinksTracking)
-                            .small_integer()
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Apps::OpensTracking).small_integer().null())
+                    .col(ColumnDef::new(Apps::LinksTracking).small_integer().null())
                     .col(ColumnDef::new(Apps::OptIn).small_integer().null())
                     .col(ColumnDef::new(Apps::HideLists).small_integer().null())
                     .col(ColumnDef::new(Apps::AppName).string_len(100).null())
@@ -130,11 +102,7 @@ impl MigrationTrait for Migration {
                             .null(),
                     )
                     .col(ColumnDef::new(Apps::Currency).string_len(100).null())
-                    .col(
-                        ColumnDef::new(Apps::DeliveryFee)
-                            .string_len(100)
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Apps::DeliveryFee).string_len(100).null())
                     .col(
                         ColumnDef::new(Apps::CostPerRecipient)
                             .string_len(100)
@@ -143,42 +111,22 @@ impl MigrationTrait for Migration {
                     .col(ColumnDef::new(Apps::SmtpHost).string_len(100).null())
                     .col(ColumnDef::new(Apps::SmtpPort).string_len(100).null())
                     .col(ColumnDef::new(Apps::SmtpSsl).string_len(100).null())
-                    .col(
-                        ColumnDef::new(Apps::SmtpUsername)
-                            .string_len(100)
-                            .null(),
-                    )
-                    .col(
-                        ColumnDef::new(Apps::SmtpPassword)
-                            .string_len(100)
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Apps::SmtpUsername).string_len(100).null())
+                    .col(ColumnDef::new(Apps::SmtpPassword).string_len(100).null())
                     .col(ColumnDef::new(Apps::TestEmail).string_len(100).null())
-                    .col(
-                        ColumnDef::new(Apps::TestEmailPrefix)
-                            .string_len(100)
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Apps::TestEmailPrefix).string_len(100).null())
                     .col(
                         ColumnDef::new(Apps::AllowedAttachments)
                             .string_len(100)
                             .null(),
                     )
-                    .col(
-                        ColumnDef::new(Apps::CustomDomain)
-                            .string_len(100)
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Apps::CustomDomain).string_len(100).null())
                     .col(
                         ColumnDef::new(Apps::TemplatesListsSorting)
                             .string_len(100)
                             .null(),
                     )
-                    .col(
-                        ColumnDef::new(Apps::RecaptchaSitekey)
-                            .string_len(50)
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Apps::RecaptchaSitekey).string_len(50).null())
                     .col(
                         ColumnDef::new(Apps::RecaptchaSecretkey)
                             .string_len(50)
@@ -189,21 +137,9 @@ impl MigrationTrait for Migration {
                             .string_len(5)
                             .null(),
                     )
-                    .col(
-                        ColumnDef::new(Apps::MonthOfNextReset)
-                            .string_len(3)
-                            .null(),
-                    )
-                    .col(
-                        ColumnDef::new(Apps::YearOfNextReset)
-                            .string_len(4)
-                            .null(),
-                    )
-                    .col(
-                        ColumnDef::new(Apps::QueryString)
-                            .string_len(500)
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Apps::MonthOfNextReset).string_len(3).null())
+                    .col(ColumnDef::new(Apps::YearOfNextReset).string_len(4).null())
+                    .col(ColumnDef::new(Apps::QueryString).string_len(500).null())
                     .to_owned(),
             )
             .await

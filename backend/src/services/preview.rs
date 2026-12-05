@@ -12,7 +12,7 @@
 //! concrete strings rather than leaking literal brackets.
 
 use crate::database::entities::subscribers as subs_entity;
-use crate::services::personalization::{render, Context};
+use crate::services::personalization::{Context, render};
 
 /// Build a dummy subscriber row used to drive personalization in previews
 /// and test-sends. Mirrors the stub used by `campaigns::test_send` and
@@ -48,11 +48,11 @@ pub fn dummy_subscriber(email: &str, name: &str) -> subs_entity::Model {
 
 /// Metadata strip rendered above the preview body.
 pub struct PreviewMeta<'a> {
-    pub kind: &'a str,        // "Campaign" / "Template" / "Autoresponder email"
+    pub kind: &'a str, // "Campaign" / "Template" / "Autoresponder email"
     pub subject: &'a str,
     pub from_name: &'a str,
     pub from_email: &'a str,
-    pub back_href: &'a str,   // editor URL the close link returns to
+    pub back_href: &'a str, // editor URL the close link returns to
 }
 
 /// Which body to show on first paint. `?view=plain` flips to plain text.
@@ -108,8 +108,14 @@ pub fn build_preview(
         PreviewMode::Plain => ("mailer-pane", "mailer-pane active", "", "active"),
     };
 
-    let html_url = format!("{}?view=html", html_escape(meta.back_href.trim_end_matches("/edit")));
-    let plain_url = format!("{}?view=plain", html_escape(meta.back_href.trim_end_matches("/edit")));
+    let html_url = format!(
+        "{}?view=html",
+        html_escape(meta.back_href.trim_end_matches("/edit"))
+    );
+    let plain_url = format!(
+        "{}?view=plain",
+        html_escape(meta.back_href.trim_end_matches("/edit"))
+    );
     // Toggle URLs hit the SAME preview endpoint (not the editor) — derive
     // it from the current document so we don't have to thread it through.
 

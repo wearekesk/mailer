@@ -6,8 +6,8 @@
 //!   `/subscribe/:list_token`, suitable for sharing as a link or embedding
 //!   in an iframe.
 //! - **Embeddable HTML form code** — a copy-pasteable `<form>` snippet
-//!   posting to that same URL with name + email + per-list custom fields
-//!   + GDPR consent checkbox + reCAPTCHA placeholder, ready to drop into
+//!   posting to that same URL with name + email + per-list custom fields,
+//!   GDPR consent checkbox + reCAPTCHA placeholder, ready to drop into
 //!   any HTML page.
 //!
 //! Custom-domain handling: if the brand has a custom domain enabled, the
@@ -15,7 +15,7 @@
 //! Mailer install URL). Falls back to the configured `app_url` otherwise.
 
 use crate::database::entities::{apps, lists};
-use crate::services::lists::{parse_custom_fields, CustomField};
+use crate::services::lists::{CustomField, parse_custom_fields};
 use crate::utils::opaque_id::{List, OpaqueId};
 
 /// Settings the embed code reflects, derived from the brand + list rows.
@@ -141,7 +141,9 @@ impl EmbedSettings {
         out.push_str("        <label for=\"hp\">HP</label><br/>\n");
         out.push_str("        <input type=\"text\" name=\"hp\" id=\"hp\"/>\n");
         out.push_str("    </div>\n");
-        out.push_str("    <input type=\"submit\" name=\"submit\" id=\"submit\" value=\"Subscribe\"/>\n");
+        out.push_str(
+            "    <input type=\"submit\" name=\"submit\" id=\"submit\" value=\"Subscribe\"/>\n",
+        );
         out.push_str("</form>\n");
         out
     }
@@ -163,8 +165,16 @@ fn effective_base_url(app: &apps::Model, default_app_url: &str) -> String {
                 .custom_domain_protocol
                 .clone()
                 .unwrap_or_else(|| "https".into());
-            let proto = if proto.is_empty() { "https".into() } else { proto };
-            return format!("{}://{}", proto.trim_end_matches("://"), host.trim_matches('/'));
+            let proto = if proto.is_empty() {
+                "https".into()
+            } else {
+                proto
+            };
+            return format!(
+                "{}://{}",
+                proto.trim_end_matches("://"),
+                host.trim_matches('/')
+            );
         }
     }
     default_app_url.to_string()

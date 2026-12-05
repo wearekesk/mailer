@@ -1,15 +1,14 @@
 use poem::{
-    handler,
+    IntoResponse, Response, handler,
     web::{Data, Json, Path, Query},
-    IntoResponse, Response,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::routes::api::{auth::ApiAuth, bad_request, internal_error, not_found};
 use crate::services::{brands, settings};
 use crate::utils::opaque_id::{Brand, OpaqueId};
-use crate::AppState;
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 pub struct PageQuery {

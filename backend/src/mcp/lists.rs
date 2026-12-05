@@ -1,19 +1,17 @@
 use rmcp::{
+    ErrorData,
     handler::server::wrapper::{Json as McpJson, Parameters},
     schemars::JsonSchema,
-    ErrorData,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::routes::api::{
     lists::{CreateListBody, ListResponse, UpdateListBody},
     subscribers::AckResponse,
 };
-use crate::services::{
-    brands as brands_svc, lists as lists_svc, subscribers as subscribers_svc,
-};
+use crate::services::{brands as brands_svc, lists as lists_svc, subscribers as subscribers_svc};
 use crate::utils::opaque_id::{Brand, List, OpaqueId};
-use crate::AppState;
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct ListForBrandParams {
@@ -54,7 +52,12 @@ pub async fn list_lists_for_brand(
     match brands_svc::find_brand(&state.db, brand_raw).await {
         Ok(Some(_)) => {}
         Ok(None) => return Err(ErrorData::invalid_params("Brand does not exist", None)),
-        Err(e) => return Err(ErrorData::internal_error(format!("find_brand error: {e}"), None)),
+        Err(e) => {
+            return Err(ErrorData::internal_error(
+                format!("find_brand error: {e}"),
+                None,
+            ));
+        }
     }
 
     let rows = lists_svc::list_brand_lists(&state.db, brand_raw, params.include_hidden)
@@ -81,7 +84,9 @@ pub async fn get_list(
     let raw = params.list_id.raw();
     match lists_svc::find_list(&state.db, raw).await {
         Ok(Some(l)) => {
-            let count = subscribers_svc::active_count(&state.db, raw).await.unwrap_or(0);
+            let count = subscribers_svc::active_count(&state.db, raw)
+                .await
+                .unwrap_or(0);
             Ok(McpJson(ListResponse {
                 id: OpaqueId::new(l.id),
                 name: l.name.unwrap_or_default(),
@@ -90,7 +95,10 @@ pub async fn get_list(
             }))
         }
         Ok(None) => Err(ErrorData::invalid_params("List does not exist", None)),
-        Err(e) => Err(ErrorData::internal_error(format!("find_list error: {e}"), None)),
+        Err(e) => Err(ErrorData::internal_error(
+            format!("find_list error: {e}"),
+            None,
+        )),
     }
 }
 
@@ -102,7 +110,12 @@ pub async fn create_list(
     match brands_svc::find_brand(&state.db, brand_raw).await {
         Ok(Some(_)) => {}
         Ok(None) => return Err(ErrorData::invalid_params("Brand does not exist", None)),
-        Err(e) => return Err(ErrorData::internal_error(format!("find_brand error: {e}"), None)),
+        Err(e) => {
+            return Err(ErrorData::internal_error(
+                format!("find_brand error: {e}"),
+                None,
+            ));
+        }
     }
     let body = params.body;
     if body.name.trim().is_empty() {
@@ -145,20 +158,33 @@ pub async fn update_list(
     let existing = match lists_svc::find_list(&state.db, raw).await {
         Ok(Some(l)) => l,
         Ok(None) => return Err(ErrorData::invalid_params("List does not exist", None)),
-        Err(e) => return Err(ErrorData::internal_error(format!("find_list error: {e}"), None)),
+        Err(e) => {
+            return Err(ErrorData::internal_error(
+                format!("find_list error: {e}"),
+                None,
+            ));
+        }
     };
     let body = params.body;
     let input = lists_svc::ListInput {
-        name: body.name.unwrap_or_else(|| existing.name.clone().unwrap_or_default()),
+        name: body
+            .name
+            .unwrap_or_else(|| existing.name.clone().unwrap_or_default()),
         opt_in: body.opt_in.unwrap_or_else(|| existing.opt_in.unwrap_or(1)),
         subscribed_url: body.subscribed_url.or(existing.subscribed_url),
         confirm_url: body.confirm_url.or(existing.confirm_url),
-        already_subscribed_url: body.already_subscribed_url.or(existing.already_subscribed_url),
+        already_subscribed_url: body
+            .already_subscribed_url
+            .or(existing.already_subscribed_url),
         unsubscribed_url: body.unsubscribed_url.or(existing.unsubscribed_url),
-        thankyou: body.thankyou.unwrap_or_else(|| existing.thankyou.unwrap_or(0)),
+        thankyou: body
+            .thankyou
+            .unwrap_or_else(|| existing.thankyou.unwrap_or(0)),
         thankyou_subject: body.thankyou_subject.or(existing.thankyou_subject),
         thankyou_message: body.thankyou_message.or(existing.thankyou_message),
-        goodbye: body.goodbye.unwrap_or_else(|| existing.goodbye.unwrap_or(0)),
+        goodbye: body
+            .goodbye
+            .unwrap_or_else(|| existing.goodbye.unwrap_or(0)),
         goodbye_subject: body.goodbye_subject.or(existing.goodbye_subject),
         goodbye_message: body.goodbye_message.or(existing.goodbye_message),
         confirmation_subject: body.confirmation_subject.or(existing.confirmation_subject),

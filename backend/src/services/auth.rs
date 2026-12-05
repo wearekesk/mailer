@@ -4,13 +4,13 @@
 //! Password storage: argon2id, encoded as PHC strings in `login.password`.
 //! TOTP secrets: base32 in `login.auth_key`, validated with `totp-rs`.
 
-use argon2::password_hash::{rand_core::OsRng, PasswordHash, SaltString};
+use argon2::password_hash::{PasswordHash, SaltString, rand_core::OsRng};
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
     PaginatorTrait, QueryFilter, QueryOrder,
 };
-use totp_rs::{Algorithm, Secret, TOTP};
+use totp_rs::{Algorithm, Builder, Secret, Totp};
 
 use crate::database::entities::login;
 use crate::utils::errors::{AppError, AppResult};
@@ -100,7 +100,7 @@ pub async fn login(
     }
 
     // Clear any pending password-reset key on a successful login.
-    if user.reset_password_key.as_deref().unwrap_or("").is_empty() == false {
+    if !user.reset_password_key.as_deref().unwrap_or("").is_empty() {
         let mut active: login::ActiveModel = user.clone().into();
         active.reset_password_key = Set(Some(String::new()));
         active.update(db).await?;
@@ -115,53 +115,42 @@ pub async fn login(
 
 /// Look up a user by id — used by the session middleware to materialise a
 /// row from a session cookie's user-id payload.
-pub async fn find_user(
-    db: &DatabaseConnection,
-    user_id: i32,
-) -> AppResult<Option<login::Model>> {
+pub async fn find_user(db: &DatabaseConnection, user_id: i32) -> AppResult<Option<login::Model>> {
     Ok(login::Entity::find_by_id(user_id).one(db).await?)
 }
 
 // ── Two-factor authentication (TOTP) ─────────────────────────────────────────
 
-/// Verify a 6-digit TOTP code against the user's `login.auth_key` secret.
-pub fn verify_totp(secret_base32: &str, code: &str) -> bool {
-    let Ok(secret) = Secret::Encoded(secret_base32.to_string()).to_bytes() else {
-        return false;
-    };
-    let totp = TOTP::new_unchecked(
-        Algorithm::SHA1,
-        6,
-        1,
-        30,
-        secret,
-        Some("Mailer".to_string()),
-        "user".to_string(),
-    );
-    totp.check_current(code).unwrap_or(false)
+fn build_totp(secret_base32: &str, account: &str, issuer: &str) -> Option<Totp> {
+    let secret = Secret::try_from_base32(secret_base32.trim()).ok()?;
+    Some(
+        Builder::new()
+            .with_algorithm(Algorithm::SHA1)
+            .with_digits(6)
+            .with_skew(1)
+            .with_step_duration(30)
+            .with_secret(secret)
+            .with_account_name(account)
+            .with_issuer(Some(issuer))
+            .build_noncompliant(),
+    )
 }
 
-/// Generate a fresh base32 TOTP secret for new 2FA enrolments.
+/// Verify a 6-digit TOTP code against the user's `login.auth_key` secret.
+pub fn verify_totp(secret_base32: &str, code: &str) -> bool {
+    build_totp(secret_base32, "user", "Mailer")
+        .map(|t| t.check_current(code.trim()).is_some())
+        .unwrap_or(false)
+}
+
+/// Generate a fresh base32 TOTP secret (160 bits) for new 2FA enrolments.
 pub fn generate_totp_secret() -> String {
-    use rand::RngCore;
-    let mut buf = [0u8; 20];
-    rand::thread_rng().fill_bytes(&mut buf);
-    Secret::Raw(buf.to_vec()).to_encoded().to_string()
+    Secret::generate().to_base32()
 }
 
 /// Build an `otpauth://` URL for QR-code enrolment.
 pub fn totp_provisioning_url(secret_base32: &str, account: &str, issuer: &str) -> Option<String> {
-    let secret = Secret::Encoded(secret_base32.to_string()).to_bytes().ok()?;
-    let totp = TOTP::new_unchecked(
-        Algorithm::SHA1,
-        6,
-        1,
-        30,
-        secret,
-        Some(issuer.to_string()),
-        account.to_string(),
-    );
-    Some(totp.get_url())
+    build_totp(secret_base32, account, issuer)?.to_url().ok()
 }
 
 /// Generate an SVG QR code for an `otpauth://` URL. Returned string is a
@@ -181,10 +170,7 @@ pub fn qr_svg(otpauth_url: &str) -> Option<String> {
 /// Persist a fresh secret on the user row (`auth_key`) but leave 2FA
 /// disabled until the user verifies a code from it. Used by the enrolment
 /// flow.
-pub async fn begin_totp_enrollment(
-    db: &DatabaseConnection,
-    user_id: i32,
-) -> AppResult<String> {
+pub async fn begin_totp_enrollment(db: &DatabaseConnection, user_id: i32) -> AppResult<String> {
     let row = login::Entity::find_by_id(user_id)
         .one(db)
         .await?
@@ -230,10 +216,7 @@ pub struct SubUserRow {
 
 /// List sub-users for a brand. Filters `login` by `app = brand_id` and
 /// `tied_to IS NOT NULL` so the main user is never returned.
-pub async fn list_sub_users(
-    db: &DatabaseConnection,
-    brand_id: i32,
-) -> AppResult<Vec<SubUserRow>> {
+pub async fn list_sub_users(db: &DatabaseConnection, brand_id: i32) -> AppResult<Vec<SubUserRow>> {
     let rows = login::Entity::find()
         .filter(login::Column::App.eq(brand_id))
         .filter(login::Column::TiedTo.is_not_null())
@@ -266,7 +249,9 @@ pub async fn create_sub_user(
         return Err(AppError::BadRequest("email required".into()));
     }
     if password.len() < 8 {
-        return Err(AppError::BadRequest("password must be at least 8 chars".into()));
+        return Err(AppError::BadRequest(
+            "password must be at least 8 chars".into(),
+        ));
     }
     if login::Entity::find()
         .filter(login::Column::Username.eq(email))
@@ -274,7 +259,9 @@ pub async fn create_sub_user(
         .await?
         .is_some()
     {
-        return Err(AppError::BadRequest("a user with that email already exists".into()));
+        return Err(AppError::BadRequest(
+            "a user with that email already exists".into(),
+        ));
     }
 
     let hashed = hash_password(password)?;
@@ -298,7 +285,9 @@ pub async fn delete_sub_user(db: &DatabaseConnection, user_id: i32) -> AppResult
         .await?
         .ok_or_else(|| AppError::NotFound(format!("user {user_id}")))?;
     if row.tied_to.is_none() {
-        return Err(AppError::BadRequest("cannot delete the main admin user".into()));
+        return Err(AppError::BadRequest(
+            "cannot delete the main admin user".into(),
+        ));
     }
     login::Entity::delete_by_id(user_id).exec(db).await?;
     Ok(())
@@ -341,7 +330,7 @@ pub async fn request_password_reset(
         .await?;
     let Some(main) = main else { return Ok(None) };
 
-    let token = random_token(40);
+    let token = crate::utils::crypto::random_alphanumeric(40);
     let mut active: login::ActiveModel = main.into();
     active.reset_password_key = Set(Some(token.clone()));
     active.update(db).await?;
@@ -383,13 +372,3 @@ pub async fn reset_password(
 
     Ok(true)
 }
-
-fn random_token(len: usize) -> String {
-    use rand::Rng;
-    const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    let mut rng = rand::thread_rng();
-    (0..len)
-        .map(|_| CHARS[rng.gen_range(0..CHARS.len())] as char)
-        .collect()
-}
-

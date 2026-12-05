@@ -8,9 +8,9 @@
 use aws_config::{BehaviorVersion, Region};
 use aws_credential_types::Credentials;
 use aws_sdk_sesv2::{
+    Client,
     config::Builder as SesConfigBuilder,
     types::{IdentityType, VerificationStatus as SdkStatus},
-    Client,
 };
 
 use crate::utils::errors::{AppError, AppResult};
@@ -155,8 +155,14 @@ pub async fn get_send_quota(
 
     let send_quota = out.send_quota;
     Ok(SendQuota {
-        max_24_hour: send_quota.as_ref().map(|q| q.max24_hour_send).unwrap_or(0.0),
-        sent_last_24_hours: send_quota.as_ref().map(|q| q.sent_last24_hours).unwrap_or(0.0),
+        max_24_hour: send_quota
+            .as_ref()
+            .map(|q| q.max24_hour_send)
+            .unwrap_or(0.0),
+        sent_last_24_hours: send_quota
+            .as_ref()
+            .map(|q| q.sent_last24_hours)
+            .unwrap_or(0.0),
         max_send_rate: send_quota.as_ref().map(|q| q.max_send_rate).unwrap_or(0.0),
     })
 }
@@ -177,10 +183,10 @@ pub async fn list_identities(
 
     let mut identities = Vec::new();
     for it in out.email_identities() {
-        if matches!(it.identity_type(), Some(IdentityType::EmailAddress)) {
-            if let Some(name) = it.identity_name() {
-                identities.push(name.to_string());
-            }
+        if matches!(it.identity_type(), Some(IdentityType::EmailAddress))
+            && let Some(name) = it.identity_name()
+        {
+            identities.push(name.to_string());
         }
     }
     Ok(identities)

@@ -1,13 +1,13 @@
 use poem::{
-    http::{header, StatusCode},
-    web::{Data, Json},
     Error, FromRequest, IntoResponse, Request, RequestBody, Result,
+    http::{StatusCode, header},
+    web::{Data, Json},
 };
 
+use crate::AppState;
 use crate::database::entities::login;
 use crate::routes::api::ApiError;
 use crate::services::auth;
-use crate::AppState;
 
 /// Header carrying the API key for every authenticated request.
 pub const API_KEY_HEADER: &str = "X-Api-Key";
@@ -22,17 +22,17 @@ impl<'a> FromRequest<'a> for ApiAuth {
         let key = req
             .headers()
             .get(API_KEY_HEADER)
-            .or_else(|| req.headers().get(header::AUTHORIZATION).filter(|v| {
-                v.to_str()
-                    .map(|s| s.starts_with("Bearer "))
-                    .unwrap_or(false)
-            }))
+            .or_else(|| {
+                req.headers().get(header::AUTHORIZATION).filter(|v| {
+                    v.to_str()
+                        .map(|s| s.starts_with("Bearer "))
+                        .unwrap_or(false)
+                })
+            })
             .and_then(|v| v.to_str().ok())
             .map(|s| s.strip_prefix("Bearer ").unwrap_or(s).trim())
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                json_err(StatusCode::UNAUTHORIZED, "Missing X-Api-Key header")
-            })?;
+            .ok_or_else(|| json_err(StatusCode::UNAUTHORIZED, "Missing X-Api-Key header"))?;
 
         let state = <Data<&AppState>>::from_request(req, body).await?;
 

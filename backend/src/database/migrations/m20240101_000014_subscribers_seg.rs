@@ -3,7 +3,7 @@ use sea_orm_migration::prelude::*;
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
-#[derive(Iden)]
+#[derive(DeriveIden)]
 enum SubscribersSeg {
     Table,
     SegId,
@@ -19,9 +19,14 @@ impl MigrationTrait for Migration {
                     .table(SubscribersSeg::Table)
                     .if_not_exists()
                     .col(ColumnDef::new(SubscribersSeg::SegId).integer().not_null())
-                    .col(ColumnDef::new(SubscribersSeg::SubscriberId).integer().not_null())
+                    .col(
+                        ColumnDef::new(SubscribersSeg::SubscriberId)
+                            .integer()
+                            .not_null(),
+                    )
                     .primary_key(
                         Index::create()
+                            .if_not_exists()
                             .col(SubscribersSeg::SegId)
                             .col(SubscribersSeg::SubscriberId),
                     )
@@ -32,6 +37,7 @@ impl MigrationTrait for Migration {
         manager
             .create_index(
                 Index::create()
+                    .if_not_exists()
                     .name("s_sid")
                     .table(SubscribersSeg::Table)
                     .col(SubscribersSeg::SegId)
@@ -42,6 +48,7 @@ impl MigrationTrait for Migration {
         manager
             .create_index(
                 Index::create()
+                    .if_not_exists()
                     .name("s_subscriber_id")
                     .table(SubscribersSeg::Table)
                     .col(SubscribersSeg::SubscriberId)

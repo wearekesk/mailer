@@ -1,17 +1,17 @@
 use rmcp::{
+    ErrorData,
     handler::server::wrapper::{Json as McpJson, Parameters},
     schemars::JsonSchema,
-    ErrorData,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::AppState;
 use crate::routes::api::{
     subscribers::AckResponse,
     templates::{CreateTemplateBody, TemplateResponse, UpdateTemplateBody},
 };
 use crate::services::templates as templates_svc;
 use crate::utils::opaque_id::{Brand, OpaqueId, Template};
-use crate::AppState;
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct CreateTemplateParams {
@@ -68,7 +68,10 @@ pub async fn create_template(
     let brand_raw = params.brand_id.raw();
     let body = params.body;
     if body.name.trim().is_empty() {
-        return Err(ErrorData::invalid_params("Template name cannot be empty", None));
+        return Err(ErrorData::invalid_params(
+            "Template name cannot be empty",
+            None,
+        ));
     }
     let input = templates_svc::TemplateInput {
         template_name: body.name.trim().to_string(),
@@ -102,11 +105,18 @@ pub async fn update_template(
     let existing = match templates_svc::find(&state.db, raw).await {
         Ok(Some(t)) => t,
         Ok(None) => return Err(ErrorData::invalid_params("Template does not exist", None)),
-        Err(e) => return Err(ErrorData::internal_error(format!("find template error: {e}"), None)),
+        Err(e) => {
+            return Err(ErrorData::internal_error(
+                format!("find template error: {e}"),
+                None,
+            ));
+        }
     };
     let body = params.body;
     let input = templates_svc::TemplateInput {
-        template_name: body.name.unwrap_or_else(|| existing.template_name.clone().unwrap_or_default()),
+        template_name: body
+            .name
+            .unwrap_or_else(|| existing.template_name.clone().unwrap_or_default()),
         html_text: body.html_text.or(existing.html_text),
         plain_text: body.plain_text.or(existing.plain_text),
         from_name: body.from_name.or(existing.from_name),

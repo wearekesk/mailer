@@ -8,23 +8,22 @@
 //! a leaked URL cannot be reverse-engineered to internal row ids.
 
 use poem::{
-    handler,
+    IntoResponse, Response, handler,
     http::StatusCode,
     web::{Data, Path},
-    IntoResponse, Response,
 };
 use sea_orm::EntityTrait;
 
+use crate::AppState;
 use crate::database::entities::campaigns;
 use crate::services::tracking;
 use crate::utils::opaque_id::{Campaign, Link, OpaqueId, Subscriber};
-use crate::AppState;
 
 /// 1×1 transparent GIF returned for open-pixel requests.
 static PIXEL_GIF: &[u8] = &[
-    0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00, 0xff, 0xff,
-    0xff, 0x00, 0x00, 0x00, 0x21, 0xf9, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00,
-    0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3b,
+    0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00, 0xff, 0xff, 0xff,
+    0x00, 0x00, 0x00, 0x21, 0xf9, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3b,
 ];
 
 /// `GET /t/:link/:subscriber/:campaign` — record a click and redirect.
@@ -72,8 +71,13 @@ pub async fn open_pixel(
     Path((campaign_token, subscriber_token)): Path<(OpaqueId<Campaign>, OpaqueId<Subscriber>)>,
     Data(state): Data<&AppState>,
 ) -> impl IntoResponse {
-    if let Err(e) =
-        tracking::record_open(&state.db, campaign_token.raw(), None, subscriber_token.raw()).await
+    if let Err(e) = tracking::record_open(
+        &state.db,
+        campaign_token.raw(),
+        None,
+        subscriber_token.raw(),
+    )
+    .await
     {
         tracing::warn!(error = ?e, "record_open failed");
     }
@@ -106,7 +110,9 @@ pub async fn web_version(
         }
     };
 
-    let body = campaign.html_text.unwrap_or_else(|| "<p>No content.</p>".into());
+    let body = campaign
+        .html_text
+        .unwrap_or_else(|| "<p>No content.</p>".into());
     Response::builder()
         .status(StatusCode::OK)
         .header("Content-Type", "text/html; charset=utf-8")

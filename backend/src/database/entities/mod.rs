@@ -12,6 +12,7 @@ pub mod queue;
 pub mod rules;
 pub mod seg;
 pub mod seg_cons;
+pub mod sessions;
 pub mod skipped_emails;
 pub mod subscribers;
 pub mod subscribers_seg;

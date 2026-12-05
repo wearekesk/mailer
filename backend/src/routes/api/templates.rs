@@ -1,15 +1,17 @@
 use poem::{
-    handler,
+    IntoResponse, Response, handler,
     web::{Data, Json, Path},
-    IntoResponse, Response,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::routes::api::{auth::ApiAuth, bad_request, internal_error, not_found};
-use crate::services::{brands, templates::{self, TemplateInput}};
-use crate::utils::opaque_id::{Brand, OpaqueId, Template};
 use crate::AppState;
+use crate::routes::api::{auth::ApiAuth, bad_request, internal_error, not_found};
+use crate::services::{
+    brands,
+    templates::{self, TemplateInput},
+};
+use crate::utils::opaque_id::{Brand, OpaqueId, Template};
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct TemplateResponse {
@@ -195,7 +197,9 @@ pub async fn update(
     };
 
     let input = TemplateInput {
-        template_name: body.name.unwrap_or_else(|| existing.template_name.clone().unwrap_or_default()),
+        template_name: body
+            .name
+            .unwrap_or_else(|| existing.template_name.clone().unwrap_or_default()),
         html_text: body.html_text.or(existing.html_text),
         plain_text: body.plain_text.or(existing.plain_text),
         from_name: body.from_name.or(existing.from_name),

@@ -1,7 +1,6 @@
 #![recursion_limit = "512"]
 //! Shared modules for Mailer — self-hosted email delivery and marketing.
 
-pub mod components;
 pub mod database;
 pub mod mcp;
 pub mod routes;

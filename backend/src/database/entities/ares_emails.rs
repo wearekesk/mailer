@@ -24,6 +24,8 @@ pub struct Model {
     pub enabled: Option<i16>,
     pub segs: Option<String>,
     pub segs_excl: Option<String>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub template_json: Option<Json>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
