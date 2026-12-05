@@ -20,6 +20,7 @@ mod m20240101_000017_skipped_emails;
 mod m20240101_000018_rules;
 mod m20240101_000019_webhooks_log;
 mod m20261206_000020_sessions_and_template_json;
+mod m20261207_000030_media_assets;
 
 pub struct Migrator;
 
@@ -47,6 +48,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20240101_000018_rules::Migration),
             Box::new(m20240101_000019_webhooks_log::Migration),
             Box::new(m20261206_000020_sessions_and_template_json::Migration),
+            Box::new(m20261207_000030_media_assets::Migration),
         ]
     }
 }

@@ -1,45 +1,84 @@
-//! Authenticated file downloads (`GET /files/...`): CSV exports and HTML
-//! previews. Bodies that don't fit GraphQL are served here; every handler
-//! resolves the caller with [`crate::auth::request::resolve_actor`] and goes
-//! through the authorized service layer.
+//! Authenticated file downloads (`GET /files/...`): CSV exports and other
+//! binary/HTML bodies that don't fit GraphQL. Each request resolves the
+//! [`Actor`](crate::auth::Actor) from the session cookie or API key and goes
+//! through the authorized service layer. GETs are CSRF-exempt.
 
+pub mod audience;
 pub mod platform;
 
-use poem::{
-    IntoResponse, Response, Route,
-    http::{StatusCode, header},
-};
+use poem::{IntoResponse, Request, Response, Route, get, http::StatusCode};
 
+use crate::AppState;
+use crate::auth::Actor;
+use crate::auth::request::resolve_actor;
 use crate::utils::errors::AppError;
 
 pub fn routes() -> Route {
-    Route::new().nest("/", platform::routes())
-}
-
-/// `200 text/csv` attachment.
-pub fn csv_response(filename: &str, body: Vec<u8>) -> Response {
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "text/csv; charset=utf-8")
-        .header(
-            header::CONTENT_DISPOSITION,
-            format!("attachment; filename=\"{filename}\""),
+    Route::new()
+        .at(
+            "/lists/:list_id/subscribers.csv",
+            get(audience::list_subscribers_csv),
         )
-        .header(header::CACHE_CONTROL, "private, no-store")
-        .header("x-content-type-options", "nosniff")
-        .body(body)
+        .at(
+            "/segments/:segment_id/members.csv",
+            get(audience::segment_members_csv),
+        )
+        .at(
+            "/imports/:job_id/skipped.csv",
+            get(audience::import_skipped_csv),
+        )
+        .at(
+            "/brands/:id/suppression.csv",
+            get(platform::suppression_csv),
+        )
+        .at(
+            "/brands/:id/blocked-domains.csv",
+            get(platform::blocked_domains_csv),
+        )
 }
 
-/// Map a service error onto an HTTP status with a plain-text body.
+/// The caller, or an error response for anonymous / invalid credentials.
+pub async fn require_actor(state: &AppState, req: &Request) -> Result<Actor, Response> {
+    match resolve_actor(&state.db, req.headers()).await {
+        Ok(Some(a)) => Ok(a),
+        Ok(None) | Err(AppError::Unauthorized) => Err(error_response(&AppError::Unauthorized)),
+        Err(e) => Err(error_response(&e)),
+    }
+}
+
+/// Map a service error to an HTTP status with a plain-text body.
 pub fn error_response(e: &AppError) -> Response {
     let status = match e {
         AppError::NotFound(_) => StatusCode::NOT_FOUND,
         AppError::Unauthorized => StatusCode::UNAUTHORIZED,
         AppError::Forbidden => StatusCode::FORBIDDEN,
-        AppError::BadRequest(_) | AppError::Validation { .. } => StatusCode::BAD_REQUEST,
+        AppError::Validation { .. } | AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
         AppError::Conflict(_) => StatusCode::CONFLICT,
         AppError::RateLimited => StatusCode::TOO_MANY_REQUESTS,
         AppError::Database(_) | AppError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, e.public_message()).into_response()
+}
+
+/// `text/csv` attachment.
+pub fn csv_response(filename: &str, body: Vec<u8>) -> Response {
+    let safe: String = filename
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("Content-Type", "text/csv; charset=utf-8")
+        .header(
+            "Content-Disposition",
+            format!("attachment; filename=\"{safe}\""),
+        )
+        .header("Cache-Control", "no-store")
+        .body(body)
 }

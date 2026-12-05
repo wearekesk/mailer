@@ -10,9 +10,13 @@
 //! `#[tool_router(router = <domain>_router)]`; [`MailerMcpServer::new`]
 //! merges them.
 
+pub mod brands;
 pub mod common;
 pub mod deliverability;
+pub mod lists;
 pub mod rules;
+pub mod segments;
+pub mod subscribers;
 pub mod templates;
 
 use std::sync::Arc;
@@ -43,7 +47,11 @@ impl MailerMcpServer {
             state,
             tool_router: Self::templates_router()
                 + Self::rules_router()
-                + Self::deliverability_router(),
+                + Self::deliverability_router()
+                + Self::brands_router()
+                + Self::lists_router()
+                + Self::subscribers_router()
+                + Self::segments_router(),
         }
     }
 }

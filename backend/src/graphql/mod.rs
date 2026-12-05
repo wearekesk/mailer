@@ -10,14 +10,19 @@ pub mod connection;
 pub mod context;
 pub mod scalars;
 
+pub mod common;
+pub mod upload;
+
 pub mod account;
 pub mod autoresponders;
 pub mod brands;
-pub mod common;
 pub mod deliverability;
 pub mod lists;
+pub mod public;
 pub mod rules;
 pub mod search;
+pub mod segments;
+pub mod subscribers;
 pub mod templates;
 
 use async_graphql::{
@@ -41,6 +46,11 @@ pub struct Query(
     account::AccountQuery,
     templates::TemplatesQuery,
     search::SearchQuery,
+    brands::BrandsQuery,
+    lists::ListsQuery,
+    subscribers::SubscribersQuery,
+    segments::SegmentsQuery,
+    public::PublicQuery,
 );
 
 #[derive(MergedObject, Default)]
@@ -49,6 +59,11 @@ pub struct Mutation(
     templates::TemplatesMutation,
     rules::RulesMutation,
     deliverability::DeliverabilityMutation,
+    brands::BrandsMutation,
+    lists::ListsMutation,
+    subscribers::SubscribersMutation,
+    segments::SegmentsMutation,
+    public::PublicMutation,
 );
 
 pub type AppSchema = Schema<Query, Mutation, EmptySubscription>;

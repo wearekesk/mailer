@@ -14,12 +14,6 @@ use crate::services::deliverability;
 use crate::utils::errors::{AppError, AppResult};
 use crate::utils::opaque_id::{Brand, OpaqueId};
 
-pub fn routes() -> Route {
-    Route::new()
-        .at("/brands/:id/suppression.csv", get(suppression_csv))
-        .at("/brands/:id/blocked-domains.csv", get(blocked_domains_csv))
-}
-
 async fn caller(state: &AppState, req: &Request) -> AppResult<Actor> {
     resolve_actor(&state.db, req.headers())
         .await?
@@ -34,7 +28,7 @@ fn brand_id(token: &str) -> AppResult<i32> {
 }
 
 #[handler]
-async fn suppression_csv(
+pub async fn suppression_csv(
     req: &Request,
     Path(token): Path<String>,
     Data(state): Data<&AppState>,
@@ -52,7 +46,7 @@ async fn suppression_csv(
 }
 
 #[handler]
-async fn blocked_domains_csv(
+pub async fn blocked_domains_csv(
     req: &Request,
     Path(token): Path<String>,
     Data(state): Data<&AppState>,
