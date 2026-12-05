@@ -184,7 +184,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "list_segments",
-        description = "List segments of a brand (brand_id) or of one list (list_id)."
+        description = "List segments of a brand (brand_id) or of one list (list_id).",
+        title = "List segments",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn list_segments(
         &self,
@@ -208,7 +215,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "get_segment",
-        description = "Get a segment with its conditions, live subscriber count and usable fields."
+        description = "Get a segment with its conditions, live subscriber count and usable fields.",
+        title = "Get segment",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn get_segment(
         &self,
@@ -221,7 +235,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "create_segment",
-        description = "Create an empty segment on a list; add conditions afterwards."
+        description = "Create an empty segment on a list; add conditions afterwards.",
+        title = "Create segment",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     pub async fn create_segment(
         &self,
@@ -237,7 +258,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "update_segment",
-        description = "Rename a segment and replace all of its conditions atomically."
+        description = "Rename a segment and replace all of its conditions atomically.",
+        title = "Update segment",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn update_segment(
         &self,
@@ -256,7 +284,17 @@ impl MailerMcpServer {
         Ok(Json(self.segment_detail(&actor, a.segment_id.raw()).await?))
     }
 
-    #[tool(name = "delete_segment", description = "Delete a segment.")]
+    #[tool(
+        name = "delete_segment",
+        description = "Delete a segment.",
+        title = "Delete segment",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
     pub async fn delete_segment(
         &self,
         parts: Extension<http::request::Parts>,
@@ -271,7 +309,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "add_segment_condition",
-        description = "Add one condition to a segment."
+        description = "Add one condition to a segment.",
+        title = "Add segment condition",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     pub async fn add_segment_condition(
         &self,
@@ -292,7 +337,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "delete_segment_condition",
-        description = "Remove one condition from a segment."
+        description = "Remove one condition from a segment.",
+        title = "Delete segment condition",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn delete_segment_condition(
         &self,
@@ -308,7 +360,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "query_segment_members",
-        description = "Page through the subscribers currently matching a segment."
+        description = "Page through the subscribers currently matching a segment.",
+        title = "List segment members",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn query_segment_members(
         &self,

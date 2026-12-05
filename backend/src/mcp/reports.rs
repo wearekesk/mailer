@@ -99,7 +99,14 @@ pub struct AresReportArgs {
 impl MailerMcpServer {
     #[tool(
         name = "get_campaign_report",
-        description = "Campaign performance: recipients, opens, clicks, rates, unsubscribes, bounces, complaints, top links and countries."
+        description = "Campaign performance: recipients, opens, clicks, rates, unsubscribes, bounces, complaints, top links and countries.",
+        title = "Get campaign report",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn get_campaign_report(
         &self,
@@ -119,7 +126,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "get_autoresponder_email_report",
-        description = "Performance of one autoresponder email (same metrics as get_campaign_report)."
+        description = "Performance of one autoresponder email (same metrics as get_campaign_report).",
+        title = "Get autoresponder email report",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn get_autoresponder_email_report(
         &self,

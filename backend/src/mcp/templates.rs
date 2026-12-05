@@ -101,7 +101,14 @@ pub struct CampaignCreated {
 impl MailerMcpServer {
     #[tool(
         name = "list_templates",
-        description = "List the email templates of a brand (id and name)."
+        description = "List the email templates of a brand (id and name).",
+        title = "List templates",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn list_templates(
         &self,
@@ -132,7 +139,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "get_template",
-        description = "Get a template including its HTML and plain-text bodies."
+        description = "Get a template including its HTML and plain-text bodies.",
+        title = "Get template",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn get_template(
         &self,
@@ -148,7 +162,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "create_template",
-        description = "Create an email template in a brand."
+        description = "Create an email template in a brand.",
+        title = "Create template",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     pub async fn create_template(
         &self,
@@ -177,7 +198,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "update_template",
-        description = "Update fields of an email template; omitted fields are unchanged."
+        description = "Update fields of an email template; omitted fields are unchanged.",
+        title = "Update template",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn update_template(
         &self,
@@ -204,7 +232,17 @@ impl MailerMcpServer {
         Ok(Json(t.into()))
     }
 
-    #[tool(name = "delete_template", description = "Delete an email template.")]
+    #[tool(
+        name = "delete_template",
+        description = "Delete an email template.",
+        title = "Delete template",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
     pub async fn delete_template(
         &self,
         parts: Extension<http::request::Parts>,
@@ -219,7 +257,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "create_campaign_from_template",
-        description = "Create a draft campaign pre-filled from a template."
+        description = "Create a draft campaign pre-filled from a template.",
+        title = "Create campaign from template",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     pub async fn create_campaign_from_template(
         &self,

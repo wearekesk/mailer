@@ -250,7 +250,14 @@ fn audience_or_saved(arg: Option<AudienceArgs>, c: &campaigns::Model) -> Audienc
 impl MailerMcpServer {
     #[tool(
         name = "list_campaigns",
-        description = "List a brand's campaigns (newest first), paginated with offset/limit. Returns opaque ids usable with the other campaign tools."
+        description = "List a brand's campaigns (newest first), paginated with offset/limit. Returns opaque ids usable with the other campaign tools.",
+        title = "List campaigns",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn list_campaigns(
         &self,
@@ -278,7 +285,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "get_campaign",
-        description = "Get a campaign with its content, settings, audience and status."
+        description = "Get a campaign with its content, settings, audience and status.",
+        title = "Get campaign",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn get_campaign(
         &self,
@@ -294,7 +308,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "create_campaign",
-        description = "Create a draft campaign in a brand, optionally from a template or with an HTML body."
+        description = "Create a draft campaign in a brand, optionally from a template or with an HTML body.",
+        title = "Create campaign",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     pub async fn create_campaign(
         &self,
@@ -338,7 +359,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "update_campaign",
-        description = "Update a draft or scheduled campaign; omitted fields are unchanged."
+        description = "Update a draft or scheduled campaign; omitted fields are unchanged.",
+        title = "Update campaign",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn update_campaign(
         &self,
@@ -403,7 +431,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "schedule_campaign",
-        description = "Schedule a campaign for a future time, to the given audience (or its saved audience)."
+        description = "Schedule a campaign for a future time, to the given audience (or its saved audience).",
+        title = "Schedule campaign",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     pub async fn schedule_campaign(
         &self,
@@ -426,7 +461,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "send_campaign",
-        description = "Start sending a campaign now to the given audience (or its saved audience)."
+        description = "Start sending a campaign now to the given audience (or its saved audience).",
+        title = "Send campaign",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     pub async fn send_campaign(
         &self,
@@ -444,7 +486,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "stop_campaign",
-        description = "Stop a campaign that is sending."
+        description = "Stop a campaign that is sending.",
+        title = "Stop campaign",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn stop_campaign(
         &self,
@@ -460,7 +509,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "delete_campaign",
-        description = "Delete a campaign with its links, send queue and attachments. A sending campaign must be stopped first."
+        description = "Delete a campaign with its links, send queue and attachments. A sending campaign must be stopped first.",
+        title = "Delete campaign",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn delete_campaign(
         &self,
@@ -481,7 +537,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "duplicate_campaign",
-        description = "Copy a campaign (content, settings, audience, attachments) as a new draft."
+        description = "Copy a campaign (content, settings, audience, attachments) as a new draft.",
+        title = "Duplicate campaign",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     pub async fn duplicate_campaign(
         &self,
@@ -502,7 +565,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "send_test_email",
-        description = "Send a test of a campaign (current content and attachments) to up to 5 addresses."
+        description = "Send a test of a campaign (current content and attachments) to up to 5 addresses.",
+        title = "Send test email",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     pub async fn send_test_email(
         &self,

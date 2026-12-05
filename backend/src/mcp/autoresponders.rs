@@ -273,7 +273,14 @@ fn email_input(
 impl MailerMcpServer {
     #[tool(
         name = "list_autoresponders",
-        description = "List autoresponders of a brand (brand_id) or of one list (list_id)."
+        description = "List autoresponders of a brand (brand_id) or of one list (list_id).",
+        title = "List autoresponders",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn list_autoresponders(
         &self,
@@ -297,7 +304,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "get_autoresponder",
-        description = "Get an autoresponder with its emails (ordered by delay)."
+        description = "Get an autoresponder with its emails (ordered by delay).",
+        title = "Get autoresponder",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn get_autoresponder(
         &self,
@@ -320,7 +334,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "create_autoresponder",
-        description = "Create an autoresponder on a list (relative to signup date, or to a DATE custom field)."
+        description = "Create an autoresponder on a list (relative to signup date, or to a DATE custom field).",
+        title = "Create autoresponder",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     pub async fn create_autoresponder(
         &self,
@@ -355,7 +376,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "rename_autoresponder",
-        description = "Rename an autoresponder."
+        description = "Rename an autoresponder.",
+        title = "Rename autoresponder",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn rename_autoresponder(
         &self,
@@ -371,7 +399,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "delete_autoresponder",
-        description = "Delete an autoresponder and all of its emails."
+        description = "Delete an autoresponder and all of its emails.",
+        title = "Delete autoresponder",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn delete_autoresponder(
         &self,
@@ -392,7 +427,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "create_autoresponder_email",
-        description = "Add an email to an autoresponder (created disabled; enable it with set_autoresponder_email_enabled)."
+        description = "Add an email to an autoresponder (created disabled; enable it with set_autoresponder_email_enabled).",
+        title = "Create autoresponder email",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     pub async fn create_autoresponder_email(
         &self,
@@ -409,7 +451,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "update_autoresponder_email",
-        description = "Update an autoresponder email; omitted fields are unchanged."
+        description = "Update an autoresponder email; omitted fields are unchanged.",
+        title = "Update autoresponder email",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn update_autoresponder_email(
         &self,
@@ -429,7 +478,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "set_autoresponder_email_enabled",
-        description = "Enable or disable an autoresponder email."
+        description = "Enable or disable an autoresponder email.",
+        title = "Enable or disable autoresponder email",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn set_autoresponder_email_enabled(
         &self,
@@ -450,7 +506,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "delete_autoresponder_email",
-        description = "Delete an autoresponder email."
+        description = "Delete an autoresponder email.",
+        title = "Delete autoresponder email",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn delete_autoresponder_email(
         &self,

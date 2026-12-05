@@ -174,7 +174,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "subscribe",
-        description = "Subscribe an email to a list (honours the list's double opt-in unless silent)."
+        description = "Subscribe an email to a list (honours the list's double opt-in unless silent).",
+        title = "Subscribe email to list",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     pub async fn subscribe(
         &self,
@@ -200,7 +207,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "get_subscriber_status",
-        description = "Subscription status of an email on a list."
+        description = "Subscription status of an email on a list.",
+        title = "Get subscriber status",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn get_subscriber_status(
         &self,
@@ -216,7 +230,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "get_subscriber_count",
-        description = "Number of active subscribers on a list."
+        description = "Number of active subscribers on a list.",
+        title = "Count active subscribers",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn get_subscriber_count(
         &self,
@@ -232,7 +253,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "unsubscribe",
-        description = "Unsubscribe an email from a list."
+        description = "Unsubscribe an email from a list.",
+        title = "Unsubscribe email from list",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn unsubscribe(
         &self,
@@ -248,7 +276,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "delete_subscriber",
-        description = "Permanently delete an email from a list."
+        description = "Permanently delete an email from a list.",
+        title = "Delete subscriber",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn delete_subscriber(
         &self,
@@ -264,7 +299,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "query_subscribers",
-        description = "Page through a list's subscribers with optional status filter and search."
+        description = "Page through a list's subscribers with optional status filter and search.",
+        title = "Search subscribers",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn query_subscribers(
         &self,
@@ -292,7 +334,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "get_subscriber",
-        description = "Get one subscriber including custom field values."
+        description = "Get one subscriber including custom field values.",
+        title = "Get subscriber",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn get_subscriber(
         &self,
@@ -305,7 +354,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "update_subscriber",
-        description = "Edit a subscriber's email, name, notes, custom fields or subscription state."
+        description = "Edit a subscriber's email, name, notes, custom fields or subscription state.",
+        title = "Update subscriber",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn update_subscriber(
         &self,

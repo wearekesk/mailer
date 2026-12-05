@@ -146,7 +146,14 @@ impl From<BrandFields> for svc::BrandInput {
 impl MailerMcpServer {
     #[tool(
         name = "list_brands",
-        description = "List the brands you can access (paginated)."
+        description = "List the brands you can access (paginated).",
+        title = "List brands",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn list_brands(
         &self,
@@ -168,7 +175,17 @@ impl MailerMcpServer {
         }))
     }
 
-    #[tool(name = "get_brand", description = "Get a brand's settings.")]
+    #[tool(
+        name = "get_brand",
+        description = "Get a brand's settings.",
+        title = "Get brand",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
     pub async fn get_brand(
         &self,
         parts: Extension<http::request::Parts>,
@@ -183,7 +200,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "create_brand",
-        description = "Create a brand (main account only)."
+        description = "Create a brand (main account only).",
+        title = "Create brand",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     pub async fn create_brand(
         &self,
@@ -199,7 +223,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "update_brand",
-        description = "Update a brand. String fields replace stored values (omitted = cleared); omitted booleans, SMTP and password are kept."
+        description = "Update a brand. String fields replace stored values (omitted = cleared); omitted booleans, SMTP and password are kept.",
+        title = "Update brand",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn update_brand(
         &self,
@@ -215,7 +246,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "duplicate_brand",
-        description = "Copy a brand's settings into a new brand named '<name> (copy)'."
+        description = "Copy a brand's settings into a new brand named '<name> (copy)'.",
+        title = "Duplicate brand",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     pub async fn duplicate_brand(
         &self,
@@ -231,7 +269,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "delete_brand",
-        description = "Permanently delete a brand and everything in it (lists, subscribers, campaigns, templates, …)."
+        description = "Permanently delete a brand and everything in it (lists, subscribers, campaigns, templates, …).",
+        title = "Delete brand",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn delete_brand(
         &self,

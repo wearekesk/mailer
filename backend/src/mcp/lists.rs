@@ -125,7 +125,14 @@ pub struct DeleteFieldArgs {
 impl MailerMcpServer {
     #[tool(
         name = "list_lists_for_brand",
-        description = "List the mailing lists of a brand (paginated)."
+        description = "List the mailing lists of a brand (paginated).",
+        title = "List lists in a brand",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn list_lists_for_brand(
         &self,
@@ -151,7 +158,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "get_list",
-        description = "Get a mailing list with its custom fields and subscriber counts."
+        description = "Get a mailing list with its custom fields and subscriber counts.",
+        title = "Get list",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn get_list(
         &self,
@@ -175,7 +189,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "create_list",
-        description = "Create a mailing list in a brand."
+        description = "Create a mailing list in a brand.",
+        title = "Create list",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     pub async fn create_list(
         &self,
@@ -197,7 +218,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "update_list",
-        description = "Rename a list and optionally change double opt-in or visibility."
+        description = "Rename a list and optionally change double opt-in or visibility.",
+        title = "Update list",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn update_list(
         &self,
@@ -217,7 +245,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "delete_list",
-        description = "Permanently delete a list with its subscribers, segments and autoresponders."
+        description = "Permanently delete a list with its subscribers, segments and autoresponders.",
+        title = "Delete list",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn delete_list(
         &self,
@@ -233,7 +268,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "add_custom_field",
-        description = "Add a custom field (Text or Date) to a list."
+        description = "Add a custom field (Text or Date) to a list.",
+        title = "Add custom field",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     pub async fn add_custom_field(
         &self,
@@ -250,7 +292,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "delete_custom_field",
-        description = "Remove a custom field from a list (and its values from every subscriber)."
+        description = "Remove a custom field from a list (and its values from every subscriber).",
+        title = "Delete custom field",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn delete_custom_field(
         &self,

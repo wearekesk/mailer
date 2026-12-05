@@ -148,7 +148,14 @@ fn combine(one: Option<String>, many: Vec<String>) -> Vec<String> {
 impl MailerMcpServer {
     #[tool(
         name = "list_suppression",
-        description = "List a brand's suppression list (emails that are never sent to), newest first."
+        description = "List a brand's suppression list (emails that are never sent to), newest first.",
+        title = "List suppression",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn list_suppression(
         &self,
@@ -173,7 +180,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "add_suppression",
-        description = "Add one or more emails to a brand's suppression list. Existing entries are skipped."
+        description = "Add one or more emails to a brand's suppression list. Existing entries are skipped.",
+        title = "Add suppression",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn add_suppression(
         &self,
@@ -194,7 +208,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "delete_suppression",
-        description = "Remove one entry from a suppression list."
+        description = "Remove one entry from a suppression list.",
+        title = "Delete suppression",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn delete_suppression(
         &self,
@@ -210,7 +231,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "clear_suppression_list",
-        description = "Remove every entry from a brand's suppression list."
+        description = "Remove every entry from a brand's suppression list.",
+        title = "Clear suppression list",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn clear_suppression_list(
         &self,
@@ -226,7 +254,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "list_blocked_domains",
-        description = "List a brand's blocked signup domains, newest first."
+        description = "List a brand's blocked signup domains, newest first.",
+        title = "List blocked domains",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn list_blocked_domains(
         &self,
@@ -251,7 +286,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "add_blocked_domain",
-        description = "Block one or more signup domains for a brand. Existing entries are skipped."
+        description = "Block one or more signup domains for a brand. Existing entries are skipped.",
+        title = "Add blocked domain",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn add_blocked_domain(
         &self,
@@ -272,7 +314,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "delete_blocked_domain",
-        description = "Unblock one domain entry."
+        description = "Unblock one domain entry.",
+        title = "Delete blocked domain",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn delete_blocked_domain(
         &self,
@@ -288,7 +337,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "clear_blocked_domains",
-        description = "Remove every blocked domain of a brand."
+        description = "Remove every blocked domain of a brand.",
+        title = "Clear blocked domains",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn clear_blocked_domains(
         &self,

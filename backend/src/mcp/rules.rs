@@ -120,7 +120,14 @@ pub struct UpdateRuleArgs {
 impl MailerMcpServer {
     #[tool(
         name = "list_rules",
-        description = "List the automation rules of a brand."
+        description = "List the automation rules of a brand.",
+        title = "List rules",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn list_rules(
         &self,
@@ -136,7 +143,17 @@ impl MailerMcpServer {
         }))
     }
 
-    #[tool(name = "get_rule", description = "Get one automation rule.")]
+    #[tool(
+        name = "get_rule",
+        description = "Get one automation rule.",
+        title = "Get rule",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
     pub async fn get_rule(
         &self,
         parts: Extension<http::request::Parts>,
@@ -152,7 +169,14 @@ impl MailerMcpServer {
     #[tool(
         name = "create_rule",
         description = "Create an enabled automation rule in a brand. `notify` needs \
-                       notification_email; `webhook` needs an http(s) webhook_url."
+                       notification_email; `webhook` needs an http(s) webhook_url.",
+        title = "Create rule",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     pub async fn create_rule(
         &self,
@@ -168,7 +192,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "update_rule",
-        description = "Replace the definition of an automation rule."
+        description = "Replace the definition of an automation rule.",
+        title = "Update rule",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn update_rule(
         &self,
@@ -184,7 +215,14 @@ impl MailerMcpServer {
 
     #[tool(
         name = "toggle_rule",
-        description = "Enable a disabled rule or disable an enabled one; returns the new state."
+        description = "Enable a disabled rule or disable an enabled one; returns the new state.",
+        title = "Toggle rule on/off",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     pub async fn toggle_rule(
         &self,
@@ -198,7 +236,17 @@ impl MailerMcpServer {
         Ok(Json(RuleEnabled { enabled }))
     }
 
-    #[tool(name = "delete_rule", description = "Delete an automation rule.")]
+    #[tool(
+        name = "delete_rule",
+        description = "Delete an automation rule.",
+        title = "Delete rule",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
     pub async fn delete_rule(
         &self,
         parts: Extension<http::request::Parts>,
