@@ -10,8 +10,15 @@ pub mod connection;
 pub mod context;
 pub mod scalars;
 
+pub mod common;
+pub mod upload;
+
 pub mod account;
 pub mod brands;
+pub mod lists;
+pub mod public;
+pub mod segments;
+pub mod subscribers;
 pub mod templates;
 
 use async_graphql::{
@@ -31,10 +38,26 @@ use crate::utils::errors::AppError;
 use context::RequestCtx;
 
 #[derive(MergedObject, Default)]
-pub struct Query(account::AccountQuery, templates::TemplatesQuery);
+pub struct Query(
+    account::AccountQuery,
+    templates::TemplatesQuery,
+    brands::BrandsQuery,
+    lists::ListsQuery,
+    subscribers::SubscribersQuery,
+    segments::SegmentsQuery,
+    public::PublicQuery,
+);
 
 #[derive(MergedObject, Default)]
-pub struct Mutation(account::AccountMutation, templates::TemplatesMutation);
+pub struct Mutation(
+    account::AccountMutation,
+    templates::TemplatesMutation,
+    brands::BrandsMutation,
+    lists::ListsMutation,
+    subscribers::SubscribersMutation,
+    segments::SegmentsMutation,
+    public::PublicMutation,
+);
 
 pub type AppSchema = Schema<Query, Mutation, EmptySubscription>;
 

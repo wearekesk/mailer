@@ -43,3 +43,29 @@ opaque_scalar!(BlockedDomain, "BlockedDomainId", "blocked domain");
 opaque_scalar!(User, "UserId", "user");
 opaque_scalar!(ImportJob, "ImportJobId", "import job");
 opaque_scalar!(MediaAsset, "MediaAssetId", "media asset");
+
+/// Calendar date, YYYY-MM-DD.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Date(pub chrono::NaiveDate);
+
+#[Scalar(name = "Date", use_type_description = true)]
+impl ScalarType for Date {
+    fn parse(value: Value) -> InputValueResult<Self> {
+        match &value {
+            Value::String(s) => chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                .map(Date)
+                .map_err(|_| InputValueError::custom("expected YYYY-MM-DD")),
+            _ => Err(InputValueError::expected_type(value)),
+        }
+    }
+
+    fn to_value(&self) -> Value {
+        Value::String(self.0.format("%Y-%m-%d").to_string())
+    }
+}
+
+impl async_graphql::Description for Date {
+    fn description() -> &'static str {
+        "Calendar date, YYYY-MM-DD."
+    }
+}
