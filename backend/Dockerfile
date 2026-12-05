@@ -8,9 +8,8 @@ RUN apk add --no-cache musl-dev
 
 # Cache dependencies separately from sources.
 COPY Cargo.toml Cargo.lock ./
-RUN mkdir -p src/bin \
+RUN mkdir -p src \
  && echo 'fn main() {}' > src/main.rs \
- && echo 'fn main() {}' > src/bin/export_schema.rs \
  && echo '' > src/lib.rs \
  && cargo build --release --bin mailer \
  && rm -rf src target/release/.fingerprint/mailer-*

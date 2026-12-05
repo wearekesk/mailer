@@ -51,11 +51,6 @@ pub fn build_schema(state: Option<AppState>) -> AppSchema {
     b.finish()
 }
 
-/// SDL for `frontend/schema.graphql`.
-pub fn sdl() -> String {
-    build_schema(None).sdl()
-}
-
 fn dev_mode() -> bool {
     std::env::var("APP_ENV")
         .map(|v| v == "dev")

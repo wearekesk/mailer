@@ -4,7 +4,7 @@
 help:
 	@echo "make backend          cargo run (backend/)"
 	@echo "make frontend         bun dev (frontend/)"
-	@echo "make schema           export GraphQL SDL to frontend/schema.graphql"
+	@echo "make codegen          regenerate the frontend SDK from the running backend (introspection)"
 	@echo "make check            fmt + clippy + tests (backend) and lint/typecheck (frontend)"
 	@echo "make up               docker compose up --build"
 
@@ -16,9 +16,9 @@ backend:
 frontend:
 	cd frontend && bun dev
 
-.PHONY: schema
-schema:
-	cd backend && cargo run --bin export_schema -- ../frontend/schema.graphql
+.PHONY: codegen
+codegen:
+	cd frontend && bun run codegen
 
 .PHONY: check
 check:
