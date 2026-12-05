@@ -55,6 +55,12 @@ hex = "0.4"
 rand = "0.10"
 base64 = { version = "0.22", features = ["alloc"] }
 aes = "0.8"
+subtle = "2"
+
+# AWS SNS webhook signature verification (pure Rust)
+rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
+sha1 = { version = "0.11", default-features = false, features = ["oid"] }
+x509-cert = { version = "0.3", default-features = false, features = ["pem", "std"] }
 
 # 2FA
 totp-rs = { version = "6", features = ["gen_secret", "otpauth"] }
