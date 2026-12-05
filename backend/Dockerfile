@@ -15,7 +15,8 @@ RUN mkdir -p src \
  && rm -rf src target/release/.fingerprint/mailer-*
 
 COPY src ./src
-RUN cargo build --release --bin mailer
+# Bump mtimes so cargo rebuilds the crate instead of reusing the dummy build.
+RUN touch src/main.rs src/lib.rs && cargo build --release --bin mailer
 
 # ─── Runtime ─────────────────────────────────────────────────────────────────
 FROM alpine:3
