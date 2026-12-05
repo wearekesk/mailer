@@ -1,19 +1,40 @@
+# Local stack: Postgres + Mailpit + Rust backend + Next.js frontend.
+# Open http://localhost:3000 — the frontend proxies /graphql, tracking links,
+# webhooks, uploads, /files and /v1/mcp to the backend.
+
 services:
-  mailer:
+  frontend:
     build:
-      context: .
+      context: ./frontend
       dockerfile: Dockerfile
-    container_name: mailer-app
+    container_name: mailer-frontend
     restart: unless-stopped
     ports:
       - "3000:3000"
     environment:
-      BIND_ADDR: "0.0.0.0:3000"
+      BACKEND_URL: "http://backend:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: mailer-backend
+    restart: unless-stopped
+    # Not published: reach it through the frontend proxy. Uncomment to debug.
+    # ports:
+    #   - "8080:8080"
+    environment:
+      BIND_ADDR: "0.0.0.0:8080"
+      # Public origin users and email recipients see (the frontend).
       APP_URL: "http://localhost:3000"
       DATABASE_URL: "postgres://mailer:mailerpass@postgres:5432/mailer"
       SECRET_KEY: "change-me-in-production-mailer-secret-key-32chars!"
       MAILER_ADMIN_EMAIL: "admin@mailer.local"
       MAILER_ADMIN_PASSWORD: "ChangeMe!2026"
+      UPLOADS_DIR: "/app/uploads"
       RUST_LOG: "info,mailer=info"
     depends_on:
       postgres:
@@ -21,11 +42,11 @@ services:
       mailpit:
         condition: service_started
     volumes:
-      - mailer-uploads:/app/static/uploads
+      - mailer-uploads:/app/uploads
       - mailer-data:/app/data
 
   postgres:
-    image: postgres:16-alpine
+    image: postgres:17-alpine
     container_name: mailer-postgres
     restart: unless-stopped
     environment:
@@ -40,14 +61,14 @@ services:
       test: ["CMD-SHELL", "pg_isready -U mailer -d mailer"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
   mailpit:
     image: axllent/mailpit:latest
     container_name: mailer-mailpit
     restart: unless-stopped
     ports:
-      - "1025:1025" # SMTP port
+      - "1025:1025" # SMTP
       - "8025:8025" # Web UI
     environment:
       MP_MAX_MESSAGES: 5000
