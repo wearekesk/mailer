@@ -69,3 +69,24 @@ impl async_graphql::Description for Date {
         "Calendar date, YYYY-MM-DD."
     }
 }
+
+/// Opaque login-session identifier (a SHA-256 digest; never a credential).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionId(pub String);
+
+#[Scalar(name = "SessionId")]
+impl ScalarType for SessionId {
+    fn parse(value: Value) -> InputValueResult<Self> {
+        match &value {
+            Value::String(s) if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                Ok(SessionId(s.clone()))
+            }
+            Value::String(_) => Err(InputValueError::custom("invalid SessionId")),
+            _ => Err(InputValueError::expected_type(value)),
+        }
+    }
+
+    fn to_value(&self) -> Value {
+        Value::String(self.0.clone())
+    }
+}

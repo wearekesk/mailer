@@ -181,8 +181,8 @@ pub struct Session(account::SessionView);
 #[Object]
 impl Session {
     /// Opaque session id (a hash; not usable as a credential).
-    async fn id(&self) -> &str {
-        &self.0.row.id
+    async fn id(&self) -> super::scalars::SessionId {
+        super::scalars::SessionId(self.0.row.id.clone())
     }
 
     async fn created_at(&self) -> chrono::DateTime<chrono::Utc> {
@@ -244,8 +244,8 @@ pub struct LoginInput {
     pub email: String,
     pub password: String,
     /// Extend session lifetime (30 days instead of 12 hours).
-    #[graphql(default = false)]
-    pub remember: bool,
+    #[graphql(default_with = "Some(false)")]
+    pub remember: Option<bool>,
 }
 
 #[derive(InputObject)]
@@ -359,13 +359,13 @@ impl AccountMutation {
             }
             auth::LoginOutcome::Authenticated(user) => Ok(LoginResult {
                 status: LoginStatus::Ok,
-                me: Some(start_session(ctx, &user, input.remember).await?),
+                me: Some(start_session(ctx, &user, input.remember.unwrap_or(false)).await?),
             }),
             auth::LoginOutcome::NeedsTwoFactor(user) => {
                 let token = sessions::create_pre_2fa(db(ctx), user.id, &req(ctx).client).await?;
                 // The remember-me choice travels with the pending cookie:
                 // "<token>.<0|1>".
-                let value = format!("{token}.{}", input.remember as u8);
+                let value = format!("{token}.{}", input.remember.unwrap_or(false) as u8);
                 set_cookie(ctx, PRE_2FA_COOKIE, &value, PRE_2FA_TTL_SECS);
                 Ok(LoginResult {
                     status: LoginStatus::NeedsTwoFactor,
@@ -482,8 +482,12 @@ impl AccountMutation {
         Ok(me_of(ctx, a).await?)
     }
 
-    async fn revoke_session(&self, ctx: &Context<'_>, id: String) -> Result<bool> {
-        Ok(account::revoke_session(db(ctx), actor(ctx)?, &id).await?)
+    async fn revoke_session(
+        &self,
+        ctx: &Context<'_>,
+        id: super::scalars::SessionId,
+    ) -> Result<bool> {
+        Ok(account::revoke_session(db(ctx), actor(ctx)?, &id.0).await?)
     }
 
     async fn revoke_other_sessions(&self, ctx: &Context<'_>) -> Result<i32> {

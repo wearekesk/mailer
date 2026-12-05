@@ -116,6 +116,14 @@ pub fn check_csrf(
     if matches!(credential(headers), Credential::ApiKey(_)) {
         return Ok(());
     }
+    // CSRF abuses credentials the browser attaches on its own. Without a
+    // session or pending-2FA cookie there is nothing to abuse (anonymous
+    // public operations, schema introspection).
+    if cookie_value(headers, SESSION_COOKIE).is_none()
+        && cookie_value(headers, super::sessions::PRE_2FA_COOKIE).is_none()
+    {
+        return Ok(());
+    }
     if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
         return Ok(());
     }
@@ -199,6 +207,11 @@ mod tests {
         assert!(check_csrf(&post, &h, &allowed).is_ok());
         // GET → exempt
         assert!(check_csrf(&Method::GET, &headers(&[]), &allowed).is_ok());
+        // no cookie (anonymous) → exempt
+        assert!(check_csrf(&post, &headers(&[]), &allowed).is_ok());
+        // pending-2FA cookie without header → forbidden
+        let h = headers(&[("cookie", "mailer_pre_2fa=x")]);
+        assert!(check_csrf(&post, &h, &allowed).is_err());
     }
 
     #[test]
