@@ -72,6 +72,17 @@ impl AppError {
                 tracing::error!(error = %e, "internal error");
                 "Internal server error".into()
             }
+            // Never echo raw row ids back ("campaign 42" → "campaign").
+            Self::NotFound(what) => {
+                let kind = what
+                    .trim_end_matches(|c: char| c.is_ascii_digit() || c == '-')
+                    .trim_end();
+                if kind.is_empty() {
+                    "Not found".into()
+                } else {
+                    format!("Not found: {kind}")
+                }
+            }
             other => other.to_string(),
         }
     }
@@ -90,3 +101,21 @@ impl From<std::io::Error> for AppError {
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn not_found_hides_ids() {
+        assert_eq!(
+            AppError::not_found("campaign 42").public_message(),
+            "Not found: campaign"
+        );
+        assert_eq!(
+            AppError::not_found("brand").public_message(),
+            "Not found: brand"
+        );
+        assert_eq!(AppError::not_found("7").public_message(), "Not found");
+    }
+}

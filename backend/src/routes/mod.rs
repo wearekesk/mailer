@@ -53,9 +53,15 @@ pub fn build(state: AppState) -> impl poem::Endpoint {
         .nest("/files", files::routes())
         // ── Model Context Protocol (MCP for AI Agents) ────────────────────────
         .nest("/v1/mcp", crate::mcp::mcp_endpoint(state.clone()))
+        // Only brand logos and media-library images are public; attachments
+        // under UPLOADS_DIR are served authenticated via /files.
         .nest(
-            "/uploads",
-            StaticFilesEndpoint::new(state.config.uploads_dir.clone()),
+            "/uploads/logos",
+            StaticFilesEndpoint::new(format!("{}/logos", state.config.uploads_dir)),
+        )
+        .nest(
+            "/uploads/media",
+            StaticFilesEndpoint::new(format!("{}/media", state.config.uploads_dir)),
         )
         // Attach shared state so every handler can extract Data<&AppState>
         .data(crate::graphql::build_schema(Some(state.clone())))

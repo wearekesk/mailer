@@ -201,6 +201,26 @@ async fn send_guarded(
     Err(FetchError::TooManyRedirects)
 }
 
+/// POST a JSON body to a public URL (rule webhooks). Redirects are not
+/// followed; the destination is resolved and vetted exactly like fetches, and
+/// the connection is pinned to the vetted address (no DNS rebinding).
+pub async fn post_json(
+    raw: &str,
+    body: &serde_json::Value,
+    timeout: Duration,
+) -> Result<u16, FetchError> {
+    let url = parse_url(raw)?;
+    let addr = resolve_public(&url).await?;
+    let client = client_for(&url, addr, timeout)?;
+    let resp = client
+        .post(url)
+        .json(body)
+        .send()
+        .await
+        .map_err(map_reqwest)?;
+    Ok(resp.status().as_u16())
+}
+
 /// A fetched text document.
 #[derive(Debug, Clone)]
 pub struct FetchedText {

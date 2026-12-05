@@ -314,6 +314,26 @@ impl List {
 
     // ── Fields contributed by other domains (e.g. autoresponders) go below
     // ── this line. ───────────────────────────────────────────────────────────
+
+    async fn autoresponders(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
+    ) -> Result<Conn<super::autoresponders::Autoresponder>> {
+        let (db, actor) = (db(ctx), actor(ctx)?);
+        let list_id = self.0.id;
+        paginate(Args::new(after, before, first, last), |page| async move {
+            Ok(
+                crate::services::autoresponders::list_for_list(db, actor, list_id, page)
+                    .await?
+                    .map(super::autoresponders::Autoresponder),
+            )
+        })
+        .await
+    }
 }
 
 // ── Inputs ───────────────────────────────────────────────────────────────────

@@ -458,16 +458,13 @@ async fn fire_webhook(rule: &rules::Model, trigger: &str, context: &HashMap<Stri
     for (k, v) in context {
         body.insert(k.clone(), serde_json::Value::String(v.clone()));
     }
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .unwrap_or_default();
-    if let Err(e) = client
-        .post(url)
-        .json(&serde_json::Value::Object(body))
-        .send()
-        .await
+    // SSRF-guarded: private/loopback/link-local destinations are refused.
+    if let Err(e) = crate::services::remote_fetch::post_json(
+        url,
+        &serde_json::Value::Object(body),
+        std::time::Duration::from_secs(10),
+    )
+    .await
     {
         tracing::warn!(error = ?e, rule = rule.id, "rule webhook failed");
     }

@@ -88,7 +88,8 @@ pub fn build_schema(state: Option<AppState>) -> AppSchema {
     .limit_depth(16)
     .limit_complexity(5_000)
     .limit_recursive_depth(32)
-    .limit_directives(16);
+    .limit_directives(16)
+    .extension(SanitizeErrors);
     if let Some(state) = state {
         b = b.data(state);
     }
@@ -180,13 +181,8 @@ pub async fn graphql_handler(
     };
     let gql_req = gql_req.data(ctx);
 
-    let mut resp = schema.execute_batch(gql_req).await;
-    match &mut resp {
-        async_graphql::BatchResponse::Single(r) => r.errors.iter_mut().for_each(sanitize_error),
-        async_graphql::BatchResponse::Batch(rs) => rs
-            .iter_mut()
-            .for_each(|r| r.errors.iter_mut().for_each(sanitize_error)),
-    }
+    // Errors are sanitized by the `SanitizeErrors` extension (all transports).
+    let resp = schema.execute_batch(gql_req).await;
     async_graphql_poem::GraphQLBatchResponse(resp).into_response()
 }
 
@@ -208,7 +204,33 @@ pub fn client_ip(req: &Request) -> Option<String> {
 
 /// Replace `AppError` messages with their public form and attach
 /// `extensions.code` (+ `field` for validation errors).
-fn sanitize_error(err: &mut ServerError) {
+/// Schema extension applying [`sanitize_error`] to every operation's errors,
+/// whether it arrives over HTTP or the WebSocket.
+struct SanitizeErrors;
+
+impl async_graphql::extensions::ExtensionFactory for SanitizeErrors {
+    fn create(&self) -> std::sync::Arc<dyn async_graphql::extensions::Extension> {
+        std::sync::Arc::new(SanitizeErrorsExt)
+    }
+}
+
+struct SanitizeErrorsExt;
+
+#[async_graphql::async_trait::async_trait]
+impl async_graphql::extensions::Extension for SanitizeErrorsExt {
+    async fn execute(
+        &self,
+        ctx: &async_graphql::extensions::ExtensionContext<'_>,
+        operation_name: Option<&str>,
+        next: async_graphql::extensions::NextExecute<'_>,
+    ) -> async_graphql::Response {
+        let mut resp = next.run(ctx, operation_name).await;
+        resp.errors.iter_mut().for_each(sanitize_error);
+        resp
+    }
+}
+
+pub(crate) fn sanitize_error(err: &mut ServerError) {
     let Some(app) = err.source::<AppError>() else {
         // Parse/validation errors from async-graphql itself.
         let ext = err
