@@ -5,7 +5,7 @@ Talks to the Rust backend through a generated, typed GraphQL SDK.
 
 ```bash
 bun install
-bun run codegen   # live backend introspection (or `bun run codegen:contract` for schema.graphql) + src/graphql/**/*.graphql → src/gql/sdk.ts
+bun run codegen   # introspects the running backend ($BACKEND_URL/graphql) + src/graphql/**/*.graphql → src/gql/sdk.ts
 bun dev           # http://localhost:3000, proxies /graphql etc. to BACKEND_URL
 ```
 
