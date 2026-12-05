@@ -522,6 +522,50 @@ pub async fn audience_size(
     Ok(resolve_recipients(db, &brand, &a).await?.len() as i64)
 }
 
+/// Lists of a campaign's audience (`excluded = true` for exclusions).
+pub async fn audience_lists<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+    excluded: bool,
+    page: PageRequest,
+) -> AppResult<Page<crate::database::entities::lists::Model>> {
+    use crate::database::entities::lists;
+    actor.require(Area::Campaigns)?;
+    let c = authz::campaign(db, actor, id).await?;
+    let a = Audience::of(&c);
+    let ids = if excluded { a.excluded_lists } else { a.lists };
+    let select = lists::Entity::find()
+        .filter(lists::Column::Id.is_in(ids))
+        .filter(lists::Column::App.eq(c.app.unwrap_or_default()))
+        .order_by_asc(lists::Column::Id);
+    pagination::fetch(db, select, page).await
+}
+
+/// Segments of a campaign's audience (`excluded = true` for exclusions).
+pub async fn audience_segments<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+    excluded: bool,
+    page: PageRequest,
+) -> AppResult<Page<crate::database::entities::seg::Model>> {
+    use crate::database::entities::seg;
+    actor.require(Area::Campaigns)?;
+    let c = authz::campaign(db, actor, id).await?;
+    let a = Audience::of(&c);
+    let ids = if excluded {
+        a.excluded_segments
+    } else {
+        a.segments
+    };
+    let select = seg::Entity::find()
+        .filter(seg::Column::Id.is_in(ids))
+        .filter(seg::Column::App.eq(c.app.unwrap_or_default()))
+        .order_by_asc(seg::Column::Id);
+    pagination::fetch(db, select, page).await
+}
+
 // ── Mutations ───────────────────────────────────────────────────────────────
 
 pub async fn create<C: ConnectionTrait>(
