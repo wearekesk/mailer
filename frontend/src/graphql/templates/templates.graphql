@@ -1,0 +1,89 @@
+fragment TemplateCardFields on Template {
+  id
+  name
+  previewUrl
+  updatedAt
+}
+
+query TemplatesGallery($brandId: BrandId!, $first: Int, $after: String, $last: Int, $before: String, $search: String) {
+  brand(id: $brandId) {
+    id
+    name
+    templates(first: $first, after: $after, last: $last, before: $before, search: $search) {
+      nodes {
+        ...TemplateCardFields
+      }
+      pageInfo {
+        hasNextPage
+        hasPreviousPage
+        startCursor
+        endCursor
+      }
+      totalCount
+    }
+  }
+}
+
+query TemplatesEditor($id: TemplateId!) {
+  template(id: $id) {
+    id
+    name
+    html
+    plainText
+    templateJson
+    fromName
+    fromEmail
+    replyTo
+    brand {
+      id
+      name
+      fromName
+      fromEmail
+    }
+  }
+}
+
+query TemplatesBrandDefaults($brandId: BrandId!) {
+  brand(id: $brandId) {
+    id
+    fromName
+    fromEmail
+    replyTo
+  }
+}
+
+mutation TemplatesCreate($brandId: BrandId!, $input: CreateTemplateInput!) {
+  createTemplate(brandId: $brandId, input: $input) {
+    id
+  }
+}
+
+mutation TemplatesRename($id: TemplateId!, $input: UpdateTemplateInput!) {
+  updateTemplate(id: $id, input: $input) {
+    id
+    name
+  }
+}
+
+mutation TemplatesUpdateContent($id: TemplateId!, $content: EmailContentInput!) {
+  updateTemplateContent(id: $id, content: $content) {
+    id
+    updatedAt
+  }
+}
+
+mutation TemplatesDuplicate($id: TemplateId!) {
+  duplicateTemplate(id: $id) {
+    id
+  }
+}
+
+mutation TemplatesDelete($id: TemplateId!) {
+  deleteTemplate(id: $id)
+}
+
+mutation TemplatesUseInCampaign($brandId: BrandId!, $input: CreateCampaignInput!) {
+  createCampaign(brandId: $brandId, input: $input) {
+    id
+  }
+}
