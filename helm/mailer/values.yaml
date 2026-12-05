@@ -26,7 +26,7 @@ config:
   appUrl: "https://mail.example.com"
   # Extra allowed browser origin for cookie-authenticated requests (optional).
   frontendUrl: ""
-  rustLog: "info,mailer=info"
+  rustLog: "info,sqlx=warn,sea_orm=warn"
   # "dev" enables GraphiQL on GET /graphql.
   appEnv: "production"
 

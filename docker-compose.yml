@@ -35,7 +35,9 @@ services:
       MAILER_ADMIN_EMAIL: "admin@mailer.local"
       MAILER_ADMIN_PASSWORD: "ChangeMe!2026"
       UPLOADS_DIR: "/app/uploads"
-      RUST_LOG: "info,mailer=info"
+      # Demo brands created on first start send to the Mailpit service.
+      SEED_SMTP_HOST: "mailpit"
+      RUST_LOG: "info,sqlx=warn,sea_orm=warn"
     depends_on:
       postgres:
         condition: service_healthy

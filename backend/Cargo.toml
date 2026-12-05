@@ -18,7 +18,6 @@ sea-orm = { version = "2.0", features = [
     "macros",
     "with-chrono",
     "with-json",
-    "debug-print",
 ] }
 sea-orm-migration = { version = "2.0", features = [
     "sqlx-postgres",

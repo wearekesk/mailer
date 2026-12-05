@@ -110,8 +110,14 @@ async fn seed_demo_brands(db: &DatabaseConnection, user_id: i32) -> anyhow::Resu
                     opens_tracking: Set(Some(1)),
                     links_tracking: Set(Some(1)),
                     // Default to local Mailpit in development
-                    smtp_host: Set(Some("localhost".to_string())),
-                    smtp_port: Set(Some("1025".to_string())),
+                    // Demo brands send to a local Mailpit. Inside docker-compose
+                    // the host is the `mailpit` service, not localhost.
+                    smtp_host: Set(Some(
+                        std::env::var("SEED_SMTP_HOST").unwrap_or_else(|_| "localhost".into()),
+                    )),
+                    smtp_port: Set(Some(
+                        std::env::var("SEED_SMTP_PORT").unwrap_or_else(|_| "1025".into()),
+                    )),
                     ..Default::default()
                 };
                 let inserted = new.insert(db).await?;

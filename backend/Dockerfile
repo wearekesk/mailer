@@ -31,7 +31,7 @@ COPY --from=builder /build/target/release/mailer /usr/local/bin/mailer
 ENV BIND_ADDR=0.0.0.0:8080 \
     UPLOADS_DIR=/app/uploads \
     GEOIP_DB=/app/data/GeoLite2-Country.mmdb \
-    RUST_LOG=info,mailer=info
+    RUST_LOG=info,sqlx=warn,sea_orm=warn
 
 USER 10001:10001
 EXPOSE 8080
