@@ -23,7 +23,7 @@
 
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseConnection, EntityTrait};
 
-use crate::database::entities::{ares_emails, campaigns, links, subscribers};
+use crate::database::entities::{ares_emails, campaigns, links, subscribers, tracking_events};
 use crate::utils::errors::{AppError, AppResult};
 
 /// Result of a tracked click. `redirect_to` is the original URL stored on the
@@ -65,6 +65,15 @@ pub async fn record_click(
     let mut active: links::ActiveModel = link.into();
     active.clicks = Set(Some(new_clicks));
     active.update(db).await?;
+    record_event(
+        db,
+        campaign_id,
+        ares_emails_id,
+        subscriber_id,
+        Some(link_id),
+        tracking_events::KIND_CLICK,
+    )
+    .await;
 
     // First click implicitly counts as an open.
     if !is_already_opened(db, campaign_id, ares_emails_id, subscriber_id).await? {
@@ -130,7 +139,44 @@ pub async fn record_open(
         format!("{opens},{entry}")
     };
     save_opens(db, campaign_id, ares_emails_id, &new_opens).await?;
+    record_event(
+        db,
+        campaign_id,
+        ares_emails_id,
+        subscriber_id,
+        None,
+        tracking_events::KIND_OPEN,
+    )
+    .await;
     Ok(())
+}
+
+/// Append a timestamped event (drives the report timeline). Failures are
+/// logged, never surfaced: tracking must not break the redirect/pixel.
+async fn record_event(
+    db: &DatabaseConnection,
+    campaign_id: i32,
+    ares_emails_id: Option<i32>,
+    subscriber_id: i32,
+    link_id: Option<i32>,
+    kind: i16,
+) {
+    let row = tracking_events::ActiveModel {
+        campaign_id: Set(if ares_emails_id.is_some() {
+            None
+        } else {
+            Some(campaign_id)
+        }),
+        ares_email_id: Set(ares_emails_id),
+        subscriber_id: Set(subscriber_id),
+        link_id: Set(link_id),
+        kind: Set(kind),
+        created_at: Set(chrono::Utc::now().timestamp()),
+        ..Default::default()
+    };
+    if let Err(e) = row.insert(db).await {
+        tracing::warn!(error = %e, "failed to record tracking event");
+    }
 }
 
 // ── Internals ────────────────────────────────────────────────────────────────

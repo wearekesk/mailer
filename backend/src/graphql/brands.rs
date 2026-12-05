@@ -609,6 +609,62 @@ impl Brand {
         .await
     }
     // ── end be-platform ─────────────────────────────────────────────────────
+
+    // ── Sending domain (campaigns, autoresponders) ── owned by the sending
+    // branch; keep this block at the end of `impl Brand`.
+
+    #[allow(clippy::too_many_arguments)]
+    async fn campaigns(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
+        status: Option<super::campaigns::CampaignStatusGql>,
+        search: Option<String>,
+    ) -> Result<Conn<super::campaigns::Campaign>> {
+        let (db, actor) = (db(ctx), actor(ctx)?);
+        let brand_id = self.0.id;
+        let status = status.map(Into::into);
+        paginate(Args::new(after, before, first, last), |page| {
+            let search = search.clone();
+            async move {
+                Ok(crate::services::campaigns::list(
+                    db,
+                    actor,
+                    brand_id,
+                    status,
+                    search.as_deref(),
+                    page,
+                )
+                .await?
+                .map(super::campaigns::Campaign))
+            }
+        })
+        .await
+    }
+
+    async fn autoresponders(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
+    ) -> Result<Conn<super::autoresponders::Autoresponder>> {
+        let (db, actor) = (db(ctx), actor(ctx)?);
+        let brand_id = self.0.id;
+        paginate(Args::new(after, before, first, last), |page| async move {
+            Ok(
+                crate::services::autoresponders::list_for_brand(db, actor, brand_id, page)
+                    .await?
+                    .map(super::autoresponders::Autoresponder),
+            )
+        })
+        .await
+    }
+    // ── end sending domain ──
 }
 
 // ── Inputs ───────────────────────────────────────────────────────────────────

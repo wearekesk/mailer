@@ -19,6 +19,10 @@ pub mod segments;
 pub mod subscribers;
 pub mod templates;
 
+pub mod autoresponders;
+pub mod campaigns;
+pub mod reports;
+
 use std::sync::Arc;
 
 use poem::{EndpointExt, IntoResponse, endpoint::TowerCompatExt};
@@ -51,7 +55,10 @@ impl MailerMcpServer {
                 + Self::brands_router()
                 + Self::lists_router()
                 + Self::subscribers_router()
-                + Self::segments_router(),
+                + Self::segments_router()
+                + Self::campaigns_router()
+                + Self::reports_router()
+                + Self::autoresponders_router(),
         }
     }
 }

@@ -1,523 +1,800 @@
-//! Background campaign scheduler.
+//! Background sender for campaigns and autoresponders.
 //!
-//! Spawned by `main` as a tokio task. Every [`TICK_INTERVAL`] seconds:
+//! Spawned by `main`. Every [`TICK_INTERVAL`] (or immediately after
+//! [`wake`]):
 //!
-//! 1. Acquires a "cron lock" by atomically flipping `login.cron` from 0 to 1.
-//! 2. Queries for campaigns that are either past their scheduled `send_date`
-//!    or partially-sent (`to_send > recipients`).
-//! 3. For each, walks the subscriber set in batches and dispatches emails
-//!    via the brand's SMTP transport (or [`StubMailer`] when the brand
-//!    has no SMTP configured). Each email body is personalized + has its
-//!    links rewritten to point through the click-tracker before send.
-//! 4. Updates `campaigns.recipients` after each send and watches
-//!    `campaigns.campaign_stopped` so an admin can abort a send mid-flight.
-//! 5. Releases the cron lock on the way out.
+//! 1. Acquires the cron lock by atomically flipping `login.cron` 0 → 1 on the
+//!    main account (`UPDATE … WHERE cron = 0`; held only when exactly one row
+//!    changed), so concurrent instances never double-send.
+//! 2. Starts due scheduled campaigns ([`campaigns::begin_send`]).
+//! 3. Sends batches of every SENDING campaign within a time budget. Each
+//!    handled subscriber gets a `queue` row, so a resumed send skips them;
+//!    `campaign_stopped` is honoured mid-batch.
+//! 4. Sends due autoresponder emails (deduplicated via `ares_email_sends`).
+//! 5. Releases the lock. About once an hour it also purges expired sessions.
+//!
+//! Brands without SMTP use the fallback mailer passed to [`spawn`].
+//! Everything here runs as the system; the hot path uses `pub(crate)`
+//! helpers of the services instead of the actor-checked API.
 
-use sea_orm::sea_query::ExprTrait;
-use std::sync::Arc;
-use std::time::Duration;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, LazyLock, OnceLock};
+use std::time::{Duration, Instant};
 
+use chrono::{Datelike, NaiveDate, TimeZone, Utc};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, DatabaseConnection, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait,
+    DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
+use tokio::sync::Notify;
 
-use crate::database::entities::{apps, campaigns, lists, login, subscribers};
-use crate::services::mailer::{EmailProvider, OutboundEmail, StubMailer, mailer_for_brand};
+use crate::auth::{Actor, Area};
+use crate::database::entities::{
+    apps, ares, ares_email_sends, ares_emails, campaigns, lists, login, queue, subscribers,
+};
+use crate::services::campaigns::{self as camp, Audience, CampaignStatus};
+use crate::services::mailer::{EmailProvider, OutboundEmail, SmtpConfig, SmtpMailer, StubMailer};
 use crate::services::personalization::{self, Context};
-use crate::utils::errors::AppResult;
+use crate::services::{attachments, autoresponders, lists as lists_svc};
+use crate::utils::config::Config;
+use crate::utils::errors::{AppError, AppResult};
 
-const TICK_INTERVAL: Duration = Duration::from_secs(30);
-const SEND_BATCH_PER_TICK: u64 = 50;
+const TICK_INTERVAL: Duration = Duration::from_secs(15);
+/// Max time spent sending per tick (the lock is held meanwhile).
+const TICK_BUDGET: Duration = Duration::from_secs(12);
+const SEND_BATCH: usize = 200;
+const AR_BATCH: u64 = 200;
+const SESSION_PURGE_EVERY: Duration = Duration::from_secs(3600);
+/// Custom-field-date autoresponders fire within this window after their
+/// due time (so a long outage doesn't send stale birthday mails).
+const DATE_WINDOW_SECS: i64 = 86_400;
 
-/// Spawn the scheduler. The mailer arg is kept for tests/integration but the
-/// production path resolves a per-brand mailer per campaign — see
-/// [`mailer_for_brand`].
+static FALLBACK: OnceLock<Arc<dyn EmailProvider>> = OnceLock::new();
+static WAKE: LazyLock<Notify> = LazyLock::new(Notify::new);
+
+/// Nudge the scheduler to run a tick now (after send-now / schedule).
+pub fn wake() {
+    WAKE.notify_one();
+}
+
+/// The brand's SMTP mailer, or the fallback mailer when the brand has no
+/// (working) SMTP configuration.
+pub fn brand_mailer(brand: Option<&apps::Model>) -> Arc<dyn EmailProvider> {
+    if let Some(cfg) = brand.and_then(SmtpConfig::from_brand) {
+        match SmtpMailer::new(&cfg) {
+            Ok(m) => return Arc::new(m),
+            Err(e) => {
+                tracing::warn!(error = ?e, brand = brand.map(|b| b.id), "SMTP init failed; using fallback mailer")
+            }
+        }
+    }
+    FALLBACK
+        .get()
+        .cloned()
+        .unwrap_or_else(|| Arc::new(StubMailer))
+}
+
+/// Spawn the scheduler loop.
 pub fn spawn(
     db: DatabaseConnection,
+    config: Arc<Config>,
     fallback_mailer: Arc<dyn EmailProvider>,
 ) -> tokio::task::JoinHandle<()> {
+    let _ = FALLBACK.set(fallback_mailer);
     tokio::spawn(async move {
-        tracing::info!("Campaign scheduler started (tick = {:?})", TICK_INTERVAL);
+        tracing::info!("Scheduler started (tick = {:?})", TICK_INTERVAL);
+        // A crash mid-tick leaves the lock set; this binary is the only
+        // scheduler of its database, so clear it on boot.
+        if let Err(e) = release_lock(&db).await {
+            tracing::warn!(error = %e, "could not clear the cron lock on startup");
+        }
+        let mut last_purge: Option<Instant> = None;
         loop {
-            if let Err(e) = tick(&db, fallback_mailer.as_ref()).await {
+            if last_purge.is_none_or(|t| t.elapsed() >= SESSION_PURGE_EVERY) {
+                match crate::auth::sessions::purge_expired(&db).await {
+                    Ok(n) if n > 0 => tracing::info!(purged = n, "expired sessions purged"),
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!(error = %e, "session purge failed"),
+                }
+                last_purge = Some(Instant::now());
+            }
+            if let Err(e) = tick(&db, &config).await {
                 tracing::error!(error = ?e, "scheduler tick failed");
             }
-            tokio::time::sleep(TICK_INTERVAL).await;
+            tokio::select! {
+                _ = tokio::time::sleep(TICK_INTERVAL) => {}
+                _ = WAKE.notified() => {}
+            }
         }
     })
 }
 
-async fn tick(db: &DatabaseConnection, fallback: &dyn EmailProvider) -> AppResult<()> {
-    if !try_acquire_lock(db).await? {
+async fn tick(db: &DatabaseConnection, config: &Config) -> AppResult<()> {
+    let Some(lock_id) = try_acquire_lock(db).await? else {
         return Ok(());
-    }
-    let result = process_pending(db, fallback).await;
-    release_lock(db).await?;
+    };
+    let result = process(db, config).await;
+    unlock(db, lock_id).await?;
     result
 }
 
-async fn try_acquire_lock(db: &DatabaseConnection) -> AppResult<bool> {
-    let main = login::Entity::find()
+async fn lock_row(db: &DatabaseConnection) -> AppResult<Option<i32>> {
+    Ok(login::Entity::find()
+        .select_only()
+        .column(login::Column::Id)
+        .filter(login::Column::TiedTo.is_null())
         .order_by_asc(login::Column::Id)
+        .into_tuple::<i32>()
         .one(db)
-        .await?;
-    let Some(main) = main else { return Ok(false) };
-    if main.cron.unwrap_or(0) == 1 {
-        return Ok(false);
-    }
-    let mut active: login::ActiveModel = main.into();
-    active.cron = Set(Some(1));
-    active.update(db).await?;
-    Ok(true)
+        .await?)
 }
 
-async fn release_lock(db: &DatabaseConnection) -> AppResult<()> {
-    let main = login::Entity::find()
-        .order_by_asc(login::Column::Id)
-        .one(db)
+/// Atomically take the lock; `Some(row id)` when held.
+async fn try_acquire_lock(db: &DatabaseConnection) -> AppResult<Option<i32>> {
+    use sea_orm::sea_query::Expr;
+    let Some(id) = lock_row(db).await? else {
+        return Ok(None);
+    };
+    let res = login::Entity::update_many()
+        .col_expr(login::Column::Cron, Expr::value(1i16))
+        .filter(login::Column::Id.eq(id))
+        .filter(
+            Condition::any()
+                .add(login::Column::Cron.eq(0i16))
+                .add(login::Column::Cron.is_null()),
+        )
+        .exec(db)
         .await?;
-    let Some(main) = main else { return Ok(()) };
-    let mut active: login::ActiveModel = main.into();
-    active.cron = Set(Some(0));
-    active.update(db).await?;
+    Ok((res.rows_affected == 1).then_some(id))
+}
+
+async fn unlock<C: ConnectionTrait>(db: &C, id: i32) -> AppResult<()> {
+    use sea_orm::sea_query::Expr;
+    login::Entity::update_many()
+        .col_expr(login::Column::Cron, Expr::value(0i16))
+        .filter(login::Column::Id.eq(id))
+        .exec(db)
+        .await?;
     Ok(())
 }
 
-/// Admin "Reset cron lock" button: forces `login.cron = 0` so a stuck scheduler
-/// tick can be unstuck without restarting the server.
-pub async fn force_release_lock(db: &DatabaseConnection) -> AppResult<()> {
-    release_lock(db).await
+async fn release_lock(db: &DatabaseConnection) -> AppResult<()> {
+    if let Some(id) = lock_row(db).await? {
+        unlock(db, id).await?;
+    }
+    Ok(())
 }
 
-async fn process_pending(db: &DatabaseConnection, fallback: &dyn EmailProvider) -> AppResult<()> {
-    let now = chrono::Utc::now().timestamp();
+/// Force-release a stuck lock (main users only).
+pub async fn reset_lock(db: &DatabaseConnection, actor: &Actor) -> AppResult<()> {
+    actor.require(Area::BrandAdmin)?;
+    if !actor.is_main_user() {
+        return Err(AppError::Forbidden);
+    }
+    release_lock(db).await?;
+    wake();
+    Ok(())
+}
 
-    let due = campaigns::Entity::find()
-        .filter(
-            Condition::any()
-                .add(
-                    Condition::all()
-                        .add(campaigns::Column::SendDate.is_not_null())
-                        .add(campaigns::Column::Lists.is_not_null())
-                        .add(campaigns::Column::Timezone.is_not_null()),
-                )
-                .add(
-                    Condition::all().add(
-                        sea_orm::sea_query::Expr::col(campaigns::Column::ToSend)
-                            .gt(sea_orm::sea_query::Expr::col(campaigns::Column::Recipients)),
-                    ),
-                ),
-        )
-        .order_by_desc(campaigns::Column::Sent)
+async fn process(db: &DatabaseConnection, config: &Config) -> AppResult<()> {
+    let deadline = Instant::now() + TICK_BUDGET;
+    let now = Utc::now().timestamp();
+
+    // 1. Start due scheduled campaigns.
+    let scheduled = campaigns::Entity::find()
+        .filter(camp::status_condition(CampaignStatus::Scheduled))
+        .order_by_asc(campaigns::Column::Id)
         .all(db)
         .await?;
-
-    for campaign in due {
-        if let Err(e) = run_campaign(db, fallback, &campaign, now).await {
-            tracing::error!(campaign = campaign.id, error = ?e, "campaign send failed");
+    for c in scheduled {
+        if camp::scheduled_at(&c).is_some_and(|t| t.timestamp() <= now)
+            && let Err(e) = start_scheduled(db, &c).await
+        {
+            tracing::error!(campaign = c.id, error = ?e, "failed to start scheduled campaign");
         }
     }
 
-    // Autoresponders.
-    if let Err(e) = process_autoresponders(db, now).await {
+    // 2. Send batches.
+    let sending = campaigns::Entity::find()
+        .filter(camp::status_condition(CampaignStatus::Sending))
+        .order_by_asc(campaigns::Column::Id)
+        .all(db)
+        .await?;
+    for c in sending {
+        if Instant::now() >= deadline {
+            break;
+        }
+        if let Err(e) = send_batch(db, config, &c, deadline).await {
+            tracing::error!(campaign = c.id, error = ?e, "campaign batch failed");
+        }
+    }
+
+    // 3. Autoresponders.
+    if Instant::now() < deadline
+        && let Err(e) = process_autoresponders(db, config, deadline).await
+    {
         tracing::error!(error = ?e, "autoresponder tick failed");
     }
     Ok(())
 }
 
-/// Walk every enabled autoresponder email and dispatch sends to subscribers
-/// whose join_date + time_condition is in the past and who haven't already
-/// received this email (`subscribers.last_ares < ares_emails.id`).
-async fn process_autoresponders(db: &DatabaseConnection, now: i64) -> AppResult<()> {
-    use crate::database::entities::{ares, ares_emails, lists};
+async fn start_scheduled(db: &DatabaseConnection, c: &campaigns::Model) -> AppResult<()> {
+    let Some(brand) = apps::Entity::find_by_id(c.app.unwrap_or_default())
+        .one(db)
+        .await?
+    else {
+        return Ok(());
+    };
+    let audience = Audience::of(c);
+    let n = camp::resolve_recipients(db, &brand, &audience).await?.len() as i32;
+    match camp::begin_send(db, c, &brand, &audience, n, true).await {
+        Ok(()) => {
+            tracing::info!(
+                campaign = c.id,
+                recipients = n,
+                "scheduled campaign started"
+            );
+            Ok(())
+        }
+        Err(AppError::Validation { message, .. }) => {
+            // e.g. over quota: stop rather than retry every tick.
+            tracing::warn!(campaign = c.id, %message, "scheduled campaign cannot start; stopping");
+            stop_now(db, c.id).await
+        }
+        Err(AppError::Conflict(_)) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
 
-    let emails = crate::services::autoresponders::enabled_emails(db).await?;
-    let app_url = std::env::var("APP_URL").unwrap_or_else(|_| "http://localhost:3000".into());
+async fn stop_now<C: ConnectionTrait>(db: &C, id: i32) -> AppResult<()> {
+    use sea_orm::sea_query::Expr;
+    campaigns::Entity::update_many()
+        .col_expr(campaigns::Column::CampaignStopped, Expr::value(1i16))
+        .filter(campaigns::Column::Id.eq(id))
+        .exec(db)
+        .await?;
+    Ok(())
+}
 
-    for email in emails {
-        let Some(ares_id) = email.ares_id else {
-            continue;
-        };
-        let Some(parent) = ares::Entity::find_by_id(ares_id).one(db).await? else {
-            continue;
-        };
-        let Some(list_id) = parent.list else { continue };
-        let Some(list) = lists::Entity::find_by_id(list_id).one(db).await? else {
-            continue;
-        };
-        let brand_id = list.app.unwrap_or_default();
-        let brand = if brand_id != 0 {
-            apps::Entity::find_by_id(brand_id).one(db).await?
-        } else {
-            None
-        };
+async fn is_stopped<C: ConnectionTrait>(db: &C, id: i32) -> bool {
+    matches!(
+        campaigns::Entity::find_by_id(id).one(db).await,
+        Ok(Some(c)) if c.campaign_stopped.unwrap_or(0) == 1
+    )
+}
 
-        let cf_packed = list.custom_fields.clone().unwrap_or_default();
-        let mailer: Box<dyn EmailProvider> = brand
-            .as_ref()
-            .map(crate::services::mailer::mailer_for_brand)
-            .unwrap_or_else(|| Box::new(crate::services::mailer::StubMailer));
+/// Pre-loaded list custom-field schemas.
+async fn list_fields<C: ConnectionTrait>(
+    db: &C,
+    list_ids: &HashSet<i32>,
+) -> AppResult<HashMap<i32, String>> {
+    Ok(lists::Entity::find()
+        .filter(lists::Column::Id.is_in(list_ids.iter().copied()))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|l| (l.id, l.custom_fields.unwrap_or_default()))
+        .collect())
+}
 
-        let from_name = email
-            .from_name
-            .clone()
-            .or_else(|| brand.as_ref().and_then(|b| b.from_name.clone()))
-            .unwrap_or_default();
-        let from_email = email
-            .from_email
-            .clone()
-            .or_else(|| brand.as_ref().and_then(|b| b.from_email.clone()))
-            .unwrap_or_default();
-        let reply_to = email
-            .reply_to
-            .clone()
-            .or_else(|| Some(from_email.clone()))
-            .unwrap_or_default();
+/// Render one recipient's message (tags, then tracked links + pixel).
+async fn render_for(
+    db: &DatabaseConnection,
+    ctx: &Context,
+    subject: &str,
+    html: &str,
+    plain: &str,
+    track_links: bool,
+    track_opens: bool,
+) -> (String, String, String) {
+    let mut out_html = personalization::render(html, ctx);
+    if track_links {
+        match personalization::rewrite_links_for_send(db, &out_html, ctx).await {
+            Ok(h) => out_html = h,
+            Err(e) => tracing::warn!(error = ?e, "link rewrite failed; sending untracked links"),
+        }
+    }
+    if track_opens {
+        out_html = personalization::insert_open_pixel(&out_html, ctx);
+    }
+    (
+        personalization::render(subject, ctx),
+        out_html,
+        personalization::render(plain, ctx),
+    )
+}
 
-        let subject_template = email.title.clone().unwrap_or_default();
-        let html_template = email.html_text.clone().unwrap_or_default();
-        let plain_template = email.plain_text.clone().unwrap_or_default();
+async fn send_batch(
+    db: &DatabaseConnection,
+    config: &Config,
+    c: &campaigns::Model,
+    deadline: Instant,
+) -> AppResult<()> {
+    use sea_orm::sea_query::{Expr, ExprTrait, Func};
 
-        let offset_secs = crate::services::autoresponders::parse_time_condition(
-            email.time_condition.as_deref().unwrap_or(""),
-        )
-        .unwrap_or(0);
+    let brand = apps::Entity::find_by_id(c.app.unwrap_or_default())
+        .one(db)
+        .await?;
+    let Some(brand) = brand else {
+        return stop_now(db, c.id).await;
+    };
+    let audience = Audience::of(c);
+    let all = camp::resolve_recipients(db, &brand, &audience).await?;
+    let done: HashSet<i32> = queue::Entity::find()
+        .select_only()
+        .column(queue::Column::SubscriberId)
+        .filter(queue::Column::CampaignId.eq(c.id))
+        .into_tuple::<Option<i32>>()
+        .all(db)
+        .await?
+        .into_iter()
+        .flatten()
+        .collect();
+    if done.is_empty() {
+        let _ =
+            crate::services::rules::dispatch_campaign(db, brand.id, c, "campaign_sending").await;
+    }
+    let remaining: Vec<i32> = all
+        .iter()
+        .map(|(id, _)| *id)
+        .filter(|id| !done.contains(id))
+        .collect();
 
-        // Eligible subscribers: confirmed, active, on this list, joined long
-        // enough ago, and have NOT already received this exact email.
-        let cutoff = now - offset_secs;
-        let mut candidates = subscribers::Entity::find()
-            .filter(subscribers::Column::List.eq(list_id))
-            .filter(subscribers::Column::Unsubscribed.eq(0i16))
-            .filter(subscribers::Column::Bounced.eq(0i16))
-            .filter(subscribers::Column::Complaint.eq(0i16))
-            .filter(subscribers::Column::Confirmed.eq(1i16))
-            .filter(subscribers::Column::JoinDate.lte(cutoff))
+    let mailer = brand_mailer(Some(&brand));
+    let files = attachments::load(
+        std::path::Path::new(&config.uploads_dir),
+        attachments::Owner::Campaign(c.id),
+    )
+    .await;
+    let subject = c.subject.clone().unwrap_or_default();
+    let html = c.html_text.clone().unwrap_or_default();
+    let plain = c.plain_text.clone().unwrap_or_default();
+    let from_email = c.from_email.clone().unwrap_or_default();
+    let reply_to = c
+        .reply_to
+        .clone()
+        .filter(|r| !r.is_empty())
+        .unwrap_or_else(|| from_email.clone());
+    let track_links = c.links_tracking.unwrap_or(1) != 0;
+    let track_opens = c.opens_tracking.unwrap_or(1) != 0;
+
+    let mut processed = 0usize;
+    let mut failed: Vec<i32> = Vec::new();
+    'outer: for chunk in remaining.chunks(SEND_BATCH) {
+        let subs = subscribers::Entity::find()
+            .filter(subscribers::Column::Id.is_in(chunk.iter().copied()))
             .order_by_asc(subscribers::Column::Id)
-            .limit(SEND_BATCH_PER_TICK)
             .all(db)
             .await?;
-
-        // Honor `ares_emails.segs` (include) and `segs_excl` — both are
-        // CSVs of seg ids. A non-empty include list narrows candidates to
-        // the union of segment members; the exclude list removes anyone
-        // matching either segment.
-        let segs_in = parse_csv(email.segs.as_deref().unwrap_or(""));
-        let segs_out = parse_csv(email.segs_excl.as_deref().unwrap_or(""));
-        if !segs_in.is_empty() || !segs_out.is_empty() {
-            use std::collections::HashSet;
-            let mut include: Option<HashSet<i32>> = None;
-            for &seg_id in &segs_in {
-                let ids =
-                    crate::services::segments::get_matching_subscriber_ids(db, seg_id, list_id)
-                        .await
-                        .unwrap_or_default();
-                let set: HashSet<i32> = ids.into_iter().collect();
-                include = Some(match include {
-                    None => set,
-                    Some(prev) => prev.union(&set).copied().collect(),
-                });
+        let fields = list_fields(db, &subs.iter().filter_map(|s| s.list).collect()).await?;
+        for sub in subs {
+            if Instant::now() >= deadline {
+                break 'outer;
             }
-            let mut exclude: HashSet<i32> = HashSet::new();
-            for &seg_id in &segs_out {
-                let ids =
-                    crate::services::segments::get_matching_subscriber_ids(db, seg_id, list_id)
-                        .await
-                        .unwrap_or_default();
-                exclude.extend(ids);
+            if processed % 20 == 0 && is_stopped(db, c.id).await {
+                tracing::info!(campaign = c.id, "campaign stopped mid-send");
+                break 'outer;
             }
-            candidates.retain(|s| {
-                let included = include.as_ref().map(|i| i.contains(&s.id)).unwrap_or(true);
-                included && !exclude.contains(&s.id)
-            });
+            processed += 1;
+            let list_id = sub.list.unwrap_or(0);
+            let ctx = Context::build(
+                &sub,
+                list_id,
+                c.id,
+                fields.get(&list_id).map(String::as_str).unwrap_or(""),
+                &config.app_url,
+            );
+            let (s, h, p) =
+                render_for(db, &ctx, &subject, &html, &plain, track_links, track_opens).await;
+            let result = mailer
+                .send(OutboundEmail {
+                    from_name: c.from_name.clone().unwrap_or_default(),
+                    from_email: from_email.clone(),
+                    to_email: sub.email.clone().unwrap_or_default(),
+                    to_name: sub.name.clone(),
+                    reply_to: reply_to.clone(),
+                    subject: s,
+                    html: h,
+                    plain: p,
+                    attachments: files.clone(),
+                })
+                .await;
+            let ok = match result {
+                Ok(_) => true,
+                Err(e) => {
+                    tracing::warn!(error = ?e, campaign = c.id, subscriber = sub.id, "send failed");
+                    failed.push(sub.id);
+                    false
+                }
+            };
+            queue::ActiveModel {
+                campaign_id: Set(Some(c.id)),
+                subscriber_id: Set(Some(sub.id)),
+                sent: Set(Some(ok as i16)),
+                ..Default::default()
+            }
+            .insert(db)
+            .await?;
+            if ok {
+                subscribers::Entity::update_many()
+                    .col_expr(subscribers::Column::LastCampaign, Expr::value(c.id))
+                    .filter(subscribers::Column::Id.eq(sub.id))
+                    .exec(db)
+                    .await?;
+                campaigns::Entity::update_many()
+                    .col_expr(
+                        campaigns::Column::Recipients,
+                        Expr::expr(Func::coalesce([
+                            Expr::col(campaigns::Column::Recipients),
+                            Expr::val(0),
+                        ]))
+                        .add(1),
+                    )
+                    .filter(campaigns::Column::Id.eq(c.id))
+                    .exec(db)
+                    .await?;
+            }
         }
+    }
 
-        // Pre-load AR-email attachments once per email so each send clones
-        // the bytes instead of re-reading the directory.
-        let ares_attachments = crate::services::attachments::load_for_ares_email(email.id).await;
+    let fresh = camp::reload(db, c.id).await?;
+    if !failed.is_empty() {
+        let mut errors: Vec<String> = fresh
+            .errors
+            .as_deref()
+            .unwrap_or("")
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        errors.extend(failed.iter().map(i32::to_string));
+        let mut a: campaigns::ActiveModel = fresh.clone().into();
+        a.errors = Set(Some(errors.join(",")));
+        a.update(db).await?;
+    }
 
-        for sub in candidates {
-            // Skip if already received this autoresponder email.
-            if sub.last_ares.unwrap_or(0) >= email.id {
-                continue;
-            }
-            let Some(to_email) = sub.email.clone().filter(|s| !s.is_empty()) else {
-                continue;
-            };
-
-            let ctx = Context::build(&sub, list_id, 0, &cf_packed, &app_url);
-            let mut rendered_html = personalization::render(&html_template, &ctx);
-            let rendered_plain = personalization::render(&plain_template, &ctx);
-            let rendered_subject = personalization::render(&subject_template, &ctx);
-
-            if email.links_tracking.unwrap_or(1) != 0
-                && let Ok(h) =
-                    personalization::rewrite_links_for_send(db, &rendered_html, &ctx).await
-            {
-                rendered_html = h;
-            }
-            if email.opens_tracking.unwrap_or(1) != 0 {
-                rendered_html = personalization::insert_open_pixel(&rendered_html, &ctx);
-            }
-
-            let outbound = OutboundEmail {
-                from_name: from_name.clone(),
-                from_email: from_email.clone(),
-                to_email,
-                to_name: sub.name.clone(),
-                reply_to: reply_to.clone(),
-                subject: rendered_subject,
-                html: rendered_html,
-                plain: rendered_plain,
-                attachments: ares_attachments.clone(),
-            };
-
-            if let Err(e) = mailer.send(outbound).await {
-                tracing::warn!(error = ?e, ares_email = email.id, subscriber = sub.id, "ares send failed");
-                continue;
-            }
-
-            // Mark this subscriber as having received this email.
-            let mut active: subscribers::ActiveModel = sub.into();
-            active.last_ares = Set(Some(email.id));
-            active.update(db).await?;
-
-            // Increment the autoresponder email's recipients counter.
-            ares_emails::Entity::update_many()
+    // Everyone handled → finish: `to_send` becomes the delivered count.
+    if processed >= remaining.len() && fresh.campaign_stopped.unwrap_or(0) != 1 {
+        let fresh = camp::reload(db, c.id).await?;
+        if fresh.to_send.unwrap_or(0) != fresh.recipients.unwrap_or(0) {
+            campaigns::Entity::update_many()
                 .col_expr(
-                    ares_emails::Column::Recipients,
-                    sea_orm::sea_query::Expr::col(ares_emails::Column::Recipients).add(1),
+                    campaigns::Column::ToSend,
+                    Expr::value(fresh.recipients.unwrap_or(0)),
                 )
-                .filter(ares_emails::Column::Id.eq(email.id))
+                .filter(campaigns::Column::Id.eq(c.id))
                 .exec(db)
                 .await?;
         }
+        tracing::info!(
+            campaign = c.id,
+            delivered = fresh.recipients.unwrap_or(0),
+            "campaign sent"
+        );
+        let _ =
+            crate::services::rules::dispatch_campaign(db, brand.id, &fresh, "campaign_sent").await;
     }
     Ok(())
 }
 
-async fn run_campaign(
+// ── Autoresponders ──────────────────────────────────────────────────────────
+
+/// Parse a DATE custom-field value: `YYYY-MM-DD`, `MM/DD/YYYY`, or epoch
+/// seconds.
+pub fn parse_field_date(raw: &str) -> Option<NaiveDate> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Ok(d) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+        return Some(d);
+    }
+    if let Ok(d) = NaiveDate::parse_from_str(raw, "%m/%d/%Y") {
+        return Some(d);
+    }
+    raw.parse::<i64>()
+        .ok()
+        .and_then(|t| Utc.timestamp_opt(t, 0).single())
+        .map(|d| d.date_naive())
+}
+
+/// For an annual custom-date autoresponder: the due time (UTC epoch) of the
+/// most recent anniversary of `base` shifted by `offset`, if that falls
+/// within the last [`DATE_WINDOW_SECS`].
+pub fn anniversary_due(base: NaiveDate, offset_secs: i64, now: i64) -> Option<i64> {
+    let year = Utc.timestamp_opt(now, 0).single()?.year();
+    for y in [year + 1, year, year - 1] {
+        // 29 Feb → 28 Feb in non-leap years.
+        let day = NaiveDate::from_ymd_opt(y, base.month(), base.day())
+            .or_else(|| NaiveDate::from_ymd_opt(y, base.month(), base.day() - 1))?;
+        let due = day.and_hms_opt(0, 0, 0)?.and_utc().timestamp() + offset_secs;
+        if due <= now {
+            return (now - due < DATE_WINDOW_SECS).then_some(due);
+        }
+    }
+    None
+}
+
+async fn process_autoresponders(
     db: &DatabaseConnection,
-    fallback: &dyn EmailProvider,
-    campaign: &campaigns::Model,
-    now: i64,
+    config: &Config,
+    deadline: Instant,
 ) -> AppResult<()> {
-    if let Some(c) = campaigns::Entity::find_by_id(campaign.id).one(db).await?
-        && c.campaign_stopped.unwrap_or(0) == 1
-    {
-        tracing::info!(campaign = campaign.id, "campaign stopped — skipping");
+    let now = Utc::now().timestamp();
+    for (email, ar, list) in autoresponders::enabled_emails(db).await? {
+        if Instant::now() >= deadline {
+            break;
+        }
+        if let Err(e) = send_autoresponder(db, config, &email, &ar, &list, now, deadline).await {
+            tracing::warn!(ares_email = email.id, error = ?e, "autoresponder send failed");
+        }
+    }
+    Ok(())
+}
+
+async fn send_autoresponder(
+    db: &DatabaseConnection,
+    config: &Config,
+    email: &ares_emails::Model,
+    ar: &ares::Model,
+    list: &lists::Model,
+    now: i64,
+    deadline: Instant,
+) -> AppResult<()> {
+    use sea_orm::sea_query::{Expr, ExprTrait, Func, OnConflict, Query};
+    use subscribers::Column as S;
+
+    let Some(offset) =
+        autoresponders::parse_time_condition(email.time_condition.as_deref().unwrap_or(""))
+    else {
         return Ok(());
-    }
-
-    let send_date_in_past = campaign
-        .send_date
-        .as_deref()
-        .and_then(|s| s.parse::<i64>().ok())
-        .map(|t| t <= now)
-        .unwrap_or(false);
-    let already_sending = campaign.to_send.unwrap_or(0) > campaign.recipients.unwrap_or(0);
-    if !send_date_in_past && !already_sending {
-        return Ok(());
-    }
-
-    if !already_sending {
-        let mut active: campaigns::ActiveModel = campaign.clone().into();
-        active.sent = Set(Some(now.to_string()));
-        active.send_date = Set(None);
-        active.lists = Set(None);
-        active.timezone = Set(None);
-        active.update(db).await?;
-    }
-
-    // Resolve the brand and pick the right mailer.
-    let brand = match campaign.app {
-        Some(app_id) => apps::Entity::find_by_id(app_id).one(db).await?,
+    };
+    let brand = match list.app {
+        Some(id) => apps::Entity::find_by_id(id).one(db).await?,
         None => None,
     };
-    let mailer: Box<dyn EmailProvider> = brand
-        .as_ref()
-        .map(mailer_for_brand)
-        .unwrap_or_else(|| Box::new(StubMailer));
-    let _ = fallback; // kept in scope for tests; production uses brand mailer
+    let kind = autoresponders::AresType::of(ar);
+    let active = |col: S| {
+        Condition::any()
+            .add(Expr::col(col).is_null())
+            .add(Expr::col(col).eq(0i16))
+    };
+    let mut q = subscribers::Entity::find()
+        .filter(S::List.eq(list.id))
+        .filter(active(S::Unsubscribed))
+        .filter(active(S::Bounced))
+        .filter(active(S::Complaint))
+        .filter(S::Confirmed.eq(1i16));
+    if brand.as_ref().and_then(|b| b.gdpr_only_ar).unwrap_or(0) == 1 {
+        q = q.filter(S::Gdpr.eq(1i16));
+    }
 
-    let from_name = campaign.from_name.clone().unwrap_or_default();
-    let from_email = campaign.from_email.clone().unwrap_or_default();
-    let reply_to = campaign.reply_to.clone().unwrap_or(from_email.clone());
-    let subject = campaign.subject.clone().unwrap_or_default();
-    let html_template = campaign.html_text.clone().unwrap_or_default();
-    let plain_template = campaign.plain_text.clone().unwrap_or_default();
-    let raw_lists = campaign
-        .to_send_lists
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .or(campaign.lists.as_deref())
-        .unwrap_or_default();
-    let list_ids = parse_csv(raw_lists);
-    let segment_ids = parse_csv(&campaign.segs.clone().unwrap_or_default());
-    let excl_list_ids = parse_csv(&campaign.lists_excl.clone().unwrap_or_default());
-    let excl_segment_ids = parse_csv(&campaign.segs_excl.clone().unwrap_or_default());
-    if list_ids.is_empty() && segment_ids.is_empty() {
+    let candidates: Vec<subscribers::Model> = match kind {
+        autoresponders::AresType::Signup => {
+            // Only people who subscribed after the email was created, and
+            // haven't received it yet.
+            q.filter(S::JoinDate.lte(now - offset))
+                .filter(S::JoinDate.gte(email.created.unwrap_or(0)))
+                .filter(
+                    Expr::col(S::Id).not_in_subquery(
+                        Query::select()
+                            .column(ares_email_sends::Column::SubscriberId)
+                            .from(ares_email_sends::Entity)
+                            .and_where(
+                                Expr::col(ares_email_sends::Column::AresEmailId).eq(email.id),
+                            )
+                            .to_owned(),
+                    ),
+                )
+                .order_by_asc(S::Id)
+                .limit(AR_BATCH)
+                .all(db)
+                .await?
+        }
+        autoresponders::AresType::CustomFieldDate => {
+            let fields =
+                lists_svc::parse_custom_fields(list.custom_fields.as_deref().unwrap_or(""));
+            let Some(idx) = ar.custom_field.as_deref().and_then(|name| {
+                fields
+                    .iter()
+                    .position(|f| f.name.eq_ignore_ascii_case(name))
+            }) else {
+                return Ok(());
+            };
+            let recent: HashSet<i32> = ares_email_sends::Entity::find()
+                .select_only()
+                .column(ares_email_sends::Column::SubscriberId)
+                .filter(ares_email_sends::Column::AresEmailId.eq(email.id))
+                .filter(ares_email_sends::Column::SentAt.gt(now - 300 * 86_400))
+                .into_tuple::<i32>()
+                .all(db)
+                .await?
+                .into_iter()
+                .collect();
+            q.order_by_asc(S::Id)
+                .all(db)
+                .await?
+                .into_iter()
+                .filter(|s| !recent.contains(&s.id))
+                .filter(|s| {
+                    s.custom_fields
+                        .as_deref()
+                        .unwrap_or("")
+                        .split("%s%")
+                        .nth(idx)
+                        .and_then(parse_field_date)
+                        .and_then(|d| anniversary_due(d, offset, now))
+                        .is_some()
+                })
+                .take(AR_BATCH as usize)
+                .collect()
+        }
+    };
+    if candidates.is_empty() {
         return Ok(());
     }
 
-    let gdpr_only = brand
-        .as_ref()
-        .and_then(|b| b.gdpr_only)
-        .map(|v| v == 1)
-        .unwrap_or(false);
+    // Segment filters.
+    let segs_in = camp::parse_ids(email.segs.as_deref());
+    let segs_out = camp::parse_ids(email.segs_excl.as_deref());
+    let mut include: Option<HashSet<i32>> = None;
+    for s in &segs_in {
+        include
+            .get_or_insert_with(HashSet::new)
+            .extend(camp::segment_members(db, *s).await?);
+    }
+    let mut exclude: HashSet<i32> = HashSet::new();
+    for s in &segs_out {
+        exclude.extend(camp::segment_members(db, *s).await?);
+    }
 
-    // Resolve the full recipient set (lists ∪ segments, minus excludes) once
-    // and skip past everyone we've already sent to. Identical resolution to
-    // services::campaigns::count_recipients so the displayed `to_send` and
-    // who actually receives mail can never disagree.
-    let recipient_set = crate::services::campaigns::resolve_recipient_ids(
-        db,
-        &list_ids,
-        &segment_ids,
-        &excl_list_ids,
-        &excl_segment_ids,
-        gdpr_only,
+    let mailer = brand_mailer(brand.as_ref());
+    let files = attachments::load(
+        std::path::Path::new(&config.uploads_dir),
+        attachments::Owner::AresEmail(email.id),
     )
-    .await?;
+    .await;
+    let from_name = email
+        .from_name
+        .clone()
+        .or_else(|| brand.as_ref().and_then(|b| b.from_name.clone()))
+        .unwrap_or_default();
+    let from_email = email
+        .from_email
+        .clone()
+        .or_else(|| brand.as_ref().and_then(|b| b.from_email.clone()))
+        .unwrap_or_default();
+    let reply_to = email
+        .reply_to
+        .clone()
+        .or_else(|| brand.as_ref().and_then(|b| b.reply_to.clone()))
+        .unwrap_or_else(|| from_email.clone());
+    let cf = list.custom_fields.clone().unwrap_or_default();
 
-    let already_sent = campaign.recipients.unwrap_or(0) as usize;
-
-    // Fully sent — fire campaign_sent rule and bail out.
-    if already_sent >= recipient_set.len() {
-        if let Some(b) = brand.as_ref() {
-            let _ = crate::services::rules::dispatch_campaign(db, b.id, campaign, "campaign_sent")
-                .await;
+    for sub in candidates {
+        if Instant::now() >= deadline {
+            break;
         }
-        return Ok(());
-    }
-
-    let batch_ids: Vec<i32> = recipient_set
-        .iter()
-        .skip(already_sent)
-        .take(SEND_BATCH_PER_TICK as usize)
-        .map(|(id, _)| *id)
-        .collect();
-
-    let recipients = subscribers::Entity::find()
-        .filter(subscribers::Column::Id.is_in(batch_ids.iter().copied()))
-        .order_by_asc(subscribers::Column::Id)
-        .all(db)
-        .await?;
-
-    // Pre-load custom_fields per list so personalization can resolve tags
-    // without an extra query per recipient.
-    let unique_lists: std::collections::HashSet<i32> =
-        recipients.iter().filter_map(|s| s.list).collect();
-    let list_custom_fields =
-        load_list_custom_fields(db, &unique_lists.iter().copied().collect::<Vec<_>>()).await?;
-
-    let app_url = std::env::var("APP_URL").unwrap_or_else(|_| "http://localhost:3000".into());
-
-    let campaign_attachments = crate::services::attachments::load_for_campaign(campaign.id).await;
-
-    // First batch — fire campaign_sending rule.
-    if already_sent == 0
-        && let Some(b) = brand.as_ref()
-    {
-        let _ =
-            crate::services::rules::dispatch_campaign(db, b.id, campaign, "campaign_sending").await;
-    }
-
-    for sub in recipients {
-        let to_email = match sub.email.clone() {
-            Some(e) if !e.is_empty() => e,
-            _ => continue,
-        };
-
-        let list_id = sub.list.unwrap_or(0);
-        let cf_packed = list_custom_fields
-            .get(&list_id)
-            .cloned()
-            .unwrap_or_default();
-
-        let ctx = Context::build(&sub, list_id, campaign.id, &cf_packed, &app_url);
-
-        // Render personalization tags first, then rewrite links so that any
-        // tags inside hrefs (e.g. [unsubscribe]) resolve to URLs before the
-        // tracker rewrites them.
-        let mut rendered_html = personalization::render(&html_template, &ctx);
-        let rendered_plain = personalization::render(&plain_template, &ctx);
-        let rendered_subject = personalization::render(&subject, &ctx);
-
-        if campaign.links_tracking.unwrap_or(1) != 0 {
-            match personalization::rewrite_links_for_send(db, &rendered_html, &ctx).await {
-                Ok(h) => rendered_html = h,
-                Err(e) => {
-                    tracing::warn!(error = ?e, "link rewrite failed; sending raw html");
-                }
-            }
-        }
-        if campaign.opens_tracking.unwrap_or(1) != 0 {
-            rendered_html = personalization::insert_open_pixel(&rendered_html, &ctx);
-        }
-
-        let outbound = OutboundEmail {
-            from_name: from_name.clone(),
-            from_email: from_email.clone(),
-            to_email,
-            to_name: sub.name.clone(),
-            reply_to: reply_to.clone(),
-            subject: rendered_subject,
-            html: rendered_html,
-            plain: rendered_plain,
-            attachments: campaign_attachments.clone(),
-        };
-
-        if let Err(e) = mailer.send(outbound).await {
-            tracing::warn!(error = ?e, subscriber = sub.id, "send failed");
+        if include.as_ref().is_some_and(|i| !i.contains(&sub.id)) || exclude.contains(&sub.id) {
             continue;
         }
-
-        campaigns::Entity::update_many()
+        let Some(to) = sub.email.clone().filter(|e| !e.is_empty()) else {
+            continue;
+        };
+        let ctx = Context::build(&sub, list.id, 0, &cf, &config.app_url);
+        let (s, h, p) = render_for(
+            db,
+            &ctx,
+            email.title.as_deref().unwrap_or(""),
+            email.html_text.as_deref().unwrap_or(""),
+            email.plain_text.as_deref().unwrap_or(""),
+            email.links_tracking.unwrap_or(1) != 0,
+            email.opens_tracking.unwrap_or(1) != 0,
+        )
+        .await;
+        if let Err(e) = mailer
+            .send(OutboundEmail {
+                from_name: from_name.clone(),
+                from_email: from_email.clone(),
+                to_email: to,
+                to_name: sub.name.clone(),
+                reply_to: reply_to.clone(),
+                subject: s,
+                html: h,
+                plain: p,
+                attachments: files.clone(),
+            })
+            .await
+        {
+            tracing::warn!(error = ?e, ares_email = email.id, subscriber = sub.id, "autoresponder send failed");
+            continue;
+        }
+        ares_email_sends::Entity::insert(ares_email_sends::ActiveModel {
+            ares_email_id: Set(email.id),
+            subscriber_id: Set(sub.id),
+            sent_at: Set(now),
+        })
+        .on_conflict(
+            OnConflict::columns([
+                ares_email_sends::Column::AresEmailId,
+                ares_email_sends::Column::SubscriberId,
+            ])
+            .update_column(ares_email_sends::Column::SentAt)
+            .to_owned(),
+        )
+        .exec(db)
+        .await?;
+        subscribers::Entity::update_many()
+            .col_expr(S::LastAres, Expr::value(email.id))
+            .filter(S::Id.eq(sub.id))
+            .exec(db)
+            .await?;
+        ares_emails::Entity::update_many()
             .col_expr(
-                campaigns::Column::Recipients,
-                sea_orm::sea_query::Expr::expr(sea_orm::sea_query::Func::coalesce([
-                    sea_orm::sea_query::Expr::col(campaigns::Column::Recipients),
-                    sea_orm::sea_query::Expr::val(0),
+                ares_emails::Column::Recipients,
+                Expr::expr(Func::coalesce([
+                    Expr::col(ares_emails::Column::Recipients),
+                    Expr::val(0),
                 ]))
                 .add(1),
             )
-            .filter(campaigns::Column::Id.eq(campaign.id))
+            .filter(ares_emails::Column::Id.eq(email.id))
             .exec(db)
             .await?;
-
-        // Bail mid-batch if an admin clicks "stop".
-        if let Ok(Some(c)) = campaigns::Entity::find_by_id(campaign.id).one(db).await
-            && c.campaign_stopped.unwrap_or(0) == 1
-        {
-            tracing::info!(campaign = campaign.id, "campaign stopped mid-send");
-            return Ok(());
-        }
     }
-
     Ok(())
 }
 
-async fn load_list_custom_fields(
-    db: &DatabaseConnection,
-    list_ids: &[i32],
-) -> AppResult<std::collections::HashMap<i32, String>> {
-    let mut out = std::collections::HashMap::new();
-    let rows = lists::Entity::find()
-        .filter(lists::Column::Id.is_in(list_ids.iter().copied()))
-        .all(db)
-        .await?;
-    for row in rows {
-        out.insert(row.id, row.custom_fields.unwrap_or_default());
-    }
-    Ok(out)
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn parse_csv(raw: &str) -> Vec<i32> {
-    raw.split(',')
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty() && *s != "0")
-        .filter_map(|s| s.parse::<i32>().ok())
-        .collect()
+    #[test]
+    fn field_dates() {
+        let d = NaiveDate::from_ymd_opt(1990, 5, 1).unwrap();
+        assert_eq!(parse_field_date("1990-05-01"), Some(d));
+        assert_eq!(parse_field_date("05/01/1990"), Some(d));
+        assert_eq!(parse_field_date("641520000"), Some(d));
+        assert_eq!(parse_field_date(""), None);
+        assert_eq!(parse_field_date("soon"), None);
+    }
+
+    #[test]
+    fn anniversaries() {
+        let base = NaiveDate::from_ymd_opt(1990, 5, 1).unwrap();
+        let may1 = Utc
+            .with_ymd_and_hms(2026, 5, 1, 0, 0, 0)
+            .unwrap()
+            .timestamp();
+        // Due today (window open for a day).
+        assert_eq!(anniversary_due(base, 0, may1 + 3_600), Some(may1));
+        // Two days later: window closed.
+        assert_eq!(anniversary_due(base, 0, may1 + 2 * 86_400), None);
+        // Before the anniversary: not due.
+        assert_eq!(anniversary_due(base, 0, may1 - 3_600), None);
+        // With a 1-day offset.
+        assert_eq!(
+            anniversary_due(base, 86_400, may1 + 86_400 + 60),
+            Some(may1 + 86_400)
+        );
+        // Negative offset (reminder the day before).
+        assert_eq!(
+            anniversary_due(base, -86_400, may1 - 3_600),
+            Some(may1 - 86_400)
+        );
+        // New-year wrap: 31 Dec base with +2 days → due 2 Jan.
+        let dec31 = NaiveDate::from_ymd_opt(2000, 12, 31).unwrap();
+        let jan2 = Utc
+            .with_ymd_and_hms(2027, 1, 2, 0, 0, 0)
+            .unwrap()
+            .timestamp();
+        assert_eq!(anniversary_due(dec31, 2 * 86_400, jan2 + 10), Some(jan2));
+        // Leap day in a non-leap year → 28 Feb.
+        let feb29 = NaiveDate::from_ymd_opt(2000, 2, 29).unwrap();
+        let feb28 = Utc
+            .with_ymd_and_hms(2026, 2, 28, 0, 0, 0)
+            .unwrap()
+            .timestamp();
+        assert_eq!(anniversary_due(feb29, 0, feb28 + 5), Some(feb28));
+    }
 }

@@ -47,6 +47,7 @@ pub fn build(state: AppState) -> impl poem::Endpoint {
             "/graphql",
             get(crate::graphql::graphiql).post(crate::graphql::graphql_handler),
         )
+        .at("/graphql/ws", get(crate::graphql::graphql_ws))
         .at("/healthz", get(healthz))
         // ── Authenticated file downloads ─────────────────────────────────────
         .nest("/files", files::routes())

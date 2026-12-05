@@ -5,6 +5,7 @@
 
 pub mod audience;
 pub mod platform;
+pub mod sending;
 
 use poem::{IntoResponse, Request, Response, Route, get, http::StatusCode};
 
@@ -14,7 +15,7 @@ use crate::auth::request::resolve_actor;
 use crate::utils::errors::AppError;
 
 pub fn routes() -> Route {
-    Route::new()
+    sending::mount(Route::new())
         .at(
             "/lists/:list_id/subscribers.csv",
             get(audience::list_subscribers_csv),

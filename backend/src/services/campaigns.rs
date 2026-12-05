@@ -1,477 +1,1822 @@
-use sea_orm::sea_query::ExprTrait;
-use std::collections::HashSet;
+//! Campaigns: CRUD, content, audience, scheduling/sending lifecycle, test
+//! sends, link checks and HTML import.
+//!
+//! Every public operation takes the calling [`Actor`]; ownership goes
+//! through [`authz`] and the sub-user area is [`Area::Campaigns`].
+//! `pub(crate)` helpers without an actor are the scheduler's hot path.
+//!
+//! Lifecycle (legacy Sendy columns, see [`status_of`]):
+//! - DRAFT: `sent` empty, `send_date` empty/`"0"`.
+//! - SCHEDULED: `sent` empty, `send_date` = UTC epoch seconds, `timezone` set.
+//! - SENDING: `sent` = start epoch, `recipients < to_send`.
+//! - SENT: `sent` set, `recipients >= to_send`.
+//! - STOPPED: `campaign_stopped = 1`.
+//!
+//! Delivery bookkeeping: every subscriber handled for a campaign gets a
+//! `queue` row (`sent = 1` delivered, `0` failed) so a resumed send never
+//! mails anyone twice.
 
+use std::collections::{BTreeSet, HashSet};
+use std::path::Path;
+
+use chrono::{DateTime, TimeZone, Utc};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait,
+    DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 
-use crate::database::entities::{apps, campaigns, lists, seg, subscribers};
+use crate::auth::{Actor, Area};
+use crate::database::entities::{
+    apps, blocked_domains, campaigns, links, queue, subscribers, suppression_list, template,
+    tracking_events,
+};
+use crate::services::attachments::{self, Owner, StoredAttachment};
+use crate::services::authz;
+use crate::services::mailer::OutboundEmail;
+use crate::services::pagination::{self, Page, PageRequest};
+use crate::services::personalization::{self, Context};
+use crate::services::remote_fetch;
 use crate::utils::errors::{AppError, AppResult};
 
-// ── Parameter types ───────────────────────────────────────────────────────────
+use campaigns::Column as Col;
 
-#[derive(Debug, Clone)]
-pub struct CreateCampaignParams {
-    pub user_id: i32,
-    /// Required when saving a draft (`send_campaign == false` and no schedule).
-    /// When sending or scheduling, the brand is derived from the lists/segments
-    /// instead and may be left as `None`.
-    pub brand_id: Option<i32>,
-    pub from_name: String,
-    pub from_email: String,
-    pub reply_to: String,
-    pub title: Option<String>,
-    pub subject: String,
-    pub plain_text: Option<String>,
-    pub html_text: String,
-    pub list_ids: Vec<i32>,
-    pub segment_ids: Vec<i32>,
-    pub exclude_list_ids: Vec<i32>,
-    pub exclude_segment_ids: Vec<i32>,
-    pub track_opens: i16,
-    pub track_clicks: i16,
-    pub send_campaign: bool,
-    /// Unix epoch seconds; `None` means send immediately or save as draft.
-    pub schedule_date_time: Option<i64>,
-    pub schedule_timezone: Option<String>,
-    pub query_string: Option<String>,
+// ── Status ──────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CampaignStatus {
+    Draft,
+    Scheduled,
+    Sending,
+    Sent,
+    Stopped,
 }
 
-/// Internal outcome enum. The route layer maps this to a typed response that
-/// uses [`crate::utils::opaque_id::OpaqueId`] for the campaign id.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CampaignOutcome {
-    Draft { campaign_id: i32 },
-    Scheduled { campaign_id: i32 },
-    Sending { campaign_id: i32 },
+/// Non-empty and not the legacy `"0"` placeholder.
+fn is_set(v: &Option<String>) -> bool {
+    v.as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty() && s != "0")
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum CampaignValidationError {
-    #[error("One or more list IDs are invalid")]
-    InvalidList,
-    #[error("One or more segment IDs are invalid")]
-    InvalidSegment,
-    #[error("List or segment IDs does not belong to a single brand")]
-    MultipleBrands,
+fn epoch(v: &Option<String>) -> Option<i64> {
+    v.as_deref()
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .filter(|t| *t > 0)
 }
 
-// ── Public API ────────────────────────────────────────────────────────────────
-
-/// Create a campaign:
-///
-/// - `send_campaign = true` → insert an immediate-send campaign and decrement
-///   the brand quota counter.
-/// - `schedule_date_time = Some(_)` → insert a scheduled campaign.
-/// - otherwise → insert a draft campaign.
-pub async fn create(
-    db: &DatabaseConnection,
-    params: CreateCampaignParams,
-) -> AppResult<CampaignOutcome> {
-    let now = chrono::Utc::now().timestamp();
-
-    let mut brand_id = params.brand_id;
-    let mut to_send: i32 = 0;
-
-    if params.send_campaign || params.schedule_date_time.is_some() {
-        let derived_brand = derive_brand_from_targets(
-            db,
-            &params.list_ids,
-            &params.segment_ids,
-            &params.exclude_list_ids,
-            &params.exclude_segment_ids,
-        )
-        .await
-        .map_err(|e| AppError::BadRequest(e.to_string()))?;
-
-        let derived_brand =
-            derived_brand.ok_or_else(|| AppError::BadRequest("no targets supplied".to_string()))?;
-        brand_id = Some(derived_brand);
-
-        let gdpr_only = apps::Entity::find_by_id(derived_brand)
-            .one(db)
-            .await?
-            .and_then(|a| a.gdpr_only)
-            .unwrap_or(0)
-            == 1;
-
-        to_send = count_recipients(
-            db,
-            &params.list_ids,
-            &params.segment_ids,
-            &params.exclude_list_ids,
-            &params.exclude_segment_ids,
-            gdpr_only,
-        )
-        .await? as i32;
+/// Derive the lifecycle status from a campaign row.
+pub fn status_of(c: &campaigns::Model) -> CampaignStatus {
+    if c.campaign_stopped.unwrap_or(0) == 1 {
+        return CampaignStatus::Stopped;
     }
-
-    let app =
-        brand_id.ok_or_else(|| AppError::BadRequest("brand id required for draft".to_string()))?;
-
-    let lists_csv = ids_to_csv(&params.list_ids, "0");
-    let segs_csv = ids_to_csv(&params.segment_ids, "0");
-    let lists_excl_csv = ids_to_csv(&params.exclude_list_ids, "0");
-    let segs_excl_csv = ids_to_csv(&params.exclude_segment_ids, "0");
-
-    if let Some(scheduled_at) = params.schedule_date_time {
-        let row = campaigns::ActiveModel {
-            user_id: Set(Some(params.user_id)),
-            app: Set(Some(app)),
-            from_name: Set(Some(params.from_name)),
-            from_email: Set(Some(params.from_email)),
-            reply_to: Set(Some(params.reply_to)),
-            subject: Set(Some(params.subject)),
-            title: Set(params.title),
-            plain_text: Set(params.plain_text),
-            html_text: Set(Some(params.html_text)),
-            wysiwyg: Set(Some(1)),
-            send_date: Set(Some(scheduled_at.to_string())),
-            timezone: Set(params.schedule_timezone),
-            lists: Set(Some(lists_csv)),
-            segs: Set(Some(segs_csv)),
-            lists_excl: Set(Some(lists_excl_csv)),
-            segs_excl: Set(Some(segs_excl_csv)),
-            query_string: Set(params.query_string),
-            opens_tracking: Set(Some(params.track_opens)),
-            links_tracking: Set(Some(params.track_clicks)),
-            quota_deducted: Set(Some(to_send)),
-            ..Default::default()
-        };
-        let inserted = row.insert(db).await?;
-        return Ok(CampaignOutcome::Scheduled {
-            campaign_id: inserted.id,
-        });
-    }
-
-    if params.send_campaign {
-        let row = campaigns::ActiveModel {
-            user_id: Set(Some(params.user_id)),
-            app: Set(Some(app)),
-            from_name: Set(Some(params.from_name)),
-            from_email: Set(Some(params.from_email)),
-            reply_to: Set(Some(params.reply_to)),
-            subject: Set(Some(params.subject)),
-            title: Set(params.title),
-            plain_text: Set(params.plain_text),
-            html_text: Set(Some(params.html_text)),
-            wysiwyg: Set(Some(1)),
-            sent: Set(Some(now.to_string())),
-            to_send: Set(Some(to_send)),
-            recipients: Set(Some(0)),
-            send_date: Set(Some("0".to_string())),
-            lists: Set(Some(lists_csv.clone())),
-            to_send_lists: Set(Some(lists_csv)),
-            segs: Set(Some(segs_csv)),
-            lists_excl: Set(Some(lists_excl_csv)),
-            segs_excl: Set(Some(segs_excl_csv)),
-            timezone: Set(Some("0".to_string())),
-            query_string: Set(params.query_string),
-            opens_tracking: Set(Some(params.track_opens)),
-            links_tracking: Set(Some(params.track_clicks)),
-            ..Default::default()
-        };
-        let inserted = row.insert(db).await?;
-
-        if let Some(brand) = apps::Entity::find_by_id(app).one(db).await?
-            && brand.allocated_quota.unwrap_or(-1) != -1
-        {
-            let new_quota = brand.current_quota.unwrap_or(0) + to_send;
-            let mut active: apps::ActiveModel = brand.into();
-            active.current_quota = Set(Some(new_quota));
-            active.update(db).await?;
+    if is_set(&c.sent) {
+        if c.recipients.unwrap_or(0) < c.to_send.unwrap_or(0) {
+            CampaignStatus::Sending
+        } else {
+            CampaignStatus::Sent
         }
-
-        return Ok(CampaignOutcome::Sending {
-            campaign_id: inserted.id,
-        });
+    } else if is_set(&c.send_date) {
+        CampaignStatus::Scheduled
+    } else {
+        CampaignStatus::Draft
     }
+}
 
-    let row = campaigns::ActiveModel {
-        user_id: Set(Some(params.user_id)),
-        app: Set(Some(app)),
-        from_name: Set(Some(params.from_name)),
-        from_email: Set(Some(params.from_email)),
-        reply_to: Set(Some(params.reply_to)),
-        subject: Set(Some(params.subject)),
-        title: Set(params.title),
-        plain_text: Set(params.plain_text),
-        html_text: Set(Some(params.html_text)),
-        wysiwyg: Set(Some(1)),
-        query_string: Set(params.query_string),
-        opens_tracking: Set(Some(params.track_opens)),
-        links_tracking: Set(Some(params.track_clicks)),
-        ..Default::default()
+/// SQL condition equivalent to `status_of(row) == status`.
+pub fn status_condition(status: CampaignStatus) -> Condition {
+    use sea_orm::sea_query::{Expr, ExprTrait, Func};
+    let stopped = Condition::all().add(Expr::col(Col::CampaignStopped).eq(1i16));
+    let not_stopped = Condition::any()
+        .add(Expr::col(Col::CampaignStopped).is_null())
+        .add(Expr::col(Col::CampaignStopped).ne(1i16));
+    let set = |col: Col| {
+        Condition::all()
+            .add(Expr::col(col).is_not_null())
+            .add(Expr::col(col).ne(""))
+            .add(Expr::col(col).ne("0"))
     };
-    let inserted = row.insert(db).await?;
-    Ok(CampaignOutcome::Draft {
-        campaign_id: inserted.id,
-    })
+    let unset = |col: Col| {
+        Condition::any()
+            .add(Expr::col(col).is_null())
+            .add(Expr::col(col).eq(""))
+            .add(Expr::col(col).eq("0"))
+    };
+    let recipients = Func::coalesce([Expr::col(Col::Recipients), Expr::val(0)]);
+    let to_send = Func::coalesce([Expr::col(Col::ToSend), Expr::val(0)]);
+    // `not_stopped` is an OR group: it must be nested inside an AND, never
+    // extended directly.
+    let active = Condition::all().add(not_stopped);
+    match status {
+        CampaignStatus::Stopped => stopped,
+        CampaignStatus::Sending => active
+            .add(set(Col::Sent))
+            .add(Expr::expr(recipients).lt(Expr::expr(to_send))),
+        CampaignStatus::Sent => active
+            .add(set(Col::Sent))
+            .add(Expr::expr(recipients).gte(Expr::expr(to_send))),
+        CampaignStatus::Scheduled => active.add(unset(Col::Sent)).add(set(Col::SendDate)),
+        CampaignStatus::Draft => active.add(unset(Col::Sent)).add(unset(Col::SendDate)),
+    }
 }
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+/// Content and audience may only change before sending starts.
+fn ensure_editable(c: &campaigns::Model) -> AppResult<()> {
+    match status_of(c) {
+        CampaignStatus::Draft | CampaignStatus::Scheduled => Ok(()),
+        CampaignStatus::Sending => Err(AppError::Conflict("Campaign is being sent".into())),
+        CampaignStatus::Sent => Err(AppError::Conflict("Campaign was already sent".into())),
+        CampaignStatus::Stopped => Err(AppError::Conflict("Campaign was stopped".into())),
+    }
+}
 
-async fn derive_brand_from_targets(
-    db: &DatabaseConnection,
-    list_ids: &[i32],
-    segment_ids: &[i32],
-    exclude_list_ids: &[i32],
-    exclude_segment_ids: &[i32],
-) -> Result<Option<i32>, CampaignValidationError> {
-    let mut brands: Vec<i32> = Vec::new();
+pub fn scheduled_at(c: &campaigns::Model) -> Option<DateTime<Utc>> {
+    epoch(&c.send_date).and_then(|t| Utc.timestamp_opt(t, 0).single())
+}
 
-    for &id in list_ids.iter().chain(exclude_list_ids.iter()) {
-        let row = lists::Entity::find_by_id(id)
-            .one(db)
-            .await
-            .map_err(|_| CampaignValidationError::InvalidList)?;
-        let row = row.ok_or(CampaignValidationError::InvalidList)?;
-        if let Some(b) = row.app {
-            brands.push(b);
+pub fn sent_at(c: &campaigns::Model) -> Option<DateTime<Utc>> {
+    epoch(&c.sent).and_then(|t| Utc.timestamp_opt(t, 0).single())
+}
+
+/// Creation time (stored in the legacy `timeout_check` column).
+pub fn created_at(c: &campaigns::Model) -> Option<DateTime<Utc>> {
+    epoch(&c.timeout_check).and_then(|t| Utc.timestamp_opt(t, 0).single())
+}
+
+/// Number of failed deliveries (`errors` CSV of subscriber ids).
+pub fn error_count(c: &campaigns::Model) -> i32 {
+    c.errors
+        .as_deref()
+        .map(|s| s.split(',').filter(|p| !p.trim().is_empty()).count() as i32)
+        .unwrap_or(0)
+}
+
+// ── Audience ────────────────────────────────────────────────────────────────
+
+/// Recipients selection: (lists ∪ segments) − excluded lists − excluded
+/// segments.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Audience {
+    pub lists: Vec<i32>,
+    pub excluded_lists: Vec<i32>,
+    pub segments: Vec<i32>,
+    pub excluded_segments: Vec<i32>,
+}
+
+pub fn parse_ids(raw: Option<&str>) -> Vec<i32> {
+    let set: BTreeSet<i32> = raw
+        .unwrap_or("")
+        .split(',')
+        .filter_map(|s| s.trim().parse::<i32>().ok())
+        .filter(|i| *i > 0)
+        .collect();
+    set.into_iter().collect()
+}
+
+pub fn ids_csv(ids: &[i32]) -> Option<String> {
+    if ids.is_empty() {
+        None
+    } else {
+        Some(ids.iter().map(i32::to_string).collect::<Vec<_>>().join(","))
+    }
+}
+
+impl Audience {
+    pub fn of(c: &campaigns::Model) -> Self {
+        let lists = if is_set(&c.lists) {
+            c.lists.as_deref()
+        } else {
+            c.to_send_lists.as_deref()
+        };
+        Self {
+            lists: parse_ids(lists),
+            excluded_lists: parse_ids(c.lists_excl.as_deref()),
+            segments: parse_ids(c.segs.as_deref()),
+            excluded_segments: parse_ids(c.segs_excl.as_deref()),
         }
     }
 
-    for &id in segment_ids.iter().chain(exclude_segment_ids.iter()) {
-        let row = seg::Entity::find_by_id(id)
-            .one(db)
-            .await
-            .map_err(|_| CampaignValidationError::InvalidSegment)?;
-        let row = row.ok_or(CampaignValidationError::InvalidSegment)?;
-        if let Some(b) = row.app {
-            brands.push(b);
+    /// Sorted, de-duplicated, positive ids only.
+    pub fn normalized(self) -> Self {
+        let n = |v: Vec<i32>| {
+            v.into_iter()
+                .filter(|i| *i > 0)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect()
+        };
+        Self {
+            lists: n(self.lists),
+            excluded_lists: n(self.excluded_lists),
+            segments: n(self.segments),
+            excluded_segments: n(self.excluded_segments),
         }
     }
 
-    if brands.is_empty() {
-        return Ok(None);
+    pub fn has_targets(&self) -> bool {
+        !self.lists.is_empty() || !self.segments.is_empty()
     }
-    let first = brands[0];
-    if brands.iter().any(|b| *b != first) {
-        return Err(CampaignValidationError::MultipleBrands);
+
+    fn apply(&self, a: &mut campaigns::ActiveModel) {
+        a.lists = Set(ids_csv(&self.lists));
+        a.to_send_lists = Set(ids_csv(&self.lists));
+        a.lists_excl = Set(ids_csv(&self.excluded_lists));
+        a.segs = Set(ids_csv(&self.segments));
+        a.segs_excl = Set(ids_csv(&self.excluded_segments));
     }
-    Ok(Some(first))
 }
 
-/// Walk every subscriber row that should receive the campaign. The result
-/// is a `Vec<(subscriber_id, email)>` sorted by id ascending — duplicates
-/// (same email on multiple lists) are deduplicated keeping the lowest id.
-///
-/// Both `count_recipients` and the scheduler use this so the displayed
-/// `to_send` total exactly matches who's mailed.
-pub async fn resolve_recipient_ids(
+/// Every id must belong to `brand_id` (foreign/unknown ids → NOT_FOUND).
+async fn validate_audience<C: ConnectionTrait>(
+    db: &C,
+    brand_id: i32,
+    a: &Audience,
+) -> AppResult<()> {
+    let all_lists: Vec<i32> = a.lists.iter().chain(&a.excluded_lists).copied().collect();
+    let all_segs: Vec<i32> = a
+        .segments
+        .iter()
+        .chain(&a.excluded_segments)
+        .copied()
+        .collect();
+    authz::lists_in_brand(db, brand_id, &all_lists).await?;
+    authz::segments_in_brand(db, brand_id, &all_segs).await?;
+    Ok(())
+}
+
+/// Subscriber ids matching a segment (delegates to the segments service).
+pub(crate) async fn segment_members(db: &DatabaseConnection, seg_id: i32) -> AppResult<Vec<i32>> {
+    let Some(seg) = crate::database::entities::seg::Entity::find_by_id(seg_id)
+        .one(db)
+        .await?
+    else {
+        return Ok(Vec::new());
+    };
+    crate::services::segments::get_matching_subscriber_ids(db, seg_id, seg.list.unwrap_or(0)).await
+}
+
+/// Resolve the deduplicated recipients `(subscriber id, email)` of an
+/// audience: active + confirmed subscribers of the included lists or
+/// segments, minus anyone (by email) on an excluded list/segment, minus the
+/// brand's suppression list and blocked domains. Sorted by id; for an email
+/// present on several lists the lowest id wins.
+pub(crate) async fn resolve_recipients(
     db: &DatabaseConnection,
-    list_ids: &[i32],
-    segment_ids: &[i32],
-    exclude_list_ids: &[i32],
-    exclude_segment_ids: &[i32],
-    gdpr_only: bool,
+    brand: &apps::Model,
+    a: &Audience,
 ) -> AppResult<Vec<(i32, String)>> {
-    use sea_orm::QueryOrder;
+    use sea_orm::sea_query::{Expr, ExprTrait, Query};
+    use subscribers::Column as S;
 
-    if list_ids.is_empty() && segment_ids.is_empty() {
+    if !a.has_targets() {
         return Ok(Vec::new());
     }
 
-    use sea_orm::sea_query::Expr;
-
-    let mut query = subscribers::Entity::find()
-        .filter(
-            Expr::col(subscribers::Column::Unsubscribed)
-                .is_null()
-                .or(Expr::col(subscribers::Column::Unsubscribed).eq(0i16)),
-        )
-        .filter(
-            Expr::col(subscribers::Column::Bounced)
-                .is_null()
-                .or(Expr::col(subscribers::Column::Bounced).eq(0i16)),
-        )
-        .filter(
-            Expr::col(subscribers::Column::Complaint)
-                .is_null()
-                .or(Expr::col(subscribers::Column::Complaint).eq(0i16)),
-        )
-        .filter(subscribers::Column::Confirmed.eq(1i16));
-
-    if !list_ids.is_empty() {
-        query = query.filter(subscribers::Column::List.is_in(list_ids.iter().copied()));
+    let mut segment_ids: HashSet<i32> = HashSet::new();
+    for seg in &a.segments {
+        segment_ids.extend(segment_members(db, *seg).await?);
     }
-
-    if !exclude_list_ids.is_empty() {
-        let excluded_emails = subscribers::Entity::find()
-            .filter(subscribers::Column::List.is_in(exclude_list_ids.iter().copied()))
-            .all(db)
-            .await?
-            .into_iter()
-            .filter_map(|s| s.email)
-            .collect::<Vec<_>>();
-        if !excluded_emails.is_empty() {
-            query = query.filter(subscribers::Column::Email.is_not_in(excluded_emails));
-        }
+    let mut include = Condition::any();
+    if !a.lists.is_empty() {
+        include = include.add(Expr::col(S::List).is_in(a.lists.iter().copied()));
     }
-
-    if gdpr_only {
-        query = query.filter(subscribers::Column::Gdpr.eq(1i16));
-    }
-
-    // Segment includes — union of matching ids across all segs.
     if !segment_ids.is_empty() {
-        let mut included: HashSet<i32> = HashSet::new();
-        for seg_id in segment_ids {
-            let seg = match crate::services::segments::find(db, *seg_id).await? {
-                Some(s) => s,
-                None => continue,
-            };
-            let list = seg.list.unwrap_or(0);
-            for id in
-                crate::services::segments::get_matching_subscriber_ids(db, *seg_id, list).await?
-            {
-                included.insert(id);
-            }
-        }
-        if !included.is_empty() {
-            query = query.filter(
-                subscribers::Column::Id.is_in(included.iter().copied().collect::<Vec<_>>()),
-            );
+        include = include.add(Expr::col(S::Id).is_in(segment_ids.iter().copied()));
+    }
+    if a.lists.is_empty() && segment_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let active = |col: S| {
+        Condition::any()
+            .add(Expr::col(col).is_null())
+            .add(Expr::col(col).eq(0i16))
+    };
+    let mut query = subscribers::Entity::find()
+        .select_only()
+        .column(S::Id)
+        .column(S::Email)
+        .filter(include)
+        .filter(active(S::Unsubscribed))
+        .filter(active(S::Bounced))
+        .filter(active(S::Complaint))
+        .filter(Expr::col(S::Confirmed).eq(1i16))
+        .filter(Expr::col(S::Email).is_not_null())
+        .filter(
+            Expr::col(S::Email).not_in_subquery(
+                Query::select()
+                    .column(suppression_list::Column::Email)
+                    .from(suppression_list::Entity)
+                    .and_where(Expr::col(suppression_list::Column::App).eq(brand.id))
+                    .and_where(Expr::col(suppression_list::Column::Email).is_not_null())
+                    .to_owned(),
+            ),
+        );
+    if !a.excluded_lists.is_empty() {
+        query = query.filter(
+            Expr::col(S::Email).not_in_subquery(
+                Query::select()
+                    .column(S::Email)
+                    .from(subscribers::Entity)
+                    .and_where(Expr::col(S::List).is_in(a.excluded_lists.iter().copied()))
+                    .and_where(Expr::col(S::Email).is_not_null())
+                    .to_owned(),
+            ),
+        );
+    }
+    if brand.gdpr_only.unwrap_or(0) == 1 {
+        query = query.filter(Expr::col(S::Gdpr).eq(1i16));
+    }
+    let rows: Vec<(i32, Option<String>)> = query.order_by_asc(S::Id).into_tuple().all(db).await?;
+
+    // Excluded segments: drop every email matched by one of them.
+    let mut excluded_emails: HashSet<String> = HashSet::new();
+    for seg in &a.excluded_segments {
+        let ids = segment_members(db, *seg).await?;
+        for chunk in ids.chunks(5_000) {
+            let emails: Vec<Option<String>> = subscribers::Entity::find()
+                .select_only()
+                .column(S::Email)
+                .filter(S::Id.is_in(chunk.iter().copied()))
+                .into_tuple()
+                .all(db)
+                .await?;
+            excluded_emails.extend(emails.into_iter().flatten().map(|e| e.to_lowercase()));
         }
     }
 
-    // Segment excludes — union of matching ids; remove from result.
-    if !exclude_segment_ids.is_empty() {
-        let mut excluded: HashSet<i32> = HashSet::new();
-        for seg_id in exclude_segment_ids {
-            let seg = match crate::services::segments::find(db, *seg_id).await? {
-                Some(s) => s,
-                None => continue,
-            };
-            let list = seg.list.unwrap_or(0);
-            for id in
-                crate::services::segments::get_matching_subscriber_ids(db, *seg_id, list).await?
-            {
-                excluded.insert(id);
-            }
-        }
-        if !excluded.is_empty() {
-            query = query.filter(
-                subscribers::Column::Id.is_not_in(excluded.iter().copied().collect::<Vec<_>>()),
-            );
-        }
-    }
+    let blocked: Vec<Option<String>> = blocked_domains::Entity::find()
+        .select_only()
+        .column(blocked_domains::Column::Domain)
+        .filter(blocked_domains::Column::App.eq(brand.id))
+        .into_tuple()
+        .all(db)
+        .await?;
+    let blocked: HashSet<String> = blocked
+        .into_iter()
+        .flatten()
+        .map(|d| d.trim().trim_start_matches('@').to_lowercase())
+        .filter(|d| !d.is_empty())
+        .collect();
 
-    let rows = query.order_by_asc(subscribers::Column::Id).all(db).await?;
-
-    // Dedup by email (lowest id wins) so a subscriber on multiple lists
-    // gets exactly one send.
-    let mut seen_emails = HashSet::new();
+    let mut seen: HashSet<String> = HashSet::new();
     let mut out = Vec::with_capacity(rows.len());
-    for r in rows {
-        let Some(email) = r.email else { continue };
-        if seen_emails.insert(email.clone()) {
-            out.push((r.id, email));
+    for (id, email) in rows {
+        let Some(email) = email
+            .map(|e| e.trim().to_string())
+            .filter(|e| !e.is_empty())
+        else {
+            continue;
+        };
+        let lower = email.to_lowercase();
+        if excluded_emails.contains(&lower) {
+            continue;
+        }
+        if let Some((_, domain)) = lower.rsplit_once('@')
+            && blocked.contains(domain)
+        {
+            continue;
+        }
+        if seen.insert(lower) {
+            out.push((id, email));
         }
     }
     Ok(out)
 }
 
-async fn count_recipients(
-    db: &DatabaseConnection,
-    list_ids: &[i32],
-    segment_ids: &[i32],
-    exclude_list_ids: &[i32],
-    exclude_segment_ids: &[i32],
-    gdpr_only: bool,
-) -> AppResult<u64> {
-    let recipients = resolve_recipient_ids(
-        db,
-        list_ids,
-        segment_ids,
-        exclude_list_ids,
-        exclude_segment_ids,
-        gdpr_only,
-    )
-    .await?;
-    Ok(recipients.len() as u64)
+// ── Inputs ──────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Default)]
+pub struct CreateCampaign {
+    pub title: String,
+    pub subject: String,
+    pub from_name: String,
+    pub from_email: String,
+    pub reply_to: String,
+    pub label: Option<String>,
+    /// Start from this template's content (must be in the same brand).
+    pub template_id: Option<i32>,
 }
 
-/// Scan a rendered HTML body for "suspicious" hrefs — empty hrefs,
-/// `href="#"` placeholders, or URLs missing a `http://` / `https://`
-/// / `mailto:` scheme. Returns the offending URLs (deduped).
-pub fn check_broken_links(html: &str) -> Vec<String> {
-    use std::collections::BTreeSet;
-    let re = match regex::Regex::new(r#"(?i)href\s*=\s*["']([^"']*)["']"#) {
-        Ok(r) => r,
-        Err(_) => return Vec::new(),
-    };
-    let mut bad: BTreeSet<String> = BTreeSet::new();
-    for caps in re.captures_iter(html) {
-        let href = caps.get(1).map(|m| m.as_str().trim()).unwrap_or("");
-        // Personalization tags resolve at render time — leave them alone.
-        if href.contains('[') && href.contains(']') {
-            continue;
-        }
-        let lower = href.to_ascii_lowercase();
-        let is_ok = href == "#"
-            || href.is_empty()  // empty handled separately below
-            || lower.starts_with("http://")
-            || lower.starts_with("https://")
-            || lower.starts_with("mailto:")
-            || lower.starts_with("tel:")
-            || lower.starts_with('/')
-            || lower.starts_with('#')
-            || lower.starts_with("//");
-        if !is_ok || href.is_empty() || href == "#" {
-            bad.insert(href.to_string());
-        }
+#[derive(Debug, Clone, Default)]
+pub struct CampaignDetails {
+    pub title: String,
+    pub subject: String,
+    pub from_name: String,
+    pub from_email: String,
+    pub reply_to: String,
+    pub label: Option<String>,
+    pub query_string: Option<String>,
+    pub track_opens: bool,
+    pub track_clicks: bool,
+}
+
+/// Email body as stored by the editor.
+#[derive(Debug, Clone, Default)]
+pub struct EmailContent {
+    pub template_json: Option<serde_json::Value>,
+    pub html: String,
+    pub plain_text: Option<String>,
+}
+
+// ── Validation helpers ──────────────────────────────────────────────────────
+
+pub fn is_valid_email(s: &str) -> bool {
+    let s = s.trim();
+    if s.len() > 254 || s.chars().any(|c| c.is_whitespace() || c == '<' || c == '>') {
+        return false;
     }
-    bad.into_iter().take(50).collect()
+    match s.rsplit_once('@') {
+        Some((local, domain)) => {
+            !local.is_empty()
+                && !domain.is_empty()
+                && domain.contains('.')
+                && !domain.starts_with('.')
+                && !domain.ends_with('.')
+                && !local.contains('@')
+        }
+        None => false,
+    }
 }
 
-/// Flip `campaigns.ignore_checks = 1` so the editor stops nagging about
-/// suspicious hrefs before send.
-pub async fn dismiss_broken_link_check(db: &DatabaseConnection, campaign_id: i32) -> AppResult<()> {
-    use sea_orm::ActiveModelTrait;
-    let row = campaigns::Entity::find_by_id(campaign_id)
+fn required(field: &str, v: &str, max: usize) -> AppResult<String> {
+    let v = v.trim();
+    if v.is_empty() {
+        return Err(AppError::validation(field, "This field is required"));
+    }
+    if v.chars().count() > max {
+        return Err(AppError::validation(
+            field,
+            format!("Must be at most {max} characters"),
+        ));
+    }
+    Ok(v.to_string())
+}
+
+fn email_field(field: &str, v: &str) -> AppResult<String> {
+    let v = required(field, v, 254)?;
+    if !is_valid_email(&v) {
+        return Err(AppError::validation(field, "Enter a valid email address"));
+    }
+    Ok(v)
+}
+
+fn opt_trim(v: Option<String>) -> Option<String> {
+    v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+// ── Queries ─────────────────────────────────────────────────────────────────
+
+pub async fn list<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    brand_id: i32,
+    status: Option<CampaignStatus>,
+    search: Option<&str>,
+    page: PageRequest,
+) -> AppResult<Page<campaigns::Model>> {
+    actor.require(Area::Campaigns)?;
+    authz::brand(db, actor, brand_id).await?;
+    let mut select = campaigns::Entity::find()
+        .filter(Col::App.eq(brand_id))
+        .order_by_desc(Col::Id);
+    if let Some(s) = status {
+        select = select.filter(status_condition(s));
+    }
+    if let Some(q) = search.map(str::trim).filter(|q| !q.is_empty()) {
+        select = select.filter(
+            Condition::any()
+                .add(Col::Title.contains(q))
+                .add(Col::Subject.contains(q))
+                .add(Col::Label.contains(q)),
+        );
+    }
+    pagination::fetch(db, select, page).await
+}
+
+pub async fn get<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+) -> AppResult<campaigns::Model> {
+    actor.require(Area::Campaigns)?;
+    authz::campaign(db, actor, id).await
+}
+
+/// Lightweight row read for live progress (authorization done once by the
+/// caller beforehand).
+pub(crate) async fn reload<C: ConnectionTrait>(db: &C, id: i32) -> AppResult<campaigns::Model> {
+    campaigns::Entity::find_by_id(id)
         .one(db)
         .await?
-        .ok_or_else(|| AppError::NotFound(format!("campaign {campaign_id}")))?;
-    let mut active: campaigns::ActiveModel = row.into();
-    active.ignore_checks = Set(Some(1));
-    active.update(db).await?;
+        .ok_or_else(|| AppError::not_found(format!("campaign {id}")))
+}
+
+/// Recipient estimate for an audience.
+pub async fn audience_size(
+    db: &DatabaseConnection,
+    actor: &Actor,
+    brand_id: i32,
+    audience: Audience,
+) -> AppResult<i64> {
+    actor.require(Area::Campaigns)?;
+    let brand = authz::brand(db, actor, brand_id).await?;
+    let a = audience.normalized();
+    validate_audience(db, brand_id, &a).await?;
+    Ok(resolve_recipients(db, &brand, &a).await?.len() as i64)
+}
+
+/// Lists of a campaign's audience (`excluded = true` for exclusions).
+pub async fn audience_lists<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+    excluded: bool,
+    page: PageRequest,
+) -> AppResult<Page<crate::database::entities::lists::Model>> {
+    use crate::database::entities::lists;
+    actor.require(Area::Campaigns)?;
+    let c = authz::campaign(db, actor, id).await?;
+    let a = Audience::of(&c);
+    let ids = if excluded { a.excluded_lists } else { a.lists };
+    let select = lists::Entity::find()
+        .filter(lists::Column::Id.is_in(ids))
+        .filter(lists::Column::App.eq(c.app.unwrap_or_default()))
+        .order_by_asc(lists::Column::Id);
+    pagination::fetch(db, select, page).await
+}
+
+/// Segments of a campaign's audience (`excluded = true` for exclusions).
+pub async fn audience_segments<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+    excluded: bool,
+    page: PageRequest,
+) -> AppResult<Page<crate::database::entities::seg::Model>> {
+    use crate::database::entities::seg;
+    actor.require(Area::Campaigns)?;
+    let c = authz::campaign(db, actor, id).await?;
+    let a = Audience::of(&c);
+    let ids = if excluded {
+        a.excluded_segments
+    } else {
+        a.segments
+    };
+    let select = seg::Entity::find()
+        .filter(seg::Column::Id.is_in(ids))
+        .filter(seg::Column::App.eq(c.app.unwrap_or_default()))
+        .order_by_asc(seg::Column::Id);
+    pagination::fetch(db, select, page).await
+}
+
+// ── Mutations ───────────────────────────────────────────────────────────────
+
+pub async fn create<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    brand_id: i32,
+    input: CreateCampaign,
+) -> AppResult<campaigns::Model> {
+    actor.require(Area::Campaigns)?;
+    let brand = authz::brand(db, actor, brand_id).await?;
+    let title = required("title", &input.title, 255)?;
+    let subject = required("subject", &input.subject, 500)?;
+    let from_name = required("fromName", &input.from_name, 100)?;
+    let from_email = email_field("fromEmail", &input.from_email)?;
+    let reply_to = email_field("replyTo", &input.reply_to)?;
+
+    let tpl: Option<template::Model> = match input.template_id {
+        Some(tid) => {
+            let t = authz::template(db, actor, tid).await?;
+            if t.app != Some(brand_id) {
+                return Err(AppError::not_found(format!("template {tid}")));
+            }
+            Some(t)
+        }
+        None => None,
+    };
+
+    Ok(campaigns::ActiveModel {
+        user_id: Set(Some(brand.user_id.unwrap_or(actor.owner_id))),
+        app: Set(Some(brand_id)),
+        title: Set(Some(title)),
+        label: Set(opt_trim(input.label)),
+        subject: Set(Some(subject)),
+        from_name: Set(Some(from_name)),
+        from_email: Set(Some(from_email)),
+        reply_to: Set(Some(reply_to)),
+        html_text: Set(tpl.as_ref().and_then(|t| t.html_text.clone())),
+        plain_text: Set(tpl.as_ref().and_then(|t| t.plain_text.clone())),
+        template_json: Set(tpl.and_then(|t| t.template_json)),
+        query_string: Set(brand.query_string.clone()),
+        opens_tracking: Set(Some(brand.opens_tracking.unwrap_or(1))),
+        links_tracking: Set(Some(brand.links_tracking.unwrap_or(1))),
+        wysiwyg: Set(Some(1)),
+        recipients: Set(Some(0)),
+        to_send: Set(Some(0)),
+        campaign_stopped: Set(Some(0)),
+        ignore_checks: Set(Some(0)),
+        timeout_check: Set(Some(Utc::now().timestamp().to_string())),
+        ..Default::default()
+    }
+    .insert(db)
+    .await?)
+}
+
+pub async fn update<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+    d: CampaignDetails,
+) -> AppResult<campaigns::Model> {
+    actor.require(Area::Campaigns)?;
+    let row = authz::campaign(db, actor, id).await?;
+    ensure_editable(&row)?;
+    let mut a: campaigns::ActiveModel = row.into();
+    a.title = Set(Some(required("title", &d.title, 255)?));
+    a.subject = Set(Some(required("subject", &d.subject, 500)?));
+    a.from_name = Set(Some(required("fromName", &d.from_name, 100)?));
+    a.from_email = Set(Some(email_field("fromEmail", &d.from_email)?));
+    a.reply_to = Set(Some(email_field("replyTo", &d.reply_to)?));
+    a.label = Set(opt_trim(d.label));
+    a.query_string = Set(opt_trim(d.query_string).map(|q| q.trim_start_matches('?').to_string()));
+    a.opens_tracking = Set(Some(d.track_opens as i16));
+    a.links_tracking = Set(Some(d.track_clicks as i16));
+    Ok(a.update(db).await?)
+}
+
+pub async fn update_content<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+    content: EmailContent,
+) -> AppResult<campaigns::Model> {
+    actor.require(Area::Campaigns)?;
+    let row = authz::campaign(db, actor, id).await?;
+    ensure_editable(&row)?;
+    if content.html.len() > remote_fetch::MAX_BODY_BYTES {
+        return Err(AppError::validation("html", "Content is too large"));
+    }
+    let mut a: campaigns::ActiveModel = row.into();
+    a.html_text = Set(Some(content.html));
+    a.plain_text = Set(content.plain_text);
+    a.template_json = Set(content.template_json);
+    // Edited content must be re-checked.
+    a.ignore_checks = Set(Some(0));
+    Ok(a.update(db).await?)
+}
+
+pub async fn update_audience<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+    audience: Audience,
+) -> AppResult<campaigns::Model> {
+    actor.require(Area::Campaigns)?;
+    let row = authz::campaign(db, actor, id).await?;
+    ensure_editable(&row)?;
+    let audience = audience.normalized();
+    validate_audience(db, row.app.unwrap_or_default(), &audience).await?;
+    let mut a: campaigns::ActiveModel = row.into();
+    audience.apply(&mut a);
+    Ok(a.update(db).await?)
+}
+
+pub async fn dismiss_link_checks<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+) -> AppResult<campaigns::Model> {
+    actor.require(Area::Campaigns)?;
+    let row = authz::campaign(db, actor, id).await?;
+    let mut a: campaigns::ActiveModel = row.into();
+    a.ignore_checks = Set(Some(1));
+    Ok(a.update(db).await?)
+}
+
+/// Copy a campaign (content, settings, audience, attachments) as a draft.
+pub async fn duplicate(
+    db: &DatabaseConnection,
+    actor: &Actor,
+    uploads: &Path,
+    id: i32,
+) -> AppResult<campaigns::Model> {
+    actor.require(Area::Campaigns)?;
+    let c = authz::campaign(db, actor, id).await?;
+    let copy = campaigns::ActiveModel {
+        user_id: Set(c.user_id),
+        app: Set(c.app),
+        from_name: Set(c.from_name.clone()),
+        from_email: Set(c.from_email.clone()),
+        reply_to: Set(c.reply_to.clone()),
+        title: Set(Some(format!(
+            "{} (copy)",
+            c.title.clone().unwrap_or_default()
+        ))),
+        label: Set(c.label.clone()),
+        subject: Set(c.subject.clone()),
+        plain_text: Set(c.plain_text.clone()),
+        html_text: Set(c.html_text.clone()),
+        template_json: Set(c.template_json.clone()),
+        query_string: Set(c.query_string.clone()),
+        wysiwyg: Set(c.wysiwyg),
+        lists: Set(c.lists.clone().filter(|_| is_set(&c.lists))),
+        to_send_lists: Set(c.lists.clone().filter(|_| is_set(&c.lists))),
+        lists_excl: Set(c.lists_excl.clone()),
+        segs: Set(c.segs.clone()),
+        segs_excl: Set(c.segs_excl.clone()),
+        opens_tracking: Set(c.opens_tracking),
+        links_tracking: Set(c.links_tracking),
+        web_version_lang: Set(c.web_version_lang.clone()),
+        recipients: Set(Some(0)),
+        to_send: Set(Some(0)),
+        campaign_stopped: Set(Some(0)),
+        ignore_checks: Set(Some(0)),
+        timeout_check: Set(Some(Utc::now().timestamp().to_string())),
+        ..Default::default()
+    }
+    .insert(db)
+    .await?;
+    if let Err(e) =
+        attachments::copy_all(uploads, Owner::Campaign(c.id), Owner::Campaign(copy.id)).await
+    {
+        tracing::warn!(error = %e, campaign = c.id, "failed to copy attachments");
+    }
+    Ok(copy)
+}
+
+/// Delete a campaign with its links, queue and tracking events (one
+/// transaction), then its attachments. A campaign that is currently sending
+/// must be stopped first.
+pub async fn delete(
+    db: &DatabaseConnection,
+    actor: &Actor,
+    uploads: &Path,
+    id: i32,
+) -> AppResult<()> {
+    actor.require(Area::Campaigns)?;
+    let row = authz::campaign(db, actor, id).await?;
+    if status_of(&row) == CampaignStatus::Sending {
+        return Err(AppError::Conflict(
+            "Stop the campaign before deleting it".into(),
+        ));
+    }
+    let txn = db.begin().await?;
+    links::Entity::delete_many()
+        .filter(links::Column::CampaignId.eq(id))
+        .exec(&txn)
+        .await?;
+    queue::Entity::delete_many()
+        .filter(queue::Column::CampaignId.eq(id))
+        .exec(&txn)
+        .await?;
+    tracking_events::Entity::delete_many()
+        .filter(tracking_events::Column::CampaignId.eq(id))
+        .exec(&txn)
+        .await?;
+    campaigns::Entity::delete_by_id(id).exec(&txn).await?;
+    txn.commit().await?;
+    attachments::delete_all(uploads, Owner::Campaign(id)).await;
     Ok(())
 }
 
-/// Calculate totals: preview how many subscribers will receive this campaign
-/// before scheduling/sending.
-pub async fn calculate_totals(
+/// Parse a user-entered send time. Accepts RFC 3339 (`2026-12-24T09:00:00Z`,
+/// with offset) or a naive local time (`2026-12-24T09:00[:SS]` or with a
+/// space) interpreted in `tz`. Ambiguous local times (DST fall-back) take
+/// the earlier instant; non-existent ones (DST gap) are rejected.
+pub fn parse_send_at(raw: &str, tz: chrono_tz::Tz) -> AppResult<DateTime<Utc>> {
+    let raw = raw.trim();
+    if let Ok(dt) = DateTime::parse_from_rfc3339(raw) {
+        return Ok(dt.with_timezone(&Utc));
+    }
+    let naive = [
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%d %H:%M:%S",
+    ]
+    .iter()
+    .find_map(|f| chrono::NaiveDateTime::parse_from_str(raw, f).ok())
+    .ok_or_else(|| AppError::validation("sendAt", "Enter a valid date and time"))?;
+    match tz.from_local_datetime(&naive) {
+        chrono::LocalResult::Single(d) => Ok(d.with_timezone(&Utc)),
+        chrono::LocalResult::Ambiguous(a, _) => Ok(a.with_timezone(&Utc)),
+        chrono::LocalResult::None => Err(AppError::validation(
+            "sendAt",
+            "This time does not exist in the selected timezone (daylight saving change)",
+        )),
+    }
+}
+
+pub fn parse_timezone(raw: &str) -> AppResult<chrono_tz::Tz> {
+    raw.trim()
+        .parse::<chrono_tz::Tz>()
+        .map_err(|_| AppError::validation("timezone", "Unknown timezone"))
+}
+
+/// A schedule must be in the future (one minute of clock-skew slack) and
+/// within five years.
+pub fn validate_send_at(at: DateTime<Utc>, now: DateTime<Utc>) -> AppResult<()> {
+    if at < now - chrono::Duration::seconds(60) {
+        return Err(AppError::validation(
+            "sendAt",
+            "The send time is in the past",
+        ));
+    }
+    if at > now + chrono::Duration::days(5 * 366) {
+        return Err(AppError::validation(
+            "sendAt",
+            "The send time is too far in the future",
+        ));
+    }
+    Ok(())
+}
+
+pub async fn schedule(
     db: &DatabaseConnection,
-    brand_id: i32,
-    list_ids: &[i32],
-    segment_ids: &[i32],
-    exclude_list_ids: &[i32],
-    exclude_segment_ids: &[i32],
-) -> AppResult<u64> {
-    let gdpr_only = apps::Entity::find_by_id(brand_id)
-        .one(db)
-        .await?
-        .and_then(|a| a.gdpr_only)
-        .unwrap_or(0)
-        == 1;
-    count_recipients(
+    actor: &Actor,
+    id: i32,
+    audience: Audience,
+    send_at: DateTime<Utc>,
+    timezone: &str,
+) -> AppResult<campaigns::Model> {
+    actor.require(Area::Campaigns)?;
+    let row = authz::campaign(db, actor, id).await?;
+    ensure_editable(&row)?;
+    let tz = parse_timezone(timezone)?;
+    validate_send_at(send_at, Utc::now())?;
+    let audience = audience.normalized();
+    if !audience.has_targets() {
+        return Err(AppError::validation(
+            "listIds",
+            "Choose at least one list or segment",
+        ));
+    }
+    validate_audience(db, row.app.unwrap_or_default(), &audience).await?;
+    ensure_content(&row)?;
+    let mut a: campaigns::ActiveModel = row.into();
+    audience.apply(&mut a);
+    a.send_date = Set(Some(send_at.timestamp().to_string()));
+    a.timezone = Set(Some(tz.name().to_string()));
+    let updated = a.update(db).await?;
+    crate::services::scheduler::wake();
+    Ok(updated)
+}
+
+pub async fn unschedule<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+) -> AppResult<campaigns::Model> {
+    actor.require(Area::Campaigns)?;
+    let row = authz::campaign(db, actor, id).await?;
+    if status_of(&row) != CampaignStatus::Scheduled {
+        return Err(AppError::Conflict("Campaign is not scheduled".into()));
+    }
+    let mut a: campaigns::ActiveModel = row.into();
+    a.send_date = Set(None);
+    a.timezone = Set(None);
+    Ok(a.update(db).await?)
+}
+
+fn ensure_content(c: &campaigns::Model) -> AppResult<()> {
+    if c.html_text
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .is_empty()
+    {
+        return Err(AppError::validation(
+            "html",
+            "The campaign has no content yet",
+        ));
+    }
+    if c.subject.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        return Err(AppError::validation(
+            "subject",
+            "The campaign has no subject",
+        ));
+    }
+    Ok(())
+}
+
+/// Claim a DRAFT/SCHEDULED campaign for sending: atomically flip it to
+/// SENDING with `to_send` recipients and charge the brand quota, in one
+/// transaction. Returns `Conflict` if another caller started it first.
+pub(crate) async fn begin_send(
+    db: &DatabaseConnection,
+    campaign: &campaigns::Model,
+    brand: &apps::Model,
+    audience: &Audience,
+    to_send: i32,
+    keep_schedule: bool,
+) -> AppResult<()> {
+    use sea_orm::sea_query::{Expr, ExprTrait, Func};
+
+    let now = Utc::now().timestamp();
+    let txn = db.begin().await?;
+
+    let allocated = brand.allocated_quota.unwrap_or(-1);
+    if allocated >= 0 {
+        let fresh = apps::Entity::find_by_id(brand.id)
+            .one(&txn)
+            .await?
+            .ok_or_else(|| AppError::not_found("brand"))?;
+        let used = fresh.current_quota.unwrap_or(0);
+        if used + to_send > allocated {
+            return Err(AppError::validation(
+                "listIds",
+                format!(
+                    "Sending to {to_send} recipients exceeds the brand's monthly quota ({} left)",
+                    std::cmp::max(allocated - used, 0)
+                ),
+            ));
+        }
+        apps::Entity::update_many()
+            .col_expr(
+                apps::Column::CurrentQuota,
+                Expr::expr(Func::coalesce([
+                    Expr::col(apps::Column::CurrentQuota),
+                    Expr::val(0),
+                ]))
+                .add(to_send),
+            )
+            .filter(apps::Column::Id.eq(brand.id))
+            .exec(&txn)
+            .await?;
+    }
+
+    let mut update = campaigns::Entity::update_many()
+        .col_expr(Col::Sent, Expr::value(now.to_string()))
+        .col_expr(Col::ToSend, Expr::value(to_send))
+        .col_expr(Col::Recipients, Expr::value(0))
+        .col_expr(Col::QuotaDeducted, Expr::value(to_send))
+        .col_expr(Col::Errors, Expr::value(Option::<String>::None))
+        .col_expr(Col::Lists, Expr::value(ids_csv(&audience.lists)))
+        .col_expr(Col::ToSendLists, Expr::value(ids_csv(&audience.lists)))
+        .col_expr(
+            Col::ListsExcl,
+            Expr::value(ids_csv(&audience.excluded_lists)),
+        )
+        .col_expr(Col::Segs, Expr::value(ids_csv(&audience.segments)))
+        .col_expr(
+            Col::SegsExcl,
+            Expr::value(ids_csv(&audience.excluded_segments)),
+        );
+    if !keep_schedule {
+        update = update
+            .col_expr(Col::SendDate, Expr::value(Option::<String>::None))
+            .col_expr(Col::Timezone, Expr::value(Option::<String>::None));
+    }
+    let res = update
+        .filter(Col::Id.eq(campaign.id))
+        .filter(
+            Condition::any()
+                .add(status_condition(CampaignStatus::Draft))
+                .add(status_condition(CampaignStatus::Scheduled)),
+        )
+        .exec(&txn)
+        .await?;
+    if res.rows_affected != 1 {
+        txn.rollback().await?;
+        return Err(AppError::Conflict("Campaign was already sent".into()));
+    }
+    txn.commit().await?;
+    Ok(())
+}
+
+/// Send to `audience` right away (the scheduler picks it up immediately).
+pub async fn send_now(
+    db: &DatabaseConnection,
+    actor: &Actor,
+    id: i32,
+    audience: Audience,
+) -> AppResult<campaigns::Model> {
+    actor.require(Area::Campaigns)?;
+    let row = authz::campaign(db, actor, id).await?;
+    ensure_editable(&row)?;
+    ensure_content(&row)?;
+    let brand_id = row.app.unwrap_or_default();
+    let brand = authz::brand(db, actor, brand_id).await?;
+    let audience = audience.normalized();
+    if !audience.has_targets() {
+        return Err(AppError::validation(
+            "listIds",
+            "Choose at least one list or segment",
+        ));
+    }
+    validate_audience(db, brand_id, &audience).await?;
+    let n = resolve_recipients(db, &brand, &audience).await?.len() as i32;
+    if n == 0 {
+        return Err(AppError::validation(
+            "listIds",
+            "The audience has no active subscribers",
+        ));
+    }
+    begin_send(db, &row, &brand, &audience, n, false).await?;
+    crate::services::scheduler::wake();
+    reload(db, id).await
+}
+
+/// Stop a campaign that is currently sending.
+pub async fn stop<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+) -> AppResult<campaigns::Model> {
+    actor.require(Area::Campaigns)?;
+    let row = authz::campaign(db, actor, id).await?;
+    if status_of(&row) != CampaignStatus::Sending {
+        return Err(AppError::Conflict("Campaign is not sending".into()));
+    }
+    campaigns::Entity::update_many()
+        .col_expr(Col::CampaignStopped, sea_orm::sea_query::Expr::value(1i16))
+        .filter(Col::Id.eq(id))
+        .exec(db)
+        .await?;
+    reload(db, id).await
+}
+
+/// Save the campaign's content as a new template of the same brand.
+pub async fn save_as_template<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+    name: &str,
+) -> AppResult<template::Model> {
+    actor.require(Area::Campaigns)?;
+    let c = authz::campaign(db, actor, id).await?;
+    crate::services::templates::create(
         db,
-        list_ids,
-        segment_ids,
-        exclude_list_ids,
-        exclude_segment_ids,
-        gdpr_only,
+        actor,
+        c.app.unwrap_or_default(),
+        crate::services::templates::TemplateInput {
+            name: name.to_string(),
+            html_text: c.html_text,
+            plain_text: c.plain_text,
+            template_json: c.template_json,
+            from_name: c.from_name,
+            from_email: c.from_email,
+            reply_to: c.reply_to,
+        },
     )
     .await
 }
 
-fn ids_to_csv(ids: &[i32], empty_fallback: &str) -> String {
-    if ids.is_empty() {
-        return empty_fallback.to_string();
+// ── Attachments ─────────────────────────────────────────────────────────────
+
+pub async fn attachments<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    uploads: &Path,
+    id: i32,
+) -> AppResult<Vec<StoredAttachment>> {
+    actor.require(Area::Campaigns)?;
+    authz::campaign(db, actor, id).await?;
+    Ok(attachments::list(uploads, Owner::Campaign(id)).await)
+}
+
+/// Validate an upload against the brand's allowed extensions and limits.
+pub(crate) async fn check_attachment(
+    brand: &apps::Model,
+    uploads: &Path,
+    owner: Owner,
+    filename: &str,
+    bytes: &[u8],
+) -> AppResult<()> {
+    if filename.trim().is_empty() {
+        return Err(AppError::validation("file", "The file needs a name"));
     }
-    ids.iter()
-        .map(|i| i.to_string())
+    if bytes.is_empty() {
+        return Err(AppError::validation("file", "The file is empty"));
+    }
+    if bytes.len() > attachments::MAX_ATTACHMENT_BYTES {
+        return Err(AppError::validation("file", "The file is larger than 5 MB"));
+    }
+    if !attachments::extension_allowed(brand.allowed_attachments.as_deref(), filename) {
+        return Err(AppError::validation(
+            "file",
+            format!(
+                "This file type is not allowed (allowed: {})",
+                brand.allowed_attachments.as_deref().unwrap_or("")
+            ),
+        ));
+    }
+    let existing = attachments::list(uploads, owner).await;
+    let safe = attachments::sanitize_filename(filename);
+    if existing.len() >= attachments::MAX_ATTACHMENTS
+        && !existing.iter().any(|a| a.filename == safe)
+    {
+        return Err(AppError::validation(
+            "file",
+            format!("At most {} attachments", attachments::MAX_ATTACHMENTS),
+        ));
+    }
+    Ok(())
+}
+
+pub async fn upload_attachment<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    uploads: &Path,
+    id: i32,
+    filename: &str,
+    bytes: &[u8],
+) -> AppResult<Vec<StoredAttachment>> {
+    actor.require(Area::Campaigns)?;
+    let c = authz::campaign(db, actor, id).await?;
+    ensure_editable(&c)?;
+    let brand = authz::brand(db, actor, c.app.unwrap_or_default()).await?;
+    let owner = Owner::Campaign(id);
+    check_attachment(&brand, uploads, owner, filename, bytes).await?;
+    attachments::save(uploads, owner, filename, bytes).await?;
+    Ok(attachments::list(uploads, owner).await)
+}
+
+pub async fn delete_attachment<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    uploads: &Path,
+    id: i32,
+    filename: &str,
+) -> AppResult<Vec<StoredAttachment>> {
+    actor.require(Area::Campaigns)?;
+    let c = authz::campaign(db, actor, id).await?;
+    ensure_editable(&c)?;
+    let owner = Owner::Campaign(id);
+    attachments::delete(uploads, owner, filename).await?;
+    Ok(attachments::list(uploads, owner).await)
+}
+
+/// Read one attachment for download.
+pub async fn read_attachment<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    uploads: &Path,
+    id: i32,
+    filename: &str,
+) -> AppResult<(Vec<u8>, String)> {
+    actor.require(Area::Campaigns)?;
+    authz::campaign(db, actor, id).await?;
+    attachments::read(uploads, Owner::Campaign(id), filename)
+        .await
+        .ok_or_else(|| AppError::not_found("attachment"))
+}
+
+// ── Import ──────────────────────────────────────────────────────────────────
+
+/// Fetch remote HTML for import (SSRF-guarded).
+pub async fn fetch_html_from_url<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    brand_id: i32,
+    url: &str,
+) -> AppResult<String> {
+    actor.require(Area::Campaigns)?;
+    authz::brand(db, actor, brand_id).await?;
+    remote_fetch::fetch_html_for_import(url, "url").await
+}
+
+/// Decode an uploaded `.html` file.
+pub fn read_html_upload(actor: &Actor, bytes: &[u8]) -> AppResult<String> {
+    actor.require(Area::Campaigns)?;
+    if bytes.len() > remote_fetch::MAX_BODY_BYTES {
+        return Err(AppError::validation("file", "The file is larger than 5 MB"));
+    }
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| AppError::validation("file", "The file is not UTF-8 text"))?;
+    let text = text.trim_start_matches('\u{feff}');
+    if text.trim().is_empty() {
+        return Err(AppError::validation("file", "The file is empty"));
+    }
+    Ok(text.to_string())
+}
+
+/// Compile MJML to HTML with mrml.
+pub fn compile_mjml(actor: &Actor, mjml: &str) -> AppResult<String> {
+    let _ = actor;
+    if mjml.len() > remote_fetch::MAX_BODY_BYTES {
+        return Err(AppError::validation("mjml", "The document is too large"));
+    }
+    let parsed = mrml::parse(mjml).map_err(|e| AppError::validation("mjml", e.to_string()))?;
+    let opts = mrml::prelude::render::RenderOptions::default();
+    parsed
+        .element
+        .render(&opts)
+        .map_err(|e| AppError::validation("mjml", e.to_string()))
+}
+
+// ── Link checks ─────────────────────────────────────────────────────────────
+
+/// Every distinct `href` in `html`, in document order.
+pub fn extract_links(html: &str) -> Vec<String> {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(r#"(?i)href\s*=\s*(?:"([^"]*)"|'([^']*)')"#).expect("valid regex")
+    });
+    let mut seen = HashSet::new();
+    re.captures_iter(html)
+        .filter_map(|c| c.get(1).or_else(|| c.get(2)))
+        .map(|m| html_escape::decode_html_entities(m.as_str().trim()).into_owned())
+        .filter(|h| seen.insert(h.clone()))
+        .collect()
+}
+
+/// Links that need no network check: personalization tags, anchors,
+/// `mailto:`/`tel:`/`sms:`.
+fn is_skippable_link(href: &str) -> bool {
+    let lower = href.to_ascii_lowercase();
+    (href.contains('[') && href.contains(']'))
+        || (lower.starts_with('#') && href.len() > 1)
+        || lower.starts_with("mailto:")
+        || lower.starts_with("tel:")
+        || lower.starts_with("sms:")
+}
+
+/// Syntactically suspicious hrefs: empty, `#`, or not absolute http(s).
+pub fn check_broken_links(html: &str) -> Vec<String> {
+    extract_links(html)
+        .into_iter()
+        .filter(|h| !is_skippable_link(h))
+        .filter(|h| {
+            let l = h.to_ascii_lowercase();
+            !(l.starts_with("http://") || l.starts_with("https://"))
+        })
+        .take(50)
+        .collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkState {
+    Ok,
+    Broken,
+    Unreachable,
+}
+
+#[derive(Debug, Clone)]
+pub struct LinkCheck {
+    pub url: String,
+    pub state: LinkState,
+    pub http_status: Option<u16>,
+}
+
+pub fn classify_status(status: u16) -> LinkState {
+    if (200..400).contains(&status) || status == 401 || status == 429 {
+        LinkState::Ok
+    } else {
+        LinkState::Broken
+    }
+}
+
+/// Check every link of the campaign: malformed links are BROKEN, http(s)
+/// links are probed (SSRF-guarded, max 50, 8 concurrent).
+pub async fn check_links<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    id: i32,
+) -> AppResult<Vec<LinkCheck>> {
+    use async_graphql::futures_util::{StreamExt, stream};
+
+    actor.require(Area::Campaigns)?;
+    let c = authz::campaign(db, actor, id).await?;
+    let html = c.html_text.unwrap_or_default();
+    let links: Vec<String> = extract_links(&html)
+        .into_iter()
+        .filter(|h| !is_skippable_link(h))
+        .take(50)
+        .collect();
+    let timeout = std::time::Duration::from_secs(8);
+    let checks = stream::iter(links)
+        .map(|url| async move {
+            let l = url.to_ascii_lowercase();
+            if !(l.starts_with("http://") || l.starts_with("https://")) {
+                return LinkCheck {
+                    url,
+                    state: LinkState::Broken,
+                    http_status: None,
+                };
+            }
+            match remote_fetch::probe(&url, timeout).await {
+                Ok(status) => LinkCheck {
+                    state: classify_status(status),
+                    http_status: Some(status),
+                    url,
+                },
+                Err(remote_fetch::FetchError::Scheme | remote_fetch::FetchError::InvalidUrl) => {
+                    LinkCheck {
+                        url,
+                        state: LinkState::Broken,
+                        http_status: None,
+                    }
+                }
+                Err(_) => LinkCheck {
+                    url,
+                    state: LinkState::Unreachable,
+                    http_status: None,
+                },
+            }
+        })
+        .buffered(8)
         .collect::<Vec<_>>()
-        .join(",")
+        .await;
+    Ok(checks)
+}
+
+// ── Test sends ──────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Default)]
+pub struct TestEmail {
+    pub brand_id: i32,
+    pub recipients: Vec<String>,
+    pub subject: String,
+    pub html: String,
+    pub plain_text: Option<String>,
+    pub from_name: Option<String>,
+    pub from_email: Option<String>,
+    pub reply_to: Option<String>,
+    pub campaign_id: Option<i32>,
+    pub ares_email_id: Option<i32>,
+    pub list_id: Option<i32>,
+}
+
+pub const MAX_TEST_RECIPIENTS: usize = 5;
+
+/// Validate and normalise test recipients (1..=5 valid, de-duplicated).
+pub fn test_recipients(raw: &[String]) -> AppResult<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for r in raw {
+        for part in r.split([',', ';']) {
+            let e = part.trim();
+            if e.is_empty() {
+                continue;
+            }
+            if !is_valid_email(e) {
+                return Err(AppError::validation(
+                    "recipients",
+                    format!("Invalid email address: {e}"),
+                ));
+            }
+            if !out.iter().any(|x| x.eq_ignore_ascii_case(e)) {
+                out.push(e.to_string());
+            }
+        }
+    }
+    if out.is_empty() {
+        return Err(AppError::validation(
+            "recipients",
+            "Add at least one recipient",
+        ));
+    }
+    if out.len() > MAX_TEST_RECIPIENTS {
+        return Err(AppError::validation(
+            "recipients",
+            format!("At most {MAX_TEST_RECIPIENTS} recipients"),
+        ));
+    }
+    Ok(out)
+}
+
+/// Send a personalised test email through the brand's mailer.
+pub async fn send_test_email(
+    db: &DatabaseConnection,
+    actor: &Actor,
+    uploads: &Path,
+    app_url: &str,
+    t: TestEmail,
+) -> AppResult<()> {
+    if t.ares_email_id.is_some() {
+        actor.require(Area::Lists)?;
+    } else {
+        actor.require(Area::Campaigns)?;
+    }
+    let brand = authz::brand(db, actor, t.brand_id).await?;
+    let recipients = test_recipients(&t.recipients)?;
+    if t.html.trim().is_empty() {
+        return Err(AppError::validation("html", "The email has no content"));
+    }
+
+    let mut from_name = opt_trim(t.from_name).or(brand.from_name.clone());
+    let mut from_email = opt_trim(t.from_email).or(brand.from_email.clone());
+    let mut reply_to = opt_trim(t.reply_to);
+    let mut files = Vec::new();
+    let mut campaign_id = 0;
+
+    if let Some(cid) = t.campaign_id {
+        let c = authz::campaign(db, actor, cid).await?;
+        if c.app != Some(brand.id) {
+            return Err(AppError::not_found(format!("campaign {cid}")));
+        }
+        from_name = c.from_name.clone().or(from_name);
+        from_email = c.from_email.clone().or(from_email);
+        reply_to = c.reply_to.clone().or(reply_to);
+        files = attachments::load(uploads, Owner::Campaign(cid)).await;
+        campaign_id = cid;
+    }
+    if let Some(eid) = t.ares_email_id {
+        let (e, _, list) = authz::autoresponder_email(db, actor, eid).await?;
+        if list.app != Some(brand.id) {
+            return Err(AppError::not_found(format!("autoresponder email {eid}")));
+        }
+        from_name = e.from_name.clone().or(from_name);
+        from_email = e.from_email.clone().or(from_email);
+        reply_to = e.reply_to.clone().or(reply_to);
+        files = attachments::load(uploads, Owner::AresEmail(eid)).await;
+    }
+
+    let from_email = from_email
+        .filter(|e| is_valid_email(e))
+        .ok_or_else(|| AppError::validation("fromEmail", "Set a valid sender address"))?;
+    let reply_to = reply_to.unwrap_or_else(|| from_email.clone());
+
+    // Personalisation source: a real subscriber of the list when given.
+    let (list_id, list_fields, sample) = match t.list_id {
+        Some(lid) => {
+            let list = authz::list(db, actor, lid).await?;
+            if list.app != Some(brand.id) {
+                return Err(AppError::not_found(format!("list {lid}")));
+            }
+            let sample = subscribers::Entity::find()
+                .filter(subscribers::Column::List.eq(lid))
+                .filter(subscribers::Column::Unsubscribed.eq(0i16))
+                .order_by_asc(subscribers::Column::Id)
+                .one(db)
+                .await?;
+            (lid, list.custom_fields.unwrap_or_default(), sample)
+        }
+        None => (0, String::new(), None),
+    };
+
+    let prefix = brand
+        .test_email_prefix
+        .clone()
+        .filter(|p| !p.trim().is_empty())
+        .unwrap_or_else(|| "[TEST]".to_string());
+    let mailer = crate::services::scheduler::brand_mailer(Some(&brand));
+    let plain = t.plain_text.unwrap_or_default();
+    for to in recipients {
+        let sub = sample
+            .clone()
+            .unwrap_or_else(|| crate::services::preview::dummy_subscriber(&to, "Test Recipient"));
+        let ctx = Context::build(&sub, list_id, campaign_id, &list_fields, app_url);
+        let email = OutboundEmail {
+            from_name: from_name.clone().unwrap_or_default(),
+            from_email: from_email.clone(),
+            to_email: to.clone(),
+            to_name: None,
+            reply_to: reply_to.clone(),
+            subject: format!(
+                "{} {}",
+                prefix.trim(),
+                personalization::render(&t.subject, &ctx)
+            ),
+            html: personalization::render(&t.html, &ctx),
+            plain: personalization::render(&plain, &ctx),
+            attachments: files.clone(),
+        };
+        mailer.send(email).await.map_err(|e| {
+            tracing::warn!(error = %e, "test send failed");
+            AppError::BadRequest(format!("Sending failed: {e}"))
+        })?;
+    }
+    Ok(())
+}
+
+// ── Web version ─────────────────────────────────────────────────────────────
+
+/// Public "view in browser" page (`/w/:campaign/:subscriber`), personalised
+/// for the subscriber. Token-gated rather than actor-checked: the opaque
+/// tokens come from the email itself. Drafts and scheduled campaigns are
+/// never shown; a subscriber outside the campaign's brand (or token `0`)
+/// gets a generic rendering.
+pub async fn web_version(
+    db: &DatabaseConnection,
+    app_url: &str,
+    campaign_id: i32,
+    subscriber_id: i32,
+) -> AppResult<String> {
+    use crate::database::entities::lists;
+    let c = reload(db, campaign_id).await?;
+    if matches!(
+        status_of(&c),
+        CampaignStatus::Draft | CampaignStatus::Scheduled
+    ) {
+        return Err(AppError::not_found(format!("campaign {campaign_id}")));
+    }
+    let mut sub = None;
+    let mut list_fields = String::new();
+    if subscriber_id > 0
+        && let Some(s) = subscribers::Entity::find_by_id(subscriber_id)
+            .one(db)
+            .await?
+        && let Some(l) = lists::Entity::find_by_id(s.list.unwrap_or_default())
+            .one(db)
+            .await?
+        && l.app == c.app
+    {
+        list_fields = l.custom_fields.unwrap_or_default();
+        sub = Some(s);
+    }
+    let sub = sub.unwrap_or_else(|| crate::services::preview::dummy_subscriber("", ""));
+    let ctx = Context::build(&sub, sub.list.unwrap_or(0), c.id, &list_fields, app_url);
+    let html = c
+        .html_text
+        .filter(|h| !h.trim().is_empty())
+        .unwrap_or_else(|| "<p>No content.</p>".into());
+    Ok(personalization::render(&html, &ctx))
+}
+
+// ── CSV export ──────────────────────────────────────────────────────────────
+
+/// Every campaign of a brand (for the `/files/brands/{id}/campaigns.csv`
+/// export), newest first.
+pub async fn export_brand_csv<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    brand_id: i32,
+) -> AppResult<Vec<u8>> {
+    actor.require(Area::Campaigns)?;
+    authz::brand(db, actor, brand_id).await?;
+    let rows = campaigns::Entity::find()
+        .filter(Col::App.eq(brand_id))
+        .order_by_desc(Col::Id)
+        .all(db)
+        .await?;
+    let mut w = csv::Writer::from_writer(Vec::new());
+    let io = |e: csv::Error| AppError::Internal(e.to_string());
+    w.write_record([
+        "title",
+        "subject",
+        "status",
+        "sent_at",
+        "recipients",
+        "unique_opens",
+        "unique_clicks",
+    ])
+    .map_err(io)?;
+    for c in rows {
+        let s = crate::services::reports::quick_stats(db, &c).await?;
+        w.write_record([
+            c.title.clone().unwrap_or_default(),
+            c.subject.clone().unwrap_or_default(),
+            format!("{:?}", status_of(&c)).to_uppercase(),
+            sent_at(&c).map(|d| d.to_rfc3339()).unwrap_or_default(),
+            c.recipients.unwrap_or(0).to_string(),
+            s.unique_opens.to_string(),
+            s.unique_clicks.to_string(),
+        ])
+        .map_err(io)?;
+    }
+    w.into_inner()
+        .map_err(|e| AppError::Internal(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn camp() -> campaigns::Model {
+        campaigns::Model {
+            id: 1,
+            user_id: None,
+            app: Some(1),
+            from_name: None,
+            from_email: None,
+            reply_to: None,
+            title: None,
+            label: None,
+            subject: None,
+            plain_text: None,
+            html_text: None,
+            query_string: None,
+            sent: None,
+            to_send: None,
+            to_send_lists: None,
+            recipients: None,
+            opens: None,
+            errors: None,
+            wysiwyg: None,
+            timeout_check: None,
+            lists: None,
+            lists_excl: None,
+            segs: None,
+            segs_excl: None,
+            timezone: None,
+            send_date: None,
+            bounce_setup: None,
+            complaint_setup: None,
+            opens_tracking: None,
+            links_tracking: None,
+            quota_deducted: None,
+            web_version_lang: None,
+            campaign_stopped: None,
+            ignore_checks: None,
+            template_json: None,
+        }
+    }
+
+    #[test]
+    fn status_derivation() {
+        let mut c = camp();
+        assert_eq!(status_of(&c), CampaignStatus::Draft);
+        c.sent = Some(String::new());
+        c.send_date = Some("0".into());
+        assert_eq!(status_of(&c), CampaignStatus::Draft);
+        c.send_date = Some("1893456000".into());
+        c.timezone = Some("Europe/Paris".into());
+        assert_eq!(status_of(&c), CampaignStatus::Scheduled);
+        c.sent = Some("1893456000".into());
+        c.to_send = Some(10);
+        c.recipients = Some(3);
+        assert_eq!(status_of(&c), CampaignStatus::Sending);
+        c.recipients = Some(10);
+        assert_eq!(status_of(&c), CampaignStatus::Sent);
+        c.to_send = None;
+        c.recipients = None;
+        assert_eq!(status_of(&c), CampaignStatus::Sent);
+        c.campaign_stopped = Some(1);
+        assert_eq!(status_of(&c), CampaignStatus::Stopped);
+    }
+
+    #[test]
+    fn editable_only_before_sending() {
+        let mut c = camp();
+        assert!(ensure_editable(&c).is_ok());
+        c.send_date = Some("1893456000".into());
+        assert!(ensure_editable(&c).is_ok());
+        c.sent = Some("1893456000".into());
+        c.to_send = Some(5);
+        assert!(matches!(ensure_editable(&c), Err(AppError::Conflict(_))));
+        c.recipients = Some(5);
+        assert!(matches!(ensure_editable(&c), Err(AppError::Conflict(_))));
+    }
+
+    #[test]
+    fn status_condition_compiles_to_sql() {
+        use sea_orm::{DbBackend, QueryTrait};
+        for s in [
+            CampaignStatus::Draft,
+            CampaignStatus::Scheduled,
+            CampaignStatus::Sending,
+            CampaignStatus::Sent,
+            CampaignStatus::Stopped,
+        ] {
+            let sql = campaigns::Entity::find()
+                .filter(status_condition(s))
+                .build(DbBackend::Postgres)
+                .to_string();
+            assert!(sql.contains("WHERE"), "{s:?}: {sql}");
+        }
+        let sql = campaigns::Entity::find()
+            .filter(status_condition(CampaignStatus::Sending))
+            .build(DbBackend::Postgres)
+            .to_string();
+        let where_clause = sql.split(" WHERE ").nth(1).unwrap();
+        assert_eq!(
+            where_clause,
+            "(\"campaign_stopped\" IS NULL OR \"campaign_stopped\" <> 1) \
+             AND (\"sent\" IS NOT NULL AND \"sent\" <> '' AND \"sent\" <> '0') \
+             AND COALESCE(\"recipients\", 0) < COALESCE(\"to_send\", 0)"
+        );
+        let sql = campaigns::Entity::find()
+            .filter(status_condition(CampaignStatus::Draft))
+            .build(DbBackend::Postgres)
+            .to_string();
+        assert_eq!(
+            sql.split(" WHERE ").nth(1).unwrap(),
+            "(\"campaign_stopped\" IS NULL OR \"campaign_stopped\" <> 1) \
+             AND (\"sent\" IS NULL OR \"sent\" = '' OR \"sent\" = '0') \
+             AND (\"send_date\" IS NULL OR \"send_date\" = '' OR \"send_date\" = '0')"
+        );
+    }
+
+    #[test]
+    fn audience_roundtrip() {
+        let mut c = camp();
+        c.lists = Some("3,1,1,x,0".into());
+        c.segs_excl = Some("9".into());
+        let a = Audience::of(&c);
+        assert_eq!(a.lists, vec![1, 3]);
+        assert_eq!(a.excluded_segments, vec![9]);
+        assert!(a.has_targets());
+        assert_eq!(ids_csv(&a.lists).as_deref(), Some("1,3"));
+        assert_eq!(ids_csv(&[]), None);
+        let n = Audience {
+            lists: vec![2, 2, -1, 1],
+            ..Default::default()
+        }
+        .normalized();
+        assert_eq!(n.lists, vec![1, 2]);
+        // Legacy rows kept the audience only in `to_send_lists`.
+        let mut c = camp();
+        c.to_send_lists = Some("4".into());
+        assert_eq!(Audience::of(&c).lists, vec![4]);
+    }
+
+    #[test]
+    fn schedule_time_parsing() {
+        let paris: chrono_tz::Tz = "Europe/Paris".parse().unwrap();
+        let utc = chrono_tz::UTC;
+        assert_eq!(
+            parse_send_at("2026-12-24T09:00:00Z", paris)
+                .unwrap()
+                .to_rfc3339(),
+            "2026-12-24T09:00:00+00:00"
+        );
+        assert_eq!(
+            parse_send_at("2026-12-24T09:00:00+02:00", utc)
+                .unwrap()
+                .to_rfc3339(),
+            "2026-12-24T07:00:00+00:00"
+        );
+        // Naive local time in winter (UTC+1).
+        assert_eq!(
+            parse_send_at("2026-12-24T09:00", paris)
+                .unwrap()
+                .to_rfc3339(),
+            "2026-12-24T08:00:00+00:00"
+        );
+        assert_eq!(
+            parse_send_at("2026-07-01 09:00:30", paris)
+                .unwrap()
+                .to_rfc3339(),
+            "2026-07-01T07:00:30+00:00"
+        );
+        // DST gap: 2026-03-29 02:30 doesn't exist in Paris.
+        assert!(parse_send_at("2026-03-29T02:30", paris).is_err());
+        // DST overlap: earlier instant (UTC+2).
+        assert_eq!(
+            parse_send_at("2026-10-25T02:30", paris)
+                .unwrap()
+                .to_rfc3339(),
+            "2026-10-25T00:30:00+00:00"
+        );
+        assert!(parse_send_at("tomorrow", paris).is_err());
+        assert!(parse_timezone("Mars/Olympus").is_err());
+        assert_eq!(parse_timezone(" Asia/Tokyo ").unwrap().name(), "Asia/Tokyo");
+
+        let now = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+        assert!(validate_send_at(now + chrono::Duration::hours(1), now).is_ok());
+        assert!(validate_send_at(now - chrono::Duration::seconds(30), now).is_ok());
+        assert!(validate_send_at(now - chrono::Duration::hours(1), now).is_err());
+        assert!(validate_send_at(now + chrono::Duration::days(3000), now).is_err());
+    }
+
+    #[test]
+    fn email_validation() {
+        assert!(is_valid_email("a@b.co"));
+        assert!(is_valid_email(" first.last+tag@sub.example.com "));
+        assert!(!is_valid_email("nope"));
+        assert!(!is_valid_email("a@b"));
+        assert!(!is_valid_email("a b@c.com"));
+        assert!(!is_valid_email("@c.com"));
+        assert!(!is_valid_email("a@.com"));
+        assert!(
+            test_recipients(&["a@b.co, c@d.co".into(), "A@B.co".into()])
+                .unwrap()
+                .len()
+                == 2
+        );
+        assert!(test_recipients(&[]).is_err());
+        assert!(test_recipients(&["x".into()]).is_err());
+        let six: Vec<String> = (0..6).map(|i| format!("u{i}@x.io")).collect();
+        assert!(test_recipients(&six).is_err());
+    }
+
+    #[test]
+    fn link_extraction_and_classification() {
+        let html = r##"<a href="https://a.com/x?a=1&amp;b=2">A</a>
+            <a href='http://b.com'>B</a><a href="https://a.com/x?a=1&amp;b=2">dup</a>
+            <a href="[unsubscribe]">u</a><a href="#top">t</a><a href="#">bad</a>
+            <a href="">empty</a><a href="www.c.com">c</a><a href="mailto:x@y.z">m</a>"##;
+        let links = extract_links(html);
+        assert_eq!(links[0], "https://a.com/x?a=1&b=2");
+        assert_eq!(links.len(), 8);
+        let broken = check_broken_links(html);
+        assert_eq!(
+            broken,
+            vec!["#".to_string(), "".to_string(), "www.c.com".to_string()]
+        );
+        assert_eq!(classify_status(200), LinkState::Ok);
+        assert_eq!(classify_status(301), LinkState::Ok);
+        assert_eq!(classify_status(404), LinkState::Broken);
+        assert_eq!(classify_status(500), LinkState::Broken);
+    }
+
+    #[test]
+    fn read_upload_and_mjml() {
+        let a = Actor::system();
+        assert_eq!(
+            read_html_upload(&a, "\u{feff}<p>x</p>".as_bytes()).unwrap(),
+            "<p>x</p>"
+        );
+        assert!(read_html_upload(&a, b"").is_err());
+        assert!(read_html_upload(&a, &[0xff, 0xfe, 0x00]).is_err());
+        let html = compile_mjml(
+            &a,
+            "<mjml><mj-body><mj-section><mj-column><mj-text>Hi</mj-text></mj-column></mj-section></mj-body></mjml>",
+        )
+        .unwrap();
+        assert!(html.contains("Hi"));
+        assert!(compile_mjml(&a, "<mjml><mj-body><mj-nope>").is_err());
+    }
 }

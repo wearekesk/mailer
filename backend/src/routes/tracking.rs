@@ -12,11 +12,9 @@ use poem::{
     http::StatusCode,
     web::{Data, Path},
 };
-use sea_orm::EntityTrait;
 
 use crate::AppState;
-use crate::database::entities::campaigns;
-use crate::services::tracking;
+use crate::services::{campaigns, tracking};
 use crate::utils::opaque_id::{Campaign, Link, OpaqueId, Subscriber};
 
 /// 1×1 transparent GIF returned for open-pixel requests.
@@ -91,31 +89,40 @@ pub async fn open_pixel(
         .body(PIXEL_GIF.to_vec())
 }
 
-/// `GET /w/:campaign/:subscriber` — "view in browser" web version of a campaign.
+/// `GET /w/:campaign/:subscriber` — "view in browser" web version of a
+/// campaign, personalised for the subscriber. Served with a sandbox CSP so
+/// campaign HTML cannot run scripts on the app origin.
 #[handler]
 pub async fn web_version(
-    Path((campaign_token, _subscriber_token)): Path<(OpaqueId<Campaign>, OpaqueId<Subscriber>)>,
+    Path((campaign_token, subscriber_token)): Path<(OpaqueId<Campaign>, OpaqueId<Subscriber>)>,
     Data(state): Data<&AppState>,
 ) -> Response {
-    let campaign = match campaigns::Entity::find_by_id(campaign_token.raw())
-        .one(&state.db)
-        .await
+    match campaigns::web_version(
+        &state.db,
+        &state.config.app_url,
+        campaign_token.raw(),
+        subscriber_token.raw(),
+    )
+    .await
     {
-        Ok(Some(c)) => c,
-        _ => {
-            return Response::builder()
+        Ok(body) => Response::builder()
+            .status(StatusCode::OK)
+            .header("Content-Type", "text/html; charset=utf-8")
+            .header(
+                "Content-Security-Policy",
+                crate::routes::files::sending::SANDBOX_CSP,
+            )
+            .header("X-Content-Type-Options", "nosniff")
+            .header("X-Robots-Tag", "none")
+            .body(body),
+        Err(e) => {
+            if !matches!(e, crate::utils::errors::AppError::NotFound(_)) {
+                tracing::warn!(error = %e, "web version failed");
+            }
+            Response::builder()
                 .status(StatusCode::NOT_FOUND)
                 .header("Content-Type", "text/html; charset=utf-8")
-                .body("<h2>Campaign not found</h2>");
+                .body("<h2>Campaign not found</h2>")
         }
-    };
-
-    let body = campaign
-        .html_text
-        .unwrap_or_else(|| "<p>No content.</p>".into());
-    Response::builder()
-        .status(StatusCode::OK)
-        .header("Content-Type", "text/html; charset=utf-8")
-        .header("X-Robots-Tag", "none")
-        .body(body)
+    }
 }

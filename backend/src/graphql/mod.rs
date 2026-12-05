@@ -25,8 +25,11 @@ pub mod segments;
 pub mod subscribers;
 pub mod templates;
 
+pub mod campaigns;
+pub mod reports;
+
 use async_graphql::{
-    EmptySubscription, ErrorExtensionValues, MergedObject, Schema, ServerError, Value,
+    ErrorExtensionValues, MergedObject, MergedSubscription, Schema, ServerError, Value,
     http::GraphiQLSource,
 };
 use poem::{
@@ -51,6 +54,8 @@ pub struct Query(
     subscribers::SubscribersQuery,
     segments::SegmentsQuery,
     public::PublicQuery,
+    campaigns::CampaignsQuery,
+    autoresponders::AutorespondersQuery,
 );
 
 #[derive(MergedObject, Default)]
@@ -64,17 +69,26 @@ pub struct Mutation(
     subscribers::SubscribersMutation,
     segments::SegmentsMutation,
     public::PublicMutation,
+    campaigns::CampaignsMutation,
+    autoresponders::AutorespondersMutation,
 );
 
-pub type AppSchema = Schema<Query, Mutation, EmptySubscription>;
+#[derive(MergedSubscription, Default)]
+pub struct Subscription(campaigns::CampaignsSubscription);
+
+pub type AppSchema = Schema<Query, Mutation, Subscription>;
 
 /// Build the schema. `state` is attached as schema data.
 pub fn build_schema(state: Option<AppState>) -> AppSchema {
-    let mut b = Schema::build(Query::default(), Mutation::default(), EmptySubscription)
-        .limit_depth(16)
-        .limit_complexity(5_000)
-        .limit_recursive_depth(32)
-        .limit_directives(16);
+    let mut b = Schema::build(
+        Query::default(),
+        Mutation::default(),
+        Subscription::default(),
+    )
+    .limit_depth(16)
+    .limit_complexity(5_000)
+    .limit_recursive_depth(32)
+    .limit_directives(16);
     if let Some(state) = state {
         b = b.data(state);
     }
@@ -232,4 +246,82 @@ fn error_response(status: StatusCode, e: &AppError) -> Response {
         .status(status)
         .content_type("application/json")
         .body(body.to_string())
+}
+
+/// `GET /graphql/ws` — GraphQL subscriptions over WebSocket
+/// (`graphql-transport-ws` / `graphql-ws`).
+///
+/// Authentication: the session cookie (the `Origin` must then be one of
+/// [`allowed_origins`] — browsers always send it on WebSocket upgrades, and
+/// cookies would otherwise allow cross-site WebSocket hijacking), an
+/// `X-Api-Key`/`Bearer` header, or `connection_init` payload `{ "apiKey" }`.
+#[handler]
+pub async fn graphql_ws(
+    req: &Request,
+    protocol: async_graphql_poem::GraphQLProtocol,
+    websocket: poem::web::websocket::WebSocket,
+    schema: Data<&AppSchema>,
+    state: Data<&AppState>,
+) -> Response {
+    use crate::auth::request::{Credential, credential, user_by_api_key};
+    use crate::auth::{Actor, ActorKind};
+
+    let headers = req.headers();
+    if matches!(credential(headers), Credential::Session(_)) {
+        let origin = headers
+            .get(header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+            .map(|o| o.trim_end_matches('/').to_string());
+        let ok = origin.is_some_and(|o| {
+            allowed_origins(&state)
+                .iter()
+                .any(|a| a.trim_end_matches('/').eq_ignore_ascii_case(&o))
+        });
+        if !ok {
+            return error_response(StatusCode::FORBIDDEN, &AppError::Forbidden);
+        }
+    }
+    let actor = match resolve_actor(&state.db, headers).await {
+        Ok(a) => a,
+        Err(e @ AppError::Unauthorized) => return error_response(StatusCode::UNAUTHORIZED, &e),
+        Err(e) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    };
+    let base = RequestCtx {
+        actor,
+        client: ClientInfo {
+            ip: client_ip(req),
+            user_agent: headers
+                .get(header::USER_AGENT)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string),
+        },
+        session_token: None,
+        pre_2fa_token: None,
+        secure_cookies: state.config.app_url.starts_with("https://"),
+    };
+    let schema = schema.clone();
+    let db = state.db.clone();
+    websocket
+        .protocols(async_graphql::http::ALL_WEBSOCKET_PROTOCOLS)
+        .on_upgrade(move |stream| {
+            async_graphql_poem::GraphQLWebSocket::new(stream, schema, protocol)
+                .on_connection_init(move |payload: serde_json::Value| async move {
+                    let mut ctx = base;
+                    if let Some(key) = payload.get("apiKey").and_then(|v| v.as_str()) {
+                        let user = user_by_api_key(&db, key)
+                            .await
+                            .map_err(|_| async_graphql::Error::new("Internal server error"))?
+                            .ok_or_else(|| async_graphql::Error::new("Invalid API key"))?;
+                        let actor = Actor::from_user(&db, &user, ActorKind::ApiKey)
+                            .await
+                            .map_err(|_| async_graphql::Error::new("Invalid API key"))?;
+                        ctx.actor = Some(actor);
+                    }
+                    let mut data = async_graphql::Data::default();
+                    data.insert(ctx);
+                    Ok(data)
+                })
+                .serve()
+        })
+        .into_response()
 }
