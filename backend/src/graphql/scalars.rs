@@ -41,3 +41,5 @@ opaque_scalar!(AresEmail, "AresEmailId", "autoresponder email");
 opaque_scalar!(Suppression, "SuppressionId", "suppression entry");
 opaque_scalar!(BlockedDomain, "BlockedDomainId", "blocked domain");
 opaque_scalar!(User, "UserId", "user");
+opaque_scalar!(ImportJob, "ImportJobId", "import job");
+opaque_scalar!(MediaAsset, "MediaAssetId", "media asset");

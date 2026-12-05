@@ -85,6 +85,14 @@ define_tag!(
     /// Tag for `login` rows (users / sub-users).
     User => "user"
 );
+define_tag!(
+    /// Tag for in-memory CSV import jobs.
+    ImportJob => "import_job"
+);
+define_tag!(
+    /// Tag for `media_assets` rows.
+    MediaAsset => "media_asset"
+);
 
 /// Opaque public identifier for a resource of type `Tag`.
 #[derive(Default)]

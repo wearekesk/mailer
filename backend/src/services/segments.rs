@@ -1,106 +1,514 @@
-//! Segments service for filtering subscribers dynamically by conditions.
+//! Segments: saved subscriber filters on a list, built from conditions.
 //!
 //! Conditions live in `seg_cons` (one row per condition) and are composed by
-//! `group_id` / `operator`:
-//!
-//! - all conditions inside one `group_id` are AND-ed
-//! - groups are OR-ed together
+//! `group_id`: all conditions inside one group are AND-ed, groups are OR-ed.
 //!
 //! Built-in subscriber columns (`email`, `name`, `country`, `ip`, `referrer`,
 //! `gdpr`, `timestamp`, `join_date`, `last_campaign`, `last_ares`,
-//! `added_via`) are translated into a real SQL WHERE clause. Custom fields
-//! are evaluated in-memory after the SQL fetch by decoding the packed
-//! `subscribers.custom_fields` blob using the list's field schema.
+//! `added_via`) are translated into a typed SQL WHERE clause. Custom fields
+//! are evaluated in memory after the SQL fetch.
+//!
+//! Authorized operations take the calling [`Actor`] ([`Area::Lists`]); the
+//! matcher ([`get_matching_subscriber_ids`]) is also used by the scheduler.
 
 use std::collections::BTreeMap;
 
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, DatabaseConnection, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait,
+    DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 
-use crate::database::entities::{lists as lists_entity, seg, seg_cons, subscribers};
-use crate::services::lists::{CustomFieldType, parse_custom_fields};
-use crate::utils::errors::AppResult;
+use crate::auth::{Actor, Area};
+use crate::database::entities::{
+    lists as lists_entity, seg, seg_cons, subscribers, subscribers_seg,
+};
+use crate::services::authz;
+use crate::services::lists::{CustomField, CustomFieldType, custom_fields_of, parse_custom_fields};
+use crate::services::pagination::{self, Page, PageRequest};
+use crate::utils::errors::{AppError, AppResult};
 
-#[derive(Debug, Clone, Default)]
-pub struct SegmentInput {
-    pub name: String,
-    pub list_id: i32,
+// ── Comparisons & fields ────────────────────────────────────────────────────
+
+/// Condition operators (stored in `seg_cons.comparison` as snake_case).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Comparison {
+    Is,
+    IsNot,
+    Contains,
+    NotContains,
+    StartsWith,
+    EndsWith,
+    IsEmpty,
+    IsNotEmpty,
+    GreaterThan,
+    LessThan,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct ConditionInput {
-    pub group_id: i32,
-    pub operator: String, // "AND" | "OR"
+impl Comparison {
+    pub fn as_db(self) -> &'static str {
+        match self {
+            Self::Is => "is",
+            Self::IsNot => "is_not",
+            Self::Contains => "contains",
+            Self::NotContains => "not_contains",
+            Self::StartsWith => "starts_with",
+            Self::EndsWith => "ends_with",
+            Self::IsEmpty => "is_empty",
+            Self::IsNotEmpty => "is_not_empty",
+            Self::GreaterThan => "greater_than",
+            Self::LessThan => "less_than",
+        }
+    }
+
+    /// Parse stored values, including legacy spellings.
+    pub fn from_db(v: &str) -> Option<Self> {
+        Some(match v.trim() {
+            "is" | "equals" | "=" => Self::Is,
+            "is_not" | "not_equals" | "!=" => Self::IsNot,
+            "contains" => Self::Contains,
+            "not_contains" => Self::NotContains,
+            "starts_with" => Self::StartsWith,
+            "ends_with" => Self::EndsWith,
+            "is_empty" => Self::IsEmpty,
+            "is_not_empty" => Self::IsNotEmpty,
+            "greater_than" | ">" => Self::GreaterThan,
+            "less_than" | "<" => Self::LessThan,
+            _ => return None,
+        })
+    }
+
+    fn needs_value(self) -> bool {
+        !matches!(self, Self::IsEmpty | Self::IsNotEmpty)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldKind {
+    Text,
+    Number,
+    Date,
+}
+
+/// A field a condition may target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SegmentField {
+    pub key: String,
+    pub label: String,
+    pub kind: FieldKind,
+    pub custom: bool,
+}
+
+const BUILTIN_FIELDS: &[(&str, &str, FieldKind)] = &[
+    ("email", "Email", FieldKind::Text),
+    ("name", "Name", FieldKind::Text),
+    ("country", "Country", FieldKind::Text),
+    ("ip", "IP address", FieldKind::Text),
+    ("referrer", "Referrer", FieldKind::Text),
+    ("gdpr", "GDPR consent (0/1)", FieldKind::Number),
+    ("timestamp", "Last activity", FieldKind::Date),
+    ("join_date", "Join date", FieldKind::Date),
+    ("last_campaign", "Last campaign", FieldKind::Number),
+    ("last_ares", "Last autoresponder", FieldKind::Number),
+    ("added_via", "Added via", FieldKind::Number),
+];
+
+/// Built-in columns plus the list's custom fields.
+pub fn available_fields(custom: &[CustomField]) -> Vec<SegmentField> {
+    let mut v: Vec<SegmentField> = BUILTIN_FIELDS
+        .iter()
+        .map(|(k, l, kind)| SegmentField {
+            key: (*k).into(),
+            label: (*l).into(),
+            kind: *kind,
+            custom: false,
+        })
+        .collect();
+    v.extend(custom.iter().map(|f| SegmentField {
+        key: f.name.clone(),
+        label: f.name.clone(),
+        kind: match f.kind {
+            CustomFieldType::Date => FieldKind::Date,
+            CustomFieldType::Text => FieldKind::Text,
+        },
+        custom: true,
+    }));
+    v
+}
+
+/// One condition of a segment update (`group` = OR-group index).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConditionSpec {
+    pub group: i32,
     pub field: String,
-    pub comparison: String,
-    pub val: String,
+    pub comparison: Comparison,
+    pub value: Option<String>,
 }
 
-// ── CRUD ────────────────────────────────────────────────────────────────────
+/// Validate a condition against the available fields; returns the stored
+/// field key and value.
+pub fn validate_condition(
+    fields: &[SegmentField],
+    c: &ConditionSpec,
+) -> AppResult<(String, String)> {
+    let f = fields
+        .iter()
+        .find(|f| f.key.eq_ignore_ascii_case(c.field.trim()))
+        .ok_or_else(|| AppError::validation("groups", format!("Unknown field {}", c.field)))?;
+    let value = c.value.clone().unwrap_or_default().trim().to_string();
+    if c.comparison.needs_value() && value.is_empty() {
+        return Err(AppError::validation(
+            "groups",
+            format!("A value is required for {}", f.label),
+        ));
+    }
+    let textual = matches!(
+        c.comparison,
+        Comparison::Contains
+            | Comparison::NotContains
+            | Comparison::StartsWith
+            | Comparison::EndsWith
+    );
+    let ordering = matches!(c.comparison, Comparison::GreaterThan | Comparison::LessThan);
+    if !f.custom && f.kind != FieldKind::Text && textual {
+        return Err(AppError::validation(
+            "groups",
+            format!("{} can't be compared as text", f.label),
+        ));
+    }
+    if !f.custom && f.kind == FieldKind::Text && ordering {
+        return Err(AppError::validation(
+            "groups",
+            format!("{} can't be compared as a number", f.label),
+        ));
+    }
+    if c.comparison.needs_value() && !textual {
+        match f.kind {
+            FieldKind::Number if value.parse::<i64>().is_err() => {
+                return Err(AppError::validation(
+                    "groups",
+                    format!("{} needs a number", f.label),
+                ));
+            }
+            FieldKind::Date if parse_number_or_date(&value).is_none() => {
+                return Err(AppError::validation(
+                    "groups",
+                    format!("{} needs a date (YYYY-MM-DD)", f.label),
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok((f.key.clone(), value))
+}
 
-pub async fn list_for_brand(db: &DatabaseConnection, brand_id: i32) -> AppResult<Vec<seg::Model>> {
-    Ok(seg::Entity::find()
+/// Integers as-is; `YYYY-MM-DD` dates as the Unix timestamp of midnight UTC.
+fn parse_number_or_date(v: &str) -> Option<i64> {
+    let v = v.trim();
+    v.parse::<i64>().ok().or_else(|| {
+        chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d")
+            .ok()?
+            .and_hms_opt(0, 0, 0)
+            .map(|d| d.and_utc().timestamp())
+    })
+}
+
+// ── Authorized operations ───────────────────────────────────────────────────
+
+pub async fn list_for_brand<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    brand_id: i32,
+    page: PageRequest,
+) -> AppResult<Page<seg::Model>> {
+    actor.require(Area::Lists)?;
+    authz::brand(db, actor, brand_id).await?;
+    let select = seg::Entity::find()
         .filter(seg::Column::App.eq(brand_id))
-        .order_by_asc(seg::Column::Id)
-        .all(db)
-        .await?)
+        .order_by_asc(seg::Column::Id);
+    pagination::fetch(db, select, page).await
 }
 
-/// Every segment attached to a single list.
-pub async fn list_for_list(db: &DatabaseConnection, list_id: i32) -> AppResult<Vec<seg::Model>> {
-    Ok(seg::Entity::find()
+pub async fn list_for_list<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    list_id: i32,
+    page: PageRequest,
+) -> AppResult<Page<seg::Model>> {
+    actor.require(Area::Lists)?;
+    authz::list(db, actor, list_id).await?;
+    let select = seg::Entity::find()
         .filter(seg::Column::List.eq(list_id))
-        .order_by_asc(seg::Column::Id)
-        .all(db)
-        .await?)
+        .order_by_asc(seg::Column::Id);
+    pagination::fetch(db, select, page).await
 }
+
+pub async fn get<C: ConnectionTrait>(db: &C, actor: &Actor, id: i32) -> AppResult<seg::Model> {
+    actor.require(Area::Lists)?;
+    authz::segment(db, actor, id).await
+}
+
+fn validate_name(name: &str) -> AppResult<String> {
+    let n = name.trim();
+    if n.is_empty() {
+        return Err(AppError::validation("name", "Segment name is required"));
+    }
+    if n.len() > 200 {
+        return Err(AppError::validation("name", "Segment name is too long"));
+    }
+    Ok(n.to_string())
+}
+
+fn now_str() -> String {
+    chrono::Utc::now().timestamp().to_string()
+}
+
+/// Create an empty segment on a list.
+pub async fn create<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    list_id: i32,
+    name: &str,
+) -> AppResult<seg::Model> {
+    actor.require(Area::Lists)?;
+    let list = authz::list(db, actor, list_id).await?;
+    Ok(seg::ActiveModel {
+        name: Set(Some(validate_name(name)?)),
+        app: Set(list.app),
+        list: Set(Some(list_id)),
+        last_updated: Set(Some(now_str())),
+        ..Default::default()
+    }
+    .insert(db)
+    .await?)
+}
+
+async fn segment_list<C: ConnectionTrait>(
+    db: &C,
+    s: &seg::Model,
+) -> AppResult<Option<lists_entity::Model>> {
+    match s.list {
+        Some(id) => Ok(lists_entity::Entity::find_by_id(id).one(db).await?),
+        None => Ok(None),
+    }
+}
+
+/// Fields usable in conditions of segment `s`.
+pub async fn fields_for<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    s: &seg::Model,
+) -> AppResult<Vec<SegmentField>> {
+    actor.require(Area::Lists)?;
+    let custom = segment_list(db, s)
+        .await?
+        .map(|l| custom_fields_of(&l))
+        .unwrap_or_default();
+    Ok(available_fields(&custom))
+}
+
+/// Rename the segment and replace all of its conditions atomically.
+pub async fn update(
+    db: &DatabaseConnection,
+    actor: &Actor,
+    id: i32,
+    name: &str,
+    conditions: Vec<ConditionSpec>,
+) -> AppResult<seg::Model> {
+    actor.require(Area::Lists)?;
+    let s = authz::segment(db, actor, id).await?;
+    let name = validate_name(name)?;
+    let fields = fields_for(db, actor, &s).await?;
+    if conditions.len() > 200 {
+        return Err(AppError::validation("groups", "Too many conditions"));
+    }
+    let mut rows = Vec::with_capacity(conditions.len());
+    for c in &conditions {
+        let (field, value) = validate_condition(&fields, c)?;
+        rows.push(seg_cons::ActiveModel {
+            seg_id: Set(Some(id)),
+            group_id: Set(Some(c.group)),
+            operator: Set(Some("AND".into())),
+            field: Set(Some(field)),
+            comparison: Set(Some(c.comparison.as_db().into())),
+            val: Set(Some(value)),
+            ..Default::default()
+        });
+    }
+    let txn = db.begin().await?;
+    seg_cons::Entity::delete_many()
+        .filter(seg_cons::Column::SegId.eq(id))
+        .exec(&txn)
+        .await?;
+    if !rows.is_empty() {
+        seg_cons::Entity::insert_many(rows).exec(&txn).await?;
+    }
+    let mut a: seg::ActiveModel = s.into();
+    a.name = Set(Some(name));
+    a.last_updated = Set(Some(now_str()));
+    let updated = a.update(&txn).await?;
+    txn.commit().await?;
+    Ok(updated)
+}
+
+/// Append one condition (MCP).
+pub async fn add_condition<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    segment_id: i32,
+    spec: ConditionSpec,
+) -> AppResult<seg_cons::Model> {
+    actor.require(Area::Lists)?;
+    let s = authz::segment(db, actor, segment_id).await?;
+    let fields = fields_for(db, actor, &s).await?;
+    let (field, value) = validate_condition(&fields, &spec)?;
+    let row = seg_cons::ActiveModel {
+        seg_id: Set(Some(segment_id)),
+        group_id: Set(Some(spec.group)),
+        operator: Set(Some("AND".into())),
+        field: Set(Some(field)),
+        comparison: Set(Some(spec.comparison.as_db().into())),
+        val: Set(Some(value)),
+        ..Default::default()
+    }
+    .insert(db)
+    .await?;
+    touch(db, segment_id).await?;
+    Ok(row)
+}
+
+/// Remove one condition (MCP).
+pub async fn delete_condition<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    condition_id: i32,
+) -> AppResult<()> {
+    actor.require(Area::Lists)?;
+    let (c, s) = authz::segment_condition(db, actor, condition_id).await?;
+    seg_cons::Entity::delete_by_id(c.id).exec(db).await?;
+    touch(db, s.id).await
+}
+
+async fn touch<C: ConnectionTrait>(db: &C, segment_id: i32) -> AppResult<()> {
+    seg::Entity::update_many()
+        .col_expr(seg::Column::LastUpdated, Expr::value(now_str()))
+        .filter(seg::Column::Id.eq(segment_id))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+pub async fn conditions<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    segment_id: i32,
+    page: PageRequest,
+) -> AppResult<Page<seg_cons::Model>> {
+    actor.require(Area::Lists)?;
+    authz::segment(db, actor, segment_id).await?;
+    let select = seg_cons::Entity::find()
+        .filter(seg_cons::Column::SegId.eq(segment_id))
+        .order_by_asc(seg_cons::Column::GroupId)
+        .order_by_asc(seg_cons::Column::Id);
+    pagination::fetch(db, select, page).await
+}
+
+/// Delete a segment with its conditions and cached members.
+pub async fn delete(db: &DatabaseConnection, actor: &Actor, id: i32) -> AppResult<()> {
+    actor.require(Area::Lists)?;
+    authz::segment(db, actor, id).await?;
+    let txn = db.begin().await?;
+    seg_cons::Entity::delete_many()
+        .filter(seg_cons::Column::SegId.eq(id))
+        .exec(&txn)
+        .await?;
+    subscribers_seg::Entity::delete_many()
+        .filter(subscribers_seg::Column::SegId.eq(id))
+        .exec(&txn)
+        .await?;
+    seg::Entity::delete_by_id(id).exec(&txn).await?;
+    txn.commit().await?;
+    Ok(())
+}
+
+/// Live count of matching subscribers.
+pub async fn subscriber_count(
+    db: &DatabaseConnection,
+    actor: &Actor,
+    s: &seg::Model,
+) -> AppResult<i64> {
+    actor.require(Area::Lists)?;
+    let Some(list_id) = s.list else { return Ok(0) };
+    Ok(get_matching_subscriber_ids(db, s.id, list_id).await?.len() as i64)
+}
+
+/// Matching subscribers of a segment (paginated).
+pub async fn members(
+    db: &DatabaseConnection,
+    actor: &Actor,
+    segment_id: i32,
+    page: PageRequest,
+) -> AppResult<Page<subscribers::Model>> {
+    let s = get(db, actor, segment_id).await?;
+    let Some(list_id) = s.list else {
+        return Ok(Page::from_vec(Vec::new(), page));
+    };
+    let ids = get_matching_subscriber_ids(db, s.id, list_id).await?;
+    let total = ids.len() as u64;
+    let window: Vec<i32> = ids
+        .into_iter()
+        .skip(page.offset as usize)
+        .take(page.limit as usize)
+        .collect();
+    let items = if window.is_empty() {
+        Vec::new()
+    } else {
+        subscribers::Entity::find()
+            .filter(subscribers::Column::Id.is_in(window))
+            .order_by_asc(subscribers::Column::Id)
+            .all(db)
+            .await?
+    };
+    Ok(Page {
+        items,
+        total,
+        offset: page.offset,
+    })
+}
+
+/// Every matching subscriber of a segment as CSV.
+pub async fn export_members_csv(
+    db: &DatabaseConnection,
+    actor: &Actor,
+    segment_id: i32,
+) -> AppResult<(seg::Model, Vec<u8>)> {
+    let s = get(db, actor, segment_id).await?;
+    let Some(list) = segment_list(db, &s).await? else {
+        return Ok((s, crate::services::subscribers::rows_to_csv(&[], &[])?));
+    };
+    let ids = get_matching_subscriber_ids(db, s.id, list.id).await?;
+    let mut rows = Vec::with_capacity(ids.len());
+    for chunk in ids.chunks(5_000) {
+        rows.extend(
+            subscribers::Entity::find()
+                .filter(subscribers::Column::Id.is_in(chunk.iter().copied()))
+                .order_by_asc(subscribers::Column::Id)
+                .all(db)
+                .await?,
+        );
+    }
+    let csv = crate::services::subscribers::rows_to_csv(&rows, &custom_fields_of(&list))?;
+    Ok((s, csv))
+}
+
+// ── Unauthorized helpers (scheduler / campaigns) ────────────────────────────
 
 pub async fn find(db: &DatabaseConnection, id: i32) -> AppResult<Option<seg::Model>> {
     Ok(seg::Entity::find_by_id(id).one(db).await?)
 }
 
-pub async fn create(db: &DatabaseConnection, brand_id: i32, input: SegmentInput) -> AppResult<i32> {
-    let active = seg::ActiveModel {
-        name: Set(Some(input.name)),
-        app: Set(Some(brand_id)),
-        list: Set(Some(input.list_id)),
-        last_updated: Set(Some(chrono::Utc::now().timestamp().to_string())),
-        ..Default::default()
-    };
-    Ok(active.insert(db).await?.id)
-}
-
-pub async fn delete(db: &DatabaseConnection, id: i32) -> AppResult<()> {
-    seg_cons::Entity::delete_many()
-        .filter(seg_cons::Column::SegId.eq(id))
-        .exec(db)
-        .await?;
-    seg::Entity::delete_by_id(id).exec(db).await?;
-    Ok(())
-}
-
-pub async fn add_condition(
-    db: &DatabaseConnection,
-    seg_id: i32,
-    input: ConditionInput,
-) -> AppResult<i32> {
-    let active = seg_cons::ActiveModel {
-        seg_id: Set(Some(seg_id)),
-        group_id: Set(Some(input.group_id)),
-        operator: Set(Some(input.operator)),
-        field: Set(Some(input.field)),
-        comparison: Set(Some(input.comparison)),
-        val: Set(Some(input.val)),
-        ..Default::default()
-    };
-    Ok(active.insert(db).await?.id)
-}
-
-pub async fn list_conditions(
-    db: &DatabaseConnection,
+pub async fn list_conditions<C: ConnectionTrait>(
+    db: &C,
     seg_id: i32,
 ) -> AppResult<Vec<seg_cons::Model>> {
     Ok(seg_cons::Entity::find()
@@ -108,11 +516,6 @@ pub async fn list_conditions(
         .order_by_asc(seg_cons::Column::Id)
         .all(db)
         .await?)
-}
-
-pub async fn delete_condition(db: &DatabaseConnection, id: i32) -> AppResult<()> {
-    seg_cons::Entity::delete_by_id(id).exec(db).await?;
-    Ok(())
 }
 
 // ── Matching ────────────────────────────────────────────────────────────────
@@ -268,7 +671,7 @@ fn builtin_condition(c: &seg_cons::Model) -> Option<Expr> {
     let raw = c.val.as_deref().unwrap_or("");
     let (column, kind) = builtin_column(&field)?;
     let col = Expr::col((subscribers::Entity, column));
-    let num = || raw.trim().parse::<i64>().ok();
+    let num = || parse_number_or_date(raw);
 
     Some(match (comparison, kind) {
         ("is" | "equals" | "=", ColKind::Text) => col.eq(raw),
@@ -306,15 +709,34 @@ fn like_pattern(val: &str, leading: bool, trailing: bool) -> String {
 fn text_compare(actual: &str, comparison: &str, target: &str) -> bool {
     let a = actual.to_ascii_lowercase();
     let t = target.to_ascii_lowercase();
+    // Date custom fields are stored as epochs but compared against ISO dates.
+    let same = || match (parse_number_or_date(actual), parse_number_or_date(target)) {
+        (Some(x), Some(y)) => x == y,
+        _ => a == t,
+    };
     match comparison {
-        "is" | "equals" | "=" => a == t,
-        "is_not" | "not_equals" | "!=" => a != t,
+        "is" | "equals" | "=" => same(),
+        "is_not" | "not_equals" | "!=" => !same(),
         "contains" => a.contains(&t),
         "not_contains" => !a.contains(&t),
         "starts_with" => a.starts_with(&t),
         "ends_with" => a.ends_with(&t),
         "is_empty" => actual.is_empty(),
         "is_not_empty" => !actual.is_empty(),
+        "greater_than" | ">" | "less_than" | "<" => {
+            if actual.is_empty() {
+                return false;
+            }
+            let ord = match (parse_number_or_date(actual), parse_number_or_date(target)) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                _ => a.cmp(&t),
+            };
+            if matches!(comparison, "greater_than" | ">") {
+                ord.is_gt()
+            } else {
+                ord.is_lt()
+            }
+        }
         _ => false,
     }
 }
@@ -360,6 +782,88 @@ mod tests {
     #[test]
     fn text_compare_unknown_operator_is_false() {
         assert!(!text_compare("foo", "wat", "foo"));
+    }
+
+    #[test]
+    fn text_compare_dates_and_ordering() {
+        // 2000-01-02 stored as an epoch.
+        assert!(text_compare("946771200", "is", "2000-01-02"));
+        assert!(text_compare("946771200", "greater_than", "2000-01-01"));
+        assert!(text_compare("5", "less_than", "10"));
+        assert!(!text_compare("", "greater_than", "1"));
+    }
+
+    #[test]
+    fn comparison_round_trip() {
+        for c in [
+            Comparison::Is,
+            Comparison::IsNot,
+            Comparison::Contains,
+            Comparison::NotContains,
+            Comparison::StartsWith,
+            Comparison::EndsWith,
+            Comparison::IsEmpty,
+            Comparison::IsNotEmpty,
+            Comparison::GreaterThan,
+            Comparison::LessThan,
+        ] {
+            assert_eq!(Comparison::from_db(c.as_db()), Some(c));
+        }
+        assert_eq!(Comparison::from_db(">"), Some(Comparison::GreaterThan));
+        assert_eq!(Comparison::from_db("wat"), None);
+    }
+
+    fn spec(field: &str, comparison: Comparison, value: Option<&str>) -> ConditionSpec {
+        ConditionSpec {
+            group: 0,
+            field: field.into(),
+            comparison,
+            value: value.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn condition_validation() {
+        let fields = available_fields(&parse_custom_fields("Plan:Text%s%Renewal:Date"));
+        assert!(
+            validate_condition(&fields, &spec("EMAIL", Comparison::Contains, Some("x"))).is_ok()
+        );
+        assert_eq!(
+            validate_condition(&fields, &spec("plan", Comparison::Is, Some("pro")))
+                .unwrap()
+                .0,
+            "Plan"
+        );
+        assert!(validate_condition(&fields, &spec("nope", Comparison::Is, Some("x"))).is_err());
+        assert!(validate_condition(&fields, &spec("email", Comparison::Is, None)).is_err());
+        assert!(validate_condition(&fields, &spec("email", Comparison::IsEmpty, None)).is_ok());
+        assert!(
+            validate_condition(&fields, &spec("gdpr", Comparison::Contains, Some("1"))).is_err()
+        );
+        assert!(
+            validate_condition(&fields, &spec("name", Comparison::GreaterThan, Some("1"))).is_err()
+        );
+        assert!(validate_condition(&fields, &spec("gdpr", Comparison::Is, Some("yes"))).is_err());
+        assert!(
+            validate_condition(
+                &fields,
+                &spec("join_date", Comparison::GreaterThan, Some("2024-01-01"))
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_condition(
+                &fields,
+                &spec("Renewal", Comparison::LessThan, Some("soon"))
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn date_values_bind_as_epochs() {
+        let s = sql("join_date", "greater_than", "2000-01-02").unwrap();
+        assert!(s.contains("> 946771200"), "{s}");
     }
 
     fn cond(field: &str, comparison: &str, val: &str) -> seg_cons::Model {

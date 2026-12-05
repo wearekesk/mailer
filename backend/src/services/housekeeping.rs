@@ -1,269 +1,378 @@
-//! Housekeeping operations — bulk subscriber deletions, cleanup, and deduplication.
+//! Housekeeping: bulk list clean-ups (purges, de-duplication) and
+//! cross-list conflict detection.
+//!
+//! Public operations take the calling [`Actor`] ([`Area::Lists`]) and run
+//! each clean-up in a transaction.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{
+    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, TransactionTrait,
+};
 
-use crate::database::entities::{campaigns, links, lists, subscribers};
-use crate::utils::errors::AppResult;
+use crate::auth::{Actor, Area};
+use crate::database::entities::{campaigns, links, lists, subscribers, subscribers_seg};
+use crate::services::authz;
+use crate::services::pagination::{Page, PageRequest};
+use crate::utils::errors::{AppError, AppResult};
 
-// ── Activity-based purges ───────────────────────────────────────────────────
-
-/// Delete subscribers on `list_id` whose `timestamp` is older than
-/// `days_inactive`. Returns the number of rows removed.
-pub async fn purge_inactive(
-    db: &DatabaseConnection,
-    list_id: i32,
-    days_inactive: i64,
-) -> AppResult<u64> {
-    let cutoff = chrono::Utc::now().timestamp() - days_inactive.max(0) * 86_400;
-    let result = subscribers::Entity::delete_many()
-        .filter(subscribers::Column::List.eq(list_id))
-        .filter(subscribers::Column::Timestamp.lt(cutoff))
-        .filter(subscribers::Column::Confirmed.eq(1i16))
-        .filter(subscribers::Column::Unsubscribed.eq(0i16))
-        .filter(subscribers::Column::Bounced.eq(0i16))
-        .filter(subscribers::Column::Complaint.eq(0i16))
-        .exec(db)
-        .await?;
-    Ok(result.rows_affected)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// Delete unsubscribed/bounced/complained subscribers inactive for `days`.
+    PurgeInactive,
+    /// Delete unconfirmed subscribers older than `days`.
+    PurgeUnconfirmed,
+    /// Delete subscribers who opened none of the brand's campaigns sent
+    /// within `days` (only subscribers who joined before the window).
+    PurgeNoOpens,
+    /// Same for clicks.
+    PurgeNoClicks,
+    /// Remove duplicate emails within the list (keeps the oldest row).
+    Dedupe,
 }
 
-/// Delete subscribers on `list_id` who never confirmed and signed up more
-/// than `days_unconfirmed` days ago.
-pub async fn purge_unconfirmed(
+/// Default look-back when `days` is omitted.
+pub const DEFAULT_DAYS: i64 = 90;
+
+/// Run a housekeeping action on a list; returns the rows deleted.
+pub async fn run(
     db: &DatabaseConnection,
+    actor: &Actor,
     list_id: i32,
-    days_unconfirmed: i64,
+    action: Action,
+    days: Option<i32>,
 ) -> AppResult<u64> {
-    let cutoff = chrono::Utc::now().timestamp() - days_unconfirmed.max(0) * 86_400;
-    let result = subscribers::Entity::delete_many()
-        .filter(subscribers::Column::List.eq(list_id))
-        .filter(subscribers::Column::Confirmed.eq(0i16))
-        .filter(subscribers::Column::Timestamp.lt(cutoff))
-        .exec(db)
-        .await?;
-    Ok(result.rows_affected)
-}
-
-/// Delete subscribers on `list_id` who appear in NO `campaigns.opens` blob
-/// for any campaign sent in the last `days_threshold` days.
-pub async fn purge_no_opens(
-    db: &DatabaseConnection,
-    list_id: i32,
-    days_threshold: i64,
-) -> AppResult<u64> {
-    let cutoff = chrono::Utc::now().timestamp() - days_threshold.max(0) * 86_400;
-
-    let recent_campaigns = campaigns_sent_since(db, cutoff).await?;
-    if recent_campaigns.is_empty() {
-        return Ok(0);
-    }
-
-    let mut openers: HashSet<i32> = HashSet::new();
-    for c in &recent_campaigns {
-        for entry in c.opens.as_deref().unwrap_or("").split(',') {
-            if let Some(sid_str) = entry.split(':').next()
-                && let Ok(sid) = sid_str.trim().parse::<i32>()
-            {
-                openers.insert(sid);
-            }
+    actor.require(Area::Lists)?;
+    let list = authz::list(db, actor, list_id).await?;
+    let days = match days {
+        Some(d) if !(1..=3650).contains(&d) => {
+            return Err(AppError::validation(
+                "days",
+                "Days must be between 1 and 3650",
+            ));
         }
-    }
-
-    delete_list_subscribers_excluding(db, list_id, &openers).await
+        Some(d) => d as i64,
+        None => DEFAULT_DAYS,
+    };
+    let cutoff = chrono::Utc::now().timestamp() - days * 86_400;
+    let txn = db.begin().await?;
+    let n = match action {
+        Action::PurgeInactive => purge_inactive(&txn, list_id, cutoff).await?,
+        Action::PurgeUnconfirmed => purge_unconfirmed(&txn, list_id, cutoff).await?,
+        Action::PurgeNoOpens => purge_no_engagement(&txn, &list, cutoff, Engagement::Opens).await?,
+        Action::PurgeNoClicks => {
+            purge_no_engagement(&txn, &list, cutoff, Engagement::Clicks).await?
+        }
+        Action::Dedupe => dedupe_list(&txn, list_id).await?,
+    };
+    txn.commit().await?;
+    Ok(n)
 }
 
-/// Delete subscribers on `list_id` who appear in NO `links.clicks` blob for
-/// any campaign sent in the last `days_threshold` days.
-pub async fn purge_no_clicks(
-    db: &DatabaseConnection,
-    list_id: i32,
-    days_threshold: i64,
-) -> AppResult<u64> {
-    let cutoff = chrono::Utc::now().timestamp() - days_threshold.max(0) * 86_400;
-
-    let recent_campaigns = campaigns_sent_since(db, cutoff).await?;
-    if recent_campaigns.is_empty() {
-        return Ok(0);
-    }
-
-    let campaign_ids: Vec<i32> = recent_campaigns.iter().map(|c| c.id).collect();
-    let link_rows = links::Entity::find()
-        .filter(links::Column::CampaignId.is_in(campaign_ids))
+async fn delete_where<C: ConnectionTrait>(db: &C, cond: Condition) -> AppResult<u64> {
+    let ids: Vec<i32> = subscribers::Entity::find()
+        .select_only()
+        .column(subscribers::Column::Id)
+        .filter(cond)
+        .into_tuple()
         .all(db)
         .await?;
-
-    let mut clickers: HashSet<i32> = HashSet::new();
-    for link in &link_rows {
-        for sid_str in link.clicks.as_deref().unwrap_or("").split(',') {
-            if let Ok(sid) = sid_str.trim().parse::<i32>() {
-                clickers.insert(sid);
-            }
-        }
-    }
-
-    delete_list_subscribers_excluding(db, list_id, &clickers).await
+    delete_ids(db, &ids).await
 }
 
-async fn campaigns_sent_since(
-    db: &DatabaseConnection,
-    cutoff: i64,
-) -> AppResult<Vec<campaigns::Model>> {
-    use sea_orm::sea_query::{Alias, Expr, ExprTrait};
-    // `campaigns.sent` is a stringified epoch; cast it for the comparison.
-    let rows = campaigns::Entity::find()
-        .filter(campaigns::Column::Sent.is_not_null())
-        .filter(campaigns::Column::Sent.ne(""))
-        .filter(
-            Expr::col((campaigns::Entity, campaigns::Column::Sent))
-                .cast_as(Alias::new("BIGINT"))
-                .gte(cutoff),
-        )
-        .all(db)
-        .await?;
-    Ok(rows)
-}
-
-async fn delete_list_subscribers_excluding(
-    db: &DatabaseConnection,
-    list_id: i32,
-    keep: &HashSet<i32>,
-) -> AppResult<u64> {
-    if keep.is_empty() {
-        let result = subscribers::Entity::delete_many()
-            .filter(subscribers::Column::List.eq(list_id))
-            .filter(subscribers::Column::Confirmed.eq(1i16))
-            .filter(subscribers::Column::Unsubscribed.eq(0i16))
-            .filter(subscribers::Column::Bounced.eq(0i16))
-            .filter(subscribers::Column::Complaint.eq(0i16))
+async fn delete_ids<C: ConnectionTrait>(db: &C, ids: &[i32]) -> AppResult<u64> {
+    let mut n = 0;
+    for chunk in ids.chunks(10_000) {
+        subscribers_seg::Entity::delete_many()
+            .filter(subscribers_seg::Column::SubscriberId.is_in(chunk.iter().copied()))
             .exec(db)
             .await?;
-        return Ok(result.rows_affected);
+        n += subscribers::Entity::delete_many()
+            .filter(subscribers::Column::Id.is_in(chunk.iter().copied()))
+            .exec(db)
+            .await?
+            .rows_affected;
     }
-    let result = subscribers::Entity::delete_many()
-        .filter(subscribers::Column::List.eq(list_id))
-        .filter(subscribers::Column::Confirmed.eq(1i16))
-        .filter(subscribers::Column::Unsubscribed.eq(0i16))
-        .filter(subscribers::Column::Bounced.eq(0i16))
-        .filter(subscribers::Column::Complaint.eq(0i16))
-        .filter(subscribers::Column::Id.is_not_in(keep.iter().copied().collect::<Vec<_>>()))
-        .exec(db)
-        .await?;
-    Ok(result.rows_affected)
+    Ok(n)
 }
 
-// ── Dedup ───────────────────────────────────────────────────────────────────
+fn active() -> Condition {
+    Condition::all()
+        .add(subscribers::Column::Confirmed.eq(1i16))
+        .add(subscribers::Column::Unsubscribed.eq(0i16))
+        .add(subscribers::Column::Bounced.eq(0i16))
+        .add(subscribers::Column::Complaint.eq(0i16))
+}
 
-/// Within a list, collapse duplicate subscriber rows (same email) keeping
-/// the lowest `id`. Returns the number of deleted rows.
-pub async fn dedupe_list(db: &DatabaseConnection, list_id: i32) -> AppResult<u64> {
-    let rows = subscribers::Entity::find()
-        .filter(subscribers::Column::List.eq(list_id))
-        .order_by_asc(subscribers::Column::Id)
+async fn purge_inactive<C: ConnectionTrait>(db: &C, list_id: i32, cutoff: i64) -> AppResult<u64> {
+    use subscribers::Column as S;
+    delete_where(
+        db,
+        Condition::all()
+            .add(S::List.eq(list_id))
+            .add(S::Timestamp.lt(cutoff))
+            .add(
+                Condition::any()
+                    .add(S::Unsubscribed.eq(1i16))
+                    .add(S::Bounced.eq(1i16))
+                    .add(S::Complaint.eq(1i16)),
+            ),
+    )
+    .await
+}
+
+async fn purge_unconfirmed<C: ConnectionTrait>(
+    db: &C,
+    list_id: i32,
+    cutoff: i64,
+) -> AppResult<u64> {
+    use subscribers::Column as S;
+    delete_where(
+        db,
+        Condition::all()
+            .add(S::List.eq(list_id))
+            .add(
+                Condition::any()
+                    .add(S::Confirmed.eq(0i16))
+                    .add(S::Confirmed.is_null()),
+            )
+            .add(S::Timestamp.lt(cutoff)),
+    )
+    .await
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Engagement {
+    Opens,
+    Clicks,
+}
+
+/// Subscriber ids in a `campaigns.opens` blob (`sid:country,…`).
+fn openers(blob: &str, into: &mut HashSet<i32>) {
+    for entry in blob.split(',') {
+        if let Some(Ok(sid)) = entry.split(':').next().map(|s| s.trim().parse::<i32>()) {
+            into.insert(sid);
+        }
+    }
+}
+
+/// Subscriber ids in a `links.clicks` blob (`sid,sid,…`).
+fn clickers(blob: &str, into: &mut HashSet<i32>) {
+    for s in blob.split(',') {
+        if let Ok(sid) = s.trim().parse::<i32>() {
+            into.insert(sid);
+        }
+    }
+}
+
+async fn purge_no_engagement<C: ConnectionTrait>(
+    db: &C,
+    list: &lists::Model,
+    cutoff: i64,
+    kind: Engagement,
+) -> AppResult<u64> {
+    let brand_id = list.app.unwrap_or_default();
+    // Campaigns of this brand sent within the window (`sent` is a string
+    // epoch, filtered in memory).
+    let recent: Vec<campaigns::Model> = campaigns::Entity::find()
+        .filter(campaigns::Column::App.eq(brand_id))
+        .filter(campaigns::Column::Sent.is_not_null())
+        .filter(campaigns::Column::Sent.ne(""))
+        .all(db)
+        .await?
+        .into_iter()
+        .filter(|c| {
+            c.sent
+                .as_deref()
+                .and_then(|s| s.trim().parse::<i64>().ok())
+                .is_some_and(|t| t >= cutoff)
+        })
+        .collect();
+    if recent.is_empty() {
+        return Ok(0);
+    }
+    let mut engaged = HashSet::new();
+    match kind {
+        Engagement::Opens => {
+            for c in &recent {
+                openers(c.opens.as_deref().unwrap_or(""), &mut engaged);
+            }
+        }
+        Engagement::Clicks => {
+            let blobs: Vec<Option<String>> = links::Entity::find()
+                .select_only()
+                .column(links::Column::Clicks)
+                .filter(links::Column::CampaignId.is_in(recent.iter().map(|c| c.id)))
+                .into_tuple()
+                .all(db)
+                .await?;
+            for b in blobs.into_iter().flatten() {
+                clickers(&b, &mut engaged);
+            }
+        }
+    }
+    // Only subscribers who were on the list for the whole window.
+    let candidates: Vec<(i32, Option<i64>)> = subscribers::Entity::find()
+        .select_only()
+        .column(subscribers::Column::Id)
+        .column(subscribers::Column::JoinDate)
+        .filter(subscribers::Column::List.eq(list.id))
+        .filter(active())
+        .into_tuple()
         .all(db)
         .await?;
+    let doomed: Vec<i32> = candidates
+        .into_iter()
+        .filter(|(id, joined)| joined.is_some_and(|j| j < cutoff) && !engaged.contains(id))
+        .map(|(id, _)| id)
+        .collect();
+    delete_ids(db, &doomed).await
+}
 
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut to_delete: Vec<i32> = Vec::new();
-    for s in rows {
-        let key = s.email.unwrap_or_default().to_ascii_lowercase();
+/// Ids to delete so each (case-insensitive) email keeps its lowest id.
+pub fn duplicate_ids(rows: &[(i32, Option<String>)]) -> Vec<i32> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let mut sorted: Vec<&(i32, Option<String>)> = rows.iter().collect();
+    sorted.sort_by_key(|(id, _)| *id);
+    for (id, email) in sorted {
+        let key = email.as_deref().unwrap_or("").trim().to_ascii_lowercase();
         if key.is_empty() {
             continue;
         }
         if !seen.insert(key) {
-            to_delete.push(s.id);
+            out.push(*id);
         }
     }
-    if to_delete.is_empty() {
-        return Ok(0);
-    }
-    let result = subscribers::Entity::delete_many()
-        .filter(subscribers::Column::Id.is_in(to_delete))
-        .exec(db)
-        .await?;
-    Ok(result.rows_affected)
+    out
 }
 
-// ── Detect conflicts ────────────────────────────────────────────────────────
+async fn dedupe_list<C: ConnectionTrait>(db: &C, list_id: i32) -> AppResult<u64> {
+    let rows: Vec<(i32, Option<String>)> = subscribers::Entity::find()
+        .select_only()
+        .column(subscribers::Column::Id)
+        .column(subscribers::Column::Email)
+        .filter(subscribers::Column::List.eq(list_id))
+        .order_by_asc(subscribers::Column::Id)
+        .into_tuple()
+        .all(db)
+        .await?;
+    delete_ids(db, &duplicate_ids(&rows)).await
+}
 
-#[derive(Debug, Clone)]
+// ── Conflicts ───────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConflictRow {
     pub email: String,
     pub list_count: i64,
     pub list_names: Vec<String>,
 }
 
-/// Find emails that appear in more than one list belonging to `brand_id`.
-/// Returned rows are sorted by `list_count` desc, capped at 200 rows.
-pub async fn detect_conflicts(
-    db: &DatabaseConnection,
-    brand_id: i32,
-) -> AppResult<Vec<ConflictRow>> {
-    let list_ids: Vec<i32> = lists::Entity::find()
-        .filter(lists::Column::App.eq(brand_id))
-        .all(db)
-        .await?
-        .into_iter()
-        .map(|l| l.id)
-        .collect();
-    if list_ids.is_empty() {
-        return Ok(Vec::new());
+/// Group `(email, list_id)` pairs into emails present on several lists,
+/// sorted by list count (desc) then email.
+pub fn find_conflicts(
+    pairs: Vec<(Option<String>, Option<i32>)>,
+    names: &HashMap<i32, String>,
+) -> Vec<ConflictRow> {
+    let mut by_email: BTreeMap<String, BTreeSet<i32>> = BTreeMap::new();
+    for (email, list) in pairs {
+        let (Some(email), Some(list)) = (email, list) else {
+            continue;
+        };
+        let key = email.trim().to_ascii_lowercase();
+        if !key.is_empty() {
+            by_email.entry(key).or_default().insert(list);
+        }
     }
+    let mut out: Vec<ConflictRow> = by_email
+        .into_iter()
+        .filter(|(_, l)| l.len() > 1)
+        .map(|(email, l)| ConflictRow {
+            email,
+            list_count: l.len() as i64,
+            list_names: l
+                .iter()
+                .map(|id| names.get(id).cloned().unwrap_or_default())
+                .collect(),
+        })
+        .collect();
+    out.sort_by(|a, b| b.list_count.cmp(&a.list_count).then(a.email.cmp(&b.email)));
+    out
+}
 
-    let list_name_map: HashMap<i32, String> = lists::Entity::find()
+/// Emails subscribed to more than one list of a brand.
+pub async fn conflicts<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    brand_id: i32,
+    page: PageRequest,
+) -> AppResult<Page<ConflictRow>> {
+    actor.require(Area::Lists)?;
+    authz::brand(db, actor, brand_id).await?;
+    let names: HashMap<i32, String> = lists::Entity::find()
         .filter(lists::Column::App.eq(brand_id))
         .all(db)
         .await?
         .into_iter()
         .map(|l| (l.id, l.name.unwrap_or_default()))
         .collect();
-
-    let rows = subscribers::Entity::find()
-        .filter(subscribers::Column::List.is_in(list_ids.iter().copied()))
+    if names.is_empty() {
+        return Ok(Page::from_vec(Vec::new(), page));
+    }
+    let pairs: Vec<(Option<String>, Option<i32>)> = subscribers::Entity::find()
+        .select_only()
+        .column(subscribers::Column::Email)
+        .column(subscribers::Column::List)
+        .filter(subscribers::Column::List.is_in(names.keys().copied()))
+        .into_tuple()
         .all(db)
         .await?;
+    Ok(Page::from_vec(find_conflicts(pairs, &names), page))
+}
 
-    // email -> Vec<list_id>
-    let mut by_email: HashMap<String, Vec<i32>> = HashMap::new();
-    for s in rows {
-        let key = s.email.unwrap_or_default().to_ascii_lowercase();
-        if key.is_empty() {
-            continue;
-        }
-        by_email
-            .entry(key)
-            .or_default()
-            .push(s.list.unwrap_or_default());
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dedupe_keeps_lowest_id() {
+        let rows = vec![
+            (5, Some("A@x.io".into())),
+            (2, Some("a@x.io".into())),
+            (3, Some("b@x.io".into())),
+            (4, None),
+            (9, Some(" a@x.io ".into())),
+        ];
+        assert_eq!(duplicate_ids(&rows), vec![5, 9]);
     }
 
-    let mut out: Vec<ConflictRow> = by_email
-        .into_iter()
-        .filter(|(_, lists)| lists.len() > 1)
-        .map(|(email, lists)| {
-            let mut unique: Vec<i32> = {
-                let s: HashSet<i32> = lists.into_iter().collect();
-                s.into_iter().collect()
-            };
-            unique.sort();
-            let names: Vec<String> = unique
-                .iter()
-                .map(|id| {
-                    list_name_map
-                        .get(id)
-                        .cloned()
-                        .unwrap_or_else(|| format!("list#{id}"))
-                })
-                .collect();
-            ConflictRow {
-                email,
-                list_count: unique.len() as i64,
-                list_names: names,
-            }
-        })
-        .collect();
+    #[test]
+    fn conflicts_grouped_and_sorted() {
+        let names: HashMap<i32, String> =
+            [(1, "One".into()), (2, "Two".into()), (3, "Three".into())].into();
+        let pairs = vec![
+            (Some("x@a.io".into()), Some(1)),
+            (Some("X@a.io".into()), Some(2)),
+            (Some("y@a.io".into()), Some(1)),
+            (Some("z@a.io".into()), Some(1)),
+            (Some("z@a.io".into()), Some(2)),
+            (Some("z@a.io".into()), Some(3)),
+            (Some("y@a.io".into()), Some(1)),
+        ];
+        let c = find_conflicts(pairs, &names);
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0].email, "z@a.io");
+        assert_eq!(c[0].list_count, 3);
+        assert_eq!(c[1].list_names, vec!["One", "Two"]);
+    }
 
-    out.sort_by(|a, b| b.list_count.cmp(&a.list_count).then(a.email.cmp(&b.email)));
-    out.truncate(200);
-    Ok(out)
+    #[test]
+    fn engagement_blobs() {
+        let mut s = HashSet::new();
+        openers("1:US,2:,x", &mut s);
+        clickers("3, 4,bad", &mut s);
+        assert_eq!(s, HashSet::from([1, 2, 3, 4]));
+    }
 }

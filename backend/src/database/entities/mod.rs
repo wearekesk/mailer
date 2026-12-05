@@ -8,6 +8,7 @@ pub mod campaigns;
 pub mod links;
 pub mod lists;
 pub mod login;
+pub mod media_assets;
 pub mod queue;
 pub mod rules;
 pub mod seg;

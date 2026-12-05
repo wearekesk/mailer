@@ -144,9 +144,53 @@ pub fn random_hex(n: usize) -> String {
     hex::encode(buf)
 }
 
+// ── Signed tokens ────────────────────────────────────────────────────────────
+
+/// HMAC-SHA256 of `msg` keyed by the install secret mixed with `tag`
+/// (domain separation), hex-encoded.
+pub fn sign(tag: &str, msg: &str) -> String {
+    const BLOCK: usize = 64;
+    let secret = SECRET
+        .get()
+        .map(String::as_str)
+        .unwrap_or("change-me-in-production-32bytes!!");
+    let mut key = [0u8; BLOCK];
+    let derived = Sha256::digest(format!("{secret}|sign|{tag}").as_bytes());
+    key[..derived.len()].copy_from_slice(&derived);
+    let mut inner = Sha256::new();
+    inner.update(key.map(|b| b ^ 0x36));
+    inner.update(msg.as_bytes());
+    let inner = inner.finalize();
+    let mut outer = Sha256::new();
+    outer.update(key.map(|b| b ^ 0x5c));
+    outer.update(inner);
+    hex::encode(outer.finalize())
+}
+
+/// Constant-time check of a signature produced by [`sign`].
+pub fn verify_signature(tag: &str, msg: &str, sig: &str) -> bool {
+    let want = sign(tag, msg);
+    want.len() == sig.len()
+        && want
+            .bytes()
+            .zip(sig.bytes())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signatures_verify_and_separate_tags() {
+        init_secret("test-secret-key");
+        let s = sign("delete", "1.2.3");
+        assert!(verify_signature("delete", "1.2.3", &s));
+        assert!(!verify_signature("delete", "1.2.4", &s));
+        assert!(!verify_signature("other", "1.2.3", &s));
+        assert!(!verify_signature("delete", "1.2.3", "00"));
+    }
 
     #[test]
     fn round_trip() {
