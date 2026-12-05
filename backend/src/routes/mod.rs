@@ -60,6 +60,7 @@ pub fn build(state: AppState) -> impl poem::Endpoint {
             "/graphql",
             get(crate::graphql::graphiql).post(crate::graphql::graphql_handler),
         )
+        .at("/graphql/ws", get(crate::graphql::graphql_ws))
         .at("/healthz", get(healthz))
         // ── Model Context Protocol (MCP for AI Agents) ────────────────────────
         .nest("/v1/mcp", crate::mcp::mcp_endpoint(state.clone()))
