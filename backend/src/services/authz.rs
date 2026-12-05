@@ -41,8 +41,11 @@ pub async fn visible_brand_ids<C: ConnectionTrait>(
     Ok(Some(rows.into_iter().map(|b| b.id).collect()))
 }
 
+/// NotFound for `kind`. The raw row id is only logged (debug), never put in
+/// the client-visible message.
 fn nf(kind: &str, id: impl std::fmt::Display) -> AppError {
-    AppError::NotFound(format!("{kind} {id}"))
+    tracing::debug!(kind, %id, "not found or not owned");
+    AppError::NotFound(kind.to_string())
 }
 
 /// Load brand `brand_id` if `actor` may access it.
