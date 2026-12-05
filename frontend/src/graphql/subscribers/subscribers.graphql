@@ -1,0 +1,96 @@
+fragment SubscriberRowFields on Subscriber {
+  id
+  email
+  name
+  status
+  joinedAt
+  country
+  source
+}
+
+fragment SubscriberDetailFields on Subscriber {
+  id
+  email
+  name
+  status
+  joinedAt
+  updatedAt
+  ip
+  country
+  referrer
+  notes
+  gdprConsent
+  source
+  softBounceCount
+  customFields {
+    name
+    type
+    value
+  }
+}
+
+query SubscribersPage(
+  $listId: ListId!
+  $first: Int
+  $after: String
+  $last: Int
+  $before: String
+  $status: SubscriberStatusFilter
+  $search: String
+) {
+  list(id: $listId) {
+    id
+    subscribers(first: $first, after: $after, last: $last, before: $before, status: $status, search: $search) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        hasPreviousPage
+        startCursor
+        endCursor
+      }
+      nodes {
+        ...SubscriberRowFields
+      }
+    }
+  }
+}
+
+query SubscribersDetail($id: SubscriberId!) {
+  subscriber(id: $id) {
+    ...SubscriberDetailFields
+  }
+}
+
+mutation SubscribersAdd($listId: ListId!, $input: AddSubscriberInput!) {
+  addSubscriber(listId: $listId, input: $input) {
+    ...SubscriberRowFields
+  }
+}
+
+mutation SubscribersUpdate($id: SubscriberId!, $input: UpdateSubscriberInput!) {
+  updateSubscriber(id: $id, input: $input) {
+    ...SubscriberDetailFields
+  }
+}
+
+mutation SubscribersUnsubscribe($id: SubscriberId!) {
+  unsubscribeSubscriber(id: $id) {
+    ...SubscriberDetailFields
+  }
+}
+
+mutation SubscribersResubscribe($id: SubscriberId!) {
+  resubscribeSubscriber(id: $id) {
+    ...SubscriberDetailFields
+  }
+}
+
+mutation SubscribersDelete($id: SubscriberId!) {
+  deleteSubscriber(id: $id)
+}
+
+mutation SubscribersBulk($listId: ListId!, $ids: [SubscriberId!]!, $action: BulkSubscriberAction!) {
+  bulkSubscribers(listId: $listId, ids: $ids, action: $action) {
+    affected
+  }
+}

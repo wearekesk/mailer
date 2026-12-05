@@ -1,0 +1,170 @@
+fragment ListCountsFields on ListCounts {
+  active
+  unconfirmed
+  unsubscribed
+  bounced
+  softBounced
+  complained
+  total
+}
+
+query ListsIndex($brandId: BrandId!, $first: Int, $after: String, $last: Int, $before: String, $search: String) {
+  brand(id: $brandId) {
+    id
+    name
+    lists(first: $first, after: $after, last: $last, before: $before, search: $search, includeHidden: true) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        hasPreviousPage
+        startCursor
+        endCursor
+      }
+      nodes {
+        id
+        name
+        hidden
+        doubleOptIn
+        counts {
+          ...ListCountsFields
+        }
+      }
+    }
+  }
+}
+
+query ListDetail($id: ListId!) {
+  list(id: $id) {
+    id
+    name
+    hidden
+    doubleOptIn
+    brand {
+      id
+      name
+    }
+    counts {
+      ...ListCountsFields
+    }
+    customFields {
+      name
+      type
+    }
+  }
+}
+
+query ListSettings($id: ListId!) {
+  list(id: $id) {
+    id
+    name
+    doubleOptIn
+    subscribedUrl
+    confirmUrl
+    alreadySubscribedUrl
+    unsubscribedUrl
+    noConsentUrl
+    reconsentSuccessUrl
+    confirmationEmail {
+      enabled
+      subject
+      body
+    }
+    thankYouEmail {
+      enabled
+      subject
+      body
+    }
+    goodbyeEmail {
+      enabled
+      subject
+      body
+    }
+    unsubscribeFromAllLists
+    unsubscribeConfirm
+    gdprEnabled
+    marketingPermission
+    whatToExpect
+  }
+}
+
+query ListEmbed($id: ListId!) {
+  list(id: $id) {
+    id
+    embed {
+      subscribeUrl
+      htmlForm
+      iframe
+    }
+  }
+}
+
+mutation ListsCreate($brandId: BrandId!, $input: CreateListInput!) {
+  createList(brandId: $brandId, input: $input) {
+    id
+    name
+  }
+}
+
+mutation ListsUpdate($id: ListId!, $input: UpdateListInput!) {
+  updateList(id: $id, input: $input) {
+    id
+    name
+  }
+}
+
+mutation ListsDelete($id: ListId!) {
+  deleteList(id: $id)
+}
+
+mutation ListsSetHidden($id: ListId!, $hidden: Boolean!) {
+  setListHidden(id: $id, hidden: $hidden) {
+    id
+    hidden
+  }
+}
+
+mutation ListsAddCustomField($listId: ListId!, $name: String!, $type: CustomFieldType!) {
+  addCustomField(listId: $listId, name: $name, type: $type) {
+    id
+    customFields {
+      name
+      type
+    }
+  }
+}
+
+mutation ListsDeleteCustomField($listId: ListId!, $name: String!) {
+  deleteCustomField(listId: $listId, name: $name) {
+    id
+    customFields {
+      name
+      type
+    }
+  }
+}
+
+mutation ListsRunHousekeeping($listId: ListId!, $action: HousekeepingAction!, $days: Int) {
+  runHousekeeping(listId: $listId, action: $action, days: $days) {
+    affected
+  }
+}
+
+query ListsConflicts($brandId: BrandId!, $first: Int, $after: String, $last: Int, $before: String) {
+  brand(id: $brandId) {
+    id
+    subscriberConflicts(first: $first, after: $after, last: $last, before: $before) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        hasPreviousPage
+        startCursor
+        endCursor
+      }
+      nodes {
+        email
+        listCount
+        listNames
+      }
+    }
+  }
+}
