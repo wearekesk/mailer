@@ -1,0 +1,77 @@
+fragment AutomationRuleFields on Rule {
+  id
+  trigger
+  action
+  notificationEmail
+  webhookUrl
+  enabled
+  list {
+    id
+    name
+  }
+  autoresponder {
+    id
+    name
+  }
+}
+
+query AutomationOverview($brandId: BrandId!) {
+  brand(id: $brandId) {
+    id
+    rules(first: 200) {
+      totalCount
+      nodes {
+        ...AutomationRuleFields
+      }
+    }
+    autoresponders(first: 200) {
+      totalCount
+      nodes {
+        id
+        name
+        type
+        customField
+        list {
+          id
+          name
+        }
+        emails(first: 50) {
+          totalCount
+          nodes {
+            id
+            enabled
+          }
+        }
+      }
+    }
+    lists(first: 500) {
+      nodes {
+        id
+        name
+      }
+    }
+  }
+}
+
+mutation AutomationCreateRule($brandId: BrandId!, $input: RuleInput!) {
+  createRule(brandId: $brandId, input: $input) {
+    ...AutomationRuleFields
+  }
+}
+
+mutation AutomationUpdateRule($id: RuleId!, $input: RuleInput!) {
+  updateRule(id: $id, input: $input) {
+    ...AutomationRuleFields
+  }
+}
+
+mutation AutomationSetRuleEnabled($id: RuleId!, $enabled: Boolean!) {
+  setRuleEnabled(id: $id, enabled: $enabled) {
+    id
+    enabled
+  }
+}
+
+mutation AutomationDeleteRule($id: RuleId!) {
+  deleteRule(id: $id)
+}

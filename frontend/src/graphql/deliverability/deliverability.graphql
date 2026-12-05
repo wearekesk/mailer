@@ -1,0 +1,85 @@
+query DeliverabilitySuppressions($brandId: BrandId!, $first: Int, $after: String, $last: Int, $before: String, $search: String) {
+  brand(id: $brandId) {
+    id
+    suppressions(first: $first, after: $after, last: $last, before: $before, search: $search) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        hasPreviousPage
+        startCursor
+        endCursor
+      }
+      nodes {
+        id
+        email
+        createdAt
+        blockAttempts
+      }
+    }
+  }
+}
+
+query DeliverabilityBlockedDomains($brandId: BrandId!, $first: Int, $after: String, $last: Int, $before: String, $search: String) {
+  brand(id: $brandId) {
+    id
+    blockedDomains(first: $first, after: $after, last: $last, before: $before, search: $search) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        hasPreviousPage
+        startCursor
+        endCursor
+      }
+      nodes {
+        id
+        domain
+        createdAt
+        blockAttempts
+      }
+    }
+  }
+}
+
+mutation DeliverabilityAddSuppressions($brandId: BrandId!, $emails: [String!]!) {
+  addSuppressions(brandId: $brandId, emails: $emails) {
+    affected
+  }
+}
+
+mutation DeliverabilityImportSuppressions($brandId: BrandId!, $file: Upload!) {
+  importSuppressions(brandId: $brandId, file: $file) {
+    affected
+  }
+}
+
+mutation DeliverabilityDeleteSuppression($id: SuppressionId!) {
+  deleteSuppression(id: $id)
+}
+
+mutation DeliverabilityClearSuppressions($brandId: BrandId!) {
+  clearSuppressions(brandId: $brandId) {
+    affected
+  }
+}
+
+mutation DeliverabilityAddBlockedDomains($brandId: BrandId!, $domains: [String!]!) {
+  addBlockedDomains(brandId: $brandId, domains: $domains) {
+    affected
+  }
+}
+
+mutation DeliverabilityImportBlockedDomains($brandId: BrandId!, $file: Upload!) {
+  importBlockedDomains(brandId: $brandId, file: $file) {
+    affected
+  }
+}
+
+mutation DeliverabilityDeleteBlockedDomain($id: BlockedDomainId!) {
+  deleteBlockedDomain(id: $id)
+}
+
+mutation DeliverabilityClearBlockedDomains($brandId: BrandId!) {
+  clearBlockedDomains(brandId: $brandId) {
+    affected
+  }
+}

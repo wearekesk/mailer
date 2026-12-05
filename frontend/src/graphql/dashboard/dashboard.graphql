@@ -1,0 +1,55 @@
+query DashboardOverview($id: BrandId!, $days: Int) {
+  brand(id: $id) {
+    id
+    name
+    stats {
+      listCount
+      subscriberCount
+      campaignCount
+      sentLast30Days
+    }
+    dashboard(days: $days) {
+      totalSubscribers
+      subscriberDelta
+      campaignsSent
+      recipients
+      avgOpenRate
+      avgClickRate
+      series {
+        date
+        sent
+        opens
+        clicks
+        subscribed
+        unsubscribed
+      }
+    }
+    campaigns(first: 5) {
+      nodes {
+        id
+        title
+        subject
+        status
+        sentAt
+        scheduledAt
+        createdAt
+        stats {
+          recipients
+          openRate
+          clickRate
+        }
+      }
+    }
+    lists(first: 5, includeHidden: false) {
+      totalCount
+      nodes {
+        id
+        name
+        counts {
+          active
+          total
+        }
+      }
+    }
+  }
+}
