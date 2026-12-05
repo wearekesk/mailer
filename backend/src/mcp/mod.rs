@@ -13,6 +13,10 @@
 pub mod common;
 pub mod templates;
 
+pub mod autoresponders;
+pub mod campaigns;
+pub mod reports;
+
 use std::sync::Arc;
 
 use poem::{EndpointExt, IntoResponse, endpoint::TowerCompatExt};
@@ -39,7 +43,10 @@ impl MailerMcpServer {
     pub fn new(state: AppState) -> Self {
         Self {
             state,
-            tool_router: Self::templates_router(),
+            tool_router: Self::templates_router()
+                + Self::campaigns_router()
+                + Self::reports_router()
+                + Self::autoresponders_router(),
         }
     }
 }
