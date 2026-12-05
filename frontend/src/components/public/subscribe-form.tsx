@@ -62,9 +62,50 @@ const OUTCOME: Record<
   },
 }
 
-export function SubscribeForm({ listToken, info }: { listToken: string; info: FormInfo }) {
+type Result = { title: string; description: string; ok: boolean; icon: typeof CircleCheckIcon }
+
+/** Results the embeddable HTML form reports via `?status=` (no GraphQL outcome). */
+const FORM_STATUS: Record<string, Result> = {
+  invalid: {
+    title: "Please check your details",
+    description: "Enter a valid email address and fill in the required fields.",
+    ok: false,
+    icon: TriangleAlertIcon,
+  },
+  rate_limited: {
+    title: "Too many attempts",
+    description: "Please wait a few minutes and try again.",
+    ok: false,
+    icon: TriangleAlertIcon,
+  },
+  error: {
+    title: "Something went wrong",
+    description: "We couldn't process your signup. Please try again later.",
+    ok: false,
+    icon: TriangleAlertIcon,
+  },
+}
+
+/** Map a `?status=` value (lowercase outcome or form status) to a result. */
+function resultForStatus(status?: string): Result | null {
+  if (!status) return null
+  const upper = status.toUpperCase() as SchemaSubscribeOutcome
+  return (OUTCOME as Record<string, Result>)[upper] ?? FORM_STATUS[status] ?? null
+}
+
+export function SubscribeForm({
+  listToken,
+  info,
+  initialStatus,
+}: {
+  listToken: string
+  info: FormInfo
+  /** `?status=` from the embeddable form's redirect. */
+  initialStatus?: string
+}) {
   const [error, setError] = React.useState<unknown>(null)
   const [outcome, setOutcome] = React.useState<SchemaSubscribeOutcome | null>(null)
+  const [statusResult, setStatusResult] = React.useState<Result | null>(() => resultForStatus(initialStatus))
 
   const schema = React.useMemo(
     () =>
@@ -119,14 +160,21 @@ export function SubscribeForm({ listToken, info }: { listToken: string; info: Fo
     }
   }
 
-  if (outcome) {
-    const o = OUTCOME[outcome]
+  const shown = outcome ? OUTCOME[outcome] : statusResult
+  if (shown) {
     return (
-      <Alert variant={o.ok ? "default" : "destructive"}>
-        <o.icon />
-        <AlertTitle>{o.title}</AlertTitle>
-        <AlertDescription>{o.description}</AlertDescription>
-      </Alert>
+      <FieldGroup>
+        <Alert variant={shown.ok ? "default" : "destructive"}>
+          <shown.icon />
+          <AlertTitle>{shown.title}</AlertTitle>
+          <AlertDescription>{shown.description}</AlertDescription>
+        </Alert>
+        {!shown.ok && !outcome && (
+          <Button variant="outline" onClick={() => setStatusResult(null)}>
+            Try again
+          </Button>
+        )}
+      </FieldGroup>
     )
   }
 
