@@ -11,7 +11,13 @@ pub mod context;
 pub mod scalars;
 
 pub mod account;
+pub mod autoresponders;
 pub mod brands;
+pub mod common;
+pub mod deliverability;
+pub mod lists;
+pub mod rules;
+pub mod search;
 pub mod templates;
 
 use async_graphql::{
@@ -31,10 +37,19 @@ use crate::utils::errors::AppError;
 use context::RequestCtx;
 
 #[derive(MergedObject, Default)]
-pub struct Query(account::AccountQuery, templates::TemplatesQuery);
+pub struct Query(
+    account::AccountQuery,
+    templates::TemplatesQuery,
+    search::SearchQuery,
+);
 
 #[derive(MergedObject, Default)]
-pub struct Mutation(account::AccountMutation, templates::TemplatesMutation);
+pub struct Mutation(
+    account::AccountMutation,
+    templates::TemplatesMutation,
+    rules::RulesMutation,
+    deliverability::DeliverabilityMutation,
+);
 
 pub type AppSchema = Schema<Query, Mutation, EmptySubscription>;
 

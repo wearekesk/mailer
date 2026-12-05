@@ -56,4 +56,81 @@ impl Brand {
         })
         .await
     }
+
+    // ── be-platform: rules & deliverability ─────────────────────────────────
+
+    async fn rules(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
+    ) -> Result<Conn<super::rules::Rule>> {
+        let (db, actor) = (db(ctx), actor(ctx)?);
+        let brand_id = self.0.id;
+        paginate(Args::new(after, before, first, last), |page| async move {
+            Ok(crate::services::rules::list(db, actor, brand_id, page)
+                .await?
+                .map(super::rules::Rule))
+        })
+        .await
+    }
+
+    async fn suppressions(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
+        search: Option<String>,
+    ) -> Result<Conn<super::deliverability::Suppression>> {
+        let (db, actor) = (db(ctx), actor(ctx)?);
+        let brand_id = self.0.id;
+        paginate(Args::new(after, before, first, last), |page| {
+            let search = search.clone();
+            async move {
+                Ok(crate::services::deliverability::list_suppressions(
+                    db,
+                    actor,
+                    brand_id,
+                    search.as_deref(),
+                    page,
+                )
+                .await?
+                .map(super::deliverability::Suppression))
+            }
+        })
+        .await
+    }
+
+    async fn blocked_domains(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
+        search: Option<String>,
+    ) -> Result<Conn<super::deliverability::BlockedDomain>> {
+        let (db, actor) = (db(ctx), actor(ctx)?);
+        let brand_id = self.0.id;
+        paginate(Args::new(after, before, first, last), |page| {
+            let search = search.clone();
+            async move {
+                Ok(crate::services::deliverability::list_blocked_domains(
+                    db,
+                    actor,
+                    brand_id,
+                    search.as_deref(),
+                    page,
+                )
+                .await?
+                .map(super::deliverability::BlockedDomain))
+            }
+        })
+        .await
+    }
+    // ── end be-platform ─────────────────────────────────────────────────────
 }

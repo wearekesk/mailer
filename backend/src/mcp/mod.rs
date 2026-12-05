@@ -11,6 +11,8 @@
 //! merges them.
 
 pub mod common;
+pub mod deliverability;
+pub mod rules;
 pub mod templates;
 
 use std::sync::Arc;
@@ -39,7 +41,9 @@ impl MailerMcpServer {
     pub fn new(state: AppState) -> Self {
         Self {
             state,
-            tool_router: Self::templates_router(),
+            tool_router: Self::templates_router()
+                + Self::rules_router()
+                + Self::deliverability_router(),
         }
     }
 }
