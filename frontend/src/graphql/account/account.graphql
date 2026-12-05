@@ -1,0 +1,100 @@
+fragment AccountMeFields on Me {
+  id
+  name
+  email
+  company
+  timezone
+  language
+  kind
+  twoFactorEnabled
+  apiKey
+  sendRate
+  strictDelete
+  ses {
+    endpoint
+    region
+    accessKeyConfigured
+    sendQuota {
+      max24HourSend
+      maxSendRate
+      sentLast24Hours
+    }
+  }
+}
+
+query AccountMe {
+  me {
+    ...AccountMeFields
+  }
+}
+
+mutation AccountUpdateProfile($input: UpdateProfileInput!) {
+  updateProfile(input: $input) {
+    ...AccountMeFields
+  }
+}
+
+mutation AccountChangePassword($input: ChangePasswordInput!) {
+  changePassword(input: $input)
+}
+
+mutation AccountRegenerateApiKey {
+  regenerateApiKey
+}
+
+mutation AccountBeginTotpEnrollment {
+  beginTotpEnrollment {
+    secret
+    otpauthUrl
+    qrSvg
+  }
+}
+
+mutation AccountConfirmTotp($code: String!) {
+  confirmTotp(code: $code) {
+    ...AccountMeFields
+  }
+}
+
+mutation AccountDisableTotp($code: String!) {
+  disableTotp(code: $code) {
+    ...AccountMeFields
+  }
+}
+
+query AccountSessions($first: Int, $after: String) {
+  sessions(first: $first, after: $after) {
+    nodes {
+      id
+      createdAt
+      lastSeenAt
+      expiresAt
+      ip
+      userAgent
+      current
+    }
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+    totalCount
+  }
+}
+
+mutation AccountRevokeSession($id: SessionId!) {
+  revokeSession(id: $id)
+}
+
+mutation AccountRevokeOtherSessions {
+  revokeOtherSessions
+}
+
+mutation AccountUpdateSesCredentials($input: SesCredentialsInput!) {
+  updateSesCredentials(input: $input) {
+    ...AccountMeFields
+  }
+}
+
+mutation AccountResetSchedulerLock {
+  resetSchedulerLock
+}

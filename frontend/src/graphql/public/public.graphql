@@ -1,0 +1,95 @@
+fragment PublicBrandFields on PublicBrand {
+  name
+  logoUrl
+}
+
+query PublicListForm($listToken: ListId!) {
+  publicListForm(listToken: $listToken) {
+    listName
+    brand {
+      ...PublicBrandFields
+    }
+    doubleOptIn
+    customFields {
+      name
+      type
+    }
+    gdprEnabled
+    marketingPermission
+    whatToExpect
+    recaptchaSiteKey
+  }
+}
+
+mutation PublicSubscribe($input: PublicSubscribeInput!) {
+  subscribe(input: $input) {
+    outcome
+    redirectUrl
+  }
+}
+
+mutation PublicConfirmSubscription($listToken: ListId!, $subscriberToken: SubscriberId!) {
+  confirmSubscription(listToken: $listToken, subscriberToken: $subscriberToken) {
+    ok
+    listName
+    brand {
+      ...PublicBrandFields
+    }
+    redirectUrl
+  }
+}
+
+query PublicUnsubscribePreview($listToken: ListId!, $subscriberToken: SubscriberId!) {
+  unsubscribePreview(listToken: $listToken, subscriberToken: $subscriberToken) {
+    emailMasked
+    listName
+    brand {
+      ...PublicBrandFields
+    }
+    alreadyUnsubscribed
+    appliesToAllLists
+  }
+}
+
+mutation PublicUnsubscribe($listToken: ListId!, $subscriberToken: SubscriberId!) {
+  unsubscribe(listToken: $listToken, subscriberToken: $subscriberToken) {
+    ok
+    redirectUrl
+  }
+}
+
+fragment PublicPreferencesFields on Preferences {
+  emailMasked
+  brand {
+    ...PublicBrandFields
+  }
+  lists {
+    listToken
+    name
+    subscribed
+  }
+}
+
+query PublicPreferences($listToken: ListId!, $subscriberToken: SubscriberId!) {
+  preferences(listToken: $listToken, subscriberToken: $subscriberToken) {
+    ...PublicPreferencesFields
+  }
+}
+
+mutation PublicSavePreferences(
+  $listToken: ListId!
+  $subscriberToken: SubscriberId!
+  $subscribedLists: [ListId!]!
+) {
+  savePreferences(
+    listToken: $listToken
+    subscriberToken: $subscriberToken
+    subscribedLists: $subscribedLists
+  ) {
+    ...PublicPreferencesFields
+  }
+}
+
+mutation PublicRequestDataDeletion($listToken: ListId!, $email: String!) {
+  requestDataDeletion(listToken: $listToken, email: $email)
+}
