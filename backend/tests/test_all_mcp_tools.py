@@ -1,10 +1,67 @@
 #!/usr/bin/env python3
-import json
-import urllib.request
-import sys
+"""End-to-end smoke test for every MCP tool.
 
-BASE_URL = "http://localhost:3000/v1/mcp"
-API_KEY = "Yk8gJ79bYxfFAGmwSS4panA52E5cG83LxF7aLMpl"
+Discovers the server's tools (`tools/list`) and calls each one with arguments
+synthesized from its input schema. Ids returned by create/list/get tools are
+chained into later calls (e.g. `create_brand` → `brand_id` for every brand
+tool, `list_suppression` → `suppression_id` for `delete_suppression`), and
+everything created is deleted again at the end.
+
+Environment:
+  MAILER_API_KEY  (required) API key of a main user; sent as X-Api-Key.
+  MAILER_URL      MCP endpoint, default http://localhost:3000/v1/mcp.
+  MCP_SKIP        Comma-separated tool names to skip. Tools that send real
+                  email (`send_*`) are skipped unless MCP_ALLOW_SEND=1.
+  MCP_SEED_IDS    Optional JSON object of known ids to start from, e.g.
+                  '{"brand_id": "<opaque id>"}' (used when no create tool
+                  provides them).
+
+Exit code 0 when every non-skipped tool was called and succeeded.
+"""
+
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+
+BASE_URL = os.environ.get("MAILER_URL", "http://localhost:3000/v1/mcp")
+API_KEY = os.environ.get("MAILER_API_KEY", "")
+RUN = str(int(time.time()))
+
+# Phases, in execution order.
+CREATE, READ, MODIFY, CLEAR, DELETE = range(5)
+
+VERB_PHASES = [
+    (re.compile(r"^(create|add|subscribe|import|duplicate)_?"), CREATE),
+    (re.compile(r"^(list|get|count|query|search|check|preview|export|compile)_?"), READ),
+    (re.compile(r"^(clear|purge|unsubscribe)_?"), CLEAR),
+    (re.compile(r"^(delete|remove)_"), DELETE),
+]
+
+# Values for well-known argument names.
+SAMPLES = {
+    "email": f"mcp-{RUN}@example.com",
+    "emails": [f"mcp-{RUN}-a@example.com", f"mcp-{RUN}-b@example.com"],
+    "domain": f"mcp-{RUN}.example",
+    "domains": [f"mcp-{RUN}-x.example"],
+    "name": f"MCP Test {RUN}",
+    "title": f"MCP Campaign {RUN}",
+    "subject": "MCP subject",
+    "from_name": "MCP Tester",
+    "from_email": "mcp-test@example.com",
+    "reply_to": "reply@example.com",
+    "html_text": "<p>Hello from MCP</p>",
+    "plain_text": "Hello from MCP",
+    "webhook_url": "https://example.com/mailer-webhook",
+    "notification_email": "ops@example.com",
+    "query": "mcp",
+}
+# Preferred enum values by argument name.
+ENUM_PREFERENCE = {"action": "webhook", "trigger": "subscribe"}
+
 
 class McpClient:
     def __init__(self, base_url, api_key):
@@ -13,10 +70,10 @@ class McpClient:
         self.session_id = None
         self.req_id = 0
 
-    def _send(self, payload):
-        self.req_id += 1
-        payload["id"] = self.req_id
-        data = json.dumps(payload).encode("utf-8")
+    def _send(self, payload, notify=False):
+        if not notify:
+            self.req_id += 1
+            payload["id"] = self.req_id
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
@@ -24,16 +81,22 @@ class McpClient:
         }
         if self.session_id:
             headers["mcp-session-id"] = self.session_id
-
-        req = urllib.request.Request(self.base_url, data=data, headers=headers)
-        with urllib.request.urlopen(req) as resp:
+        req = urllib.request.Request(
+            self.base_url, data=json.dumps(payload).encode(), headers=headers
+        )
+        with urllib.request.urlopen(req, timeout=60) as resp:
             if not self.session_id:
                 self.session_id = resp.headers.get("mcp-session-id")
-            body = resp.read().decode("utf-8")
-
+            body = resp.read().decode()
+        if notify:
+            return None
+        if body.lstrip().startswith("{"):
+            return json.loads(body)
         for line in body.splitlines():
-            if line.startswith("data: {"):
-                return json.loads(line[6:])
+            if line.startswith("data:") and line[5:].strip().startswith("{"):
+                msg = json.loads(line[5:].strip())
+                if msg.get("id") == payload["id"]:
+                    return msg
         return None
 
     def initialize(self):
@@ -41,268 +104,295 @@ class McpClient:
             "jsonrpc": "2.0",
             "method": "initialize",
             "params": {
-                "protocolVersion": "2024-11-05",
+                "protocolVersion": "2025-06-18",
                 "capabilities": {},
-                "clientInfo": {"name": "test-runner", "version": "1.0.0"}
-            }
+                "clientInfo": {"name": "mailer-mcp-test", "version": "1.0.0"},
+            },
         })
+        self._send({"jsonrpc": "2.0", "method": "notifications/initialized"}, notify=True)
         return res
 
     def list_tools(self):
-        return self._send({
-            "jsonrpc": "2.0",
-            "method": "tools/list"
-        })
+        tools, cursor = [], None
+        while True:
+            params = {"cursor": cursor} if cursor else {}
+            res = self._send({"jsonrpc": "2.0", "method": "tools/list", "params": params})
+            result = res["result"]
+            tools.extend(result["tools"])
+            cursor = result.get("nextCursor")
+            if not cursor:
+                return tools
 
     def call_tool(self, name, args):
-        res = self._send({
+        return self._send({
             "jsonrpc": "2.0",
             "method": "tools/call",
-            "params": {
-                "name": name,
-                "arguments": args
-            }
+            "params": {"name": name, "arguments": args},
         })
-        return res
+
 
 def parse_tool_result(res):
     if not res:
         return False, "No response"
     if "error" in res:
-        return False, f"RPC Error: {res['error']}"
+        return False, f"RPC error: {res['error']}"
     result = res.get("result", {})
     if result.get("isError"):
         content = result.get("content", [])
-        text = content[0].get("text") if content else "Unknown error"
-        return False, f"Tool Error: {text}"
+        return False, f"Tool error: {content[0].get('text') if content else 'unknown'}"
+    if "structuredContent" in result:
+        return True, result["structuredContent"]
     content = result.get("content", [])
     text = content[0].get("text") if content else ""
     try:
-        data = json.loads(text)
-        return True, data
+        return True, json.loads(text)
     except Exception:
         return True, text
 
-def run_tests():
-    client = McpClient(BASE_URL, API_KEY)
-    print("Initializing MCP connection...")
-    init_res = client.initialize()
-    print("Session ID:", client.session_id)
 
-    tools_res = client.list_tools()
-    all_tools = [t["name"] for t in tools_res["result"]["tools"]]
-    print(f"Discovered {len(all_tools)} tools.")
+def singular(word):
+    if word.endswith("ies"):
+        return word[:-3] + "y"
+    if word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
 
-    tested_tools = set()
-    failed_tools = set()
 
-    def test(name, args):
-        tested_tools.add(name)
-        print(f"\n[TEST] {name} with args {args}...")
-        res = client.call_tool(name, args)
-        ok, data = parse_tool_result(res)
-        if ok:
-            print(f"  ✓ SUCCESS: {str(data)[:120]}")
-            return data
+def verb_and_entity(tool_name):
+    """`list_lists_for_brand` → ('list', 'list'); `toggle_rule` → ('toggle', 'rule')."""
+    verb, _, rest = tool_name.partition("_")
+    rest = rest.split("_for_")[0].split("_from_")[0]
+    return verb, singular(rest) if rest else verb
+
+
+def phase_of(tool_name):
+    for pattern, phase in VERB_PHASES:
+        if pattern.match(tool_name):
+            return phase
+    return MODIFY
+
+
+def resolve(schema, root):
+    """Follow a local `$ref` and unwrap `anyOf/oneOf [X, null]`."""
+    seen = 0
+    while isinstance(schema, dict) and seen < 10:
+        seen += 1
+        if "$ref" in schema:
+            path = schema["$ref"].lstrip("#/").split("/")
+            node = root
+            for p in path:
+                node = node.get(p, {})
+            schema = node
+            continue
+        for key in ("anyOf", "oneOf"):
+            branches = schema.get(key, [])
+            options = [s for s in branches if s.get("type") != "null"]
+            # Only unwrap nullable unions (`X | null`), not enums.
+            if len(options) == 1 and len(branches) == 2:
+                schema = options[0]
+                break
         else:
-            print(f"  ✗ FAILED: {data}")
-            failed_tools.add(name)
-            return None
+            return schema
+    return schema
 
-    # 1. Brands
-    created_brand = test("create_brand", {
-        "name": "MCP Test Brand",
-        "from_name": "MCP Tester",
-        "from_email": "mcp-test@example.com",
-        "reply_to": "reply@example.com"
-    })
-    
-    brand_id = created_brand.get("id") if isinstance(created_brand, dict) else None
-    print(f"--> Created Brand ID: {brand_id}")
 
-    test("list_brands", {})
-    if brand_id:
-        test("get_brand", {"brand_id": brand_id})
-        test("update_brand", {"brand_id": brand_id, "name": "MCP Test Brand Updated"})
+def enum_values(schema):
+    if "enum" in schema:
+        return schema["enum"]
+    if "const" in schema:
+        return [schema["const"]]
+    values = []
+    for key in ("oneOf", "anyOf"):
+        for option in schema.get(key, []):
+            values.extend(enum_values(option))
+    return values
 
-    # 2. Lists
-    list_id = None
-    if brand_id:
-        created_list = test("create_list", {
-            "brand_id": brand_id,
-            "name": "MCP Test List"
-        })
-        list_id = created_list.get("id") if isinstance(created_list, dict) else None
-        print(f"--> Created List ID: {list_id}")
 
-        test("list_lists_for_brand", {"brand_id": brand_id})
+class Runner:
+    def __init__(self, client, tools):
+        self.client = client
+        self.tools = {t["name"]: t for t in tools}
+        self.ids = {}          # "brand_id" -> latest id
+        self.created = {}      # "brand" -> [ids created by this run], creation order
+        self.passed, self.failed, self.skipped = set(), {}, set()
 
-    if list_id:
-        test("get_list", {"list_id": list_id})
-        test("update_list", {"list_id": list_id, "name": "MCP Test List Updated"})
+    # ── argument synthesis ───────────────────────────────────────────────
+    def build_args(self, tool):
+        schema = tool.get("inputSchema", {}) or {}
+        props = schema.get("properties", {}) or {}
+        required = set(schema.get("required", []) or [])
+        args = {}
+        for name, raw in props.items():
+            prop = resolve(raw, schema)
+            if name.endswith("_id"):
+                if name in self.ids:
+                    if name in required or name == "brand_id":
+                        args[name] = self.ids[name]
+                elif name in required:
+                    return None  # dependency not available yet
+                continue
+            if name.endswith("_ids"):
+                key = name[:-1]
+                if key in self.ids:
+                    args[name] = [self.ids[key]]
+                elif name in required:
+                    return None
+                continue
+            values = enum_values(prop)
+            if values:
+                preferred = ENUM_PREFERENCE.get(name)
+                args[name] = preferred if preferred in values else values[0]
+            elif name in SAMPLES:
+                args[name] = SAMPLES[name]
+            elif name in required:
+                args[name] = self.fallback(prop)
+        return args
 
-    # 3. Subscribers
-    if list_id:
-        test("subscribe", {
-            "list_id": list_id,
-            "email": "sub1@example.com",
-            "name": "Subscriber One"
-        })
-        test("subscribe", {
-            "list_id": list_id,
-            "email": "sub2@example.com",
-            "name": "Subscriber Two"
-        })
-        test("get_subscriber_status", {
-            "list_id": list_id,
-            "email": "sub1@example.com"
-        })
-        test("get_subscriber_count", {
-            "list_id": list_id
-        })
-        test("query_subscribers", {
-            "list_id": 1
-        })
-        test("unsubscribe", {
-            "list_id": list_id,
-            "email": "sub1@example.com"
-        })
-        test("delete_subscriber", {
-            "list_id": list_id,
-            "email": "sub2@example.com"
-        })
+    @staticmethod
+    def fallback(prop):
+        t = prop.get("type")
+        if isinstance(t, list):
+            t = next((x for x in t if x != "null"), "string")
+        return {"integer": 1, "number": 1, "boolean": True, "array": [], "object": {}}.get(
+            t, "mcp-test"
+        )
 
-    # 4. Templates
-    template_id = None
-    if brand_id:
-        created_tmpl = test("create_template", {
-            "brand_id": brand_id,
-            "name": "MCP Template",
-            "html_text": "<h1>Hello from MCP</h1>"
-        })
-        template_id = created_tmpl.get("id") if isinstance(created_tmpl, dict) else None
-        print(f"--> Created Template ID: {template_id}")
+    # ── id harvesting ────────────────────────────────────────────────────
+    def remember(self, entity, value, created):
+        key = f"{entity}_id"
+        if created or key not in self.ids:
+            self.ids[key] = value
+        if created and value not in self.created.setdefault(entity, []):
+            self.created[entity].append(value)
 
-        test("list_templates", {"brand_id": brand_id})
+    def harvest(self, tool_name, data):
+        verb, entity = verb_and_entity(tool_name)
+        created = phase_of(tool_name) == CREATE
+        if isinstance(data, list):
+            if data and isinstance(data[0], dict) and isinstance(data[0].get("id"), str):
+                self.remember(entity, data[0]["id"], False)
+            return
+        if not isinstance(data, dict):
+            return
+        if isinstance(data.get("id"), str):
+            self.remember(entity, data["id"], created)
+        for key, value in data.items():
+            if key.endswith("_id") and isinstance(value, str) and key != "brand_id":
+                self.remember(key[:-3], value, created and key == f"{entity}_id")
+            elif isinstance(value, list) and value and isinstance(value[0], dict):
+                first = value[0].get("id")
+                if isinstance(first, str):
+                    self.remember(singular(key), first, False)
 
-    if template_id:
-        test("update_template", {
-            "template_id": template_id,
-            "name": "MCP Template Updated"
-        })
+    # ── execution ────────────────────────────────────────────────────────
+    def call(self, name, args):
+        print(f"\n[TEST] {name} {json.dumps(args)[:160]}")
+        ok, data = parse_tool_result(self.client.call_tool(name, args))
+        if ok:
+            print(f"  OK   {str(data)[:160]}")
+            self.passed.add(name)
+            self.harvest(name, data)
+        else:
+            print(f"  FAIL {data}")
+            self.failed[name] = data
+        return ok, data
 
-    # 5. Campaigns
-    campaign_id = None
-    if brand_id and list_id:
-        created_camp = test("create_campaign", {
-            "brand_id": brand_id,
-            "list_ids": [list_id],
-            "title": "MCP Campaign Title",
-            "from_name": "MCP Campaigner",
-            "from_email": "camp@example.com",
-            "reply_to": "reply@example.com",
-            "subject": "MCP Subject",
-            "html_text": "<p>Hello Campaign</p>"
-        })
-        if isinstance(created_camp, dict):
-            campaign_id = created_camp.get("campaign_id")
-        print(f"--> Created Campaign ID: {campaign_id}")
+    def run_phase(self, names):
+        pending = list(names)
+        while pending:
+            progressed = False
+            for name in list(pending):
+                args = self.build_args(self.tools[name])
+                if args is None:
+                    continue
+                pending.remove(name)
+                progressed = True
+                self.call(name, args)
+            if not progressed:
+                break
+        return pending
 
-        test("list_campaigns", {})
+    def delete_order(self, names):
+        """Children first: reverse order of first creation; brand last."""
+        order = list(self.created)
 
-    if campaign_id:
-        test("get_campaign_report", {"campaign_id": campaign_id})
+        def key(name):
+            _, entity = verb_and_entity(name)
+            return -order.index(entity) if entity in order else -len(order)
 
-    # 6. Segments
-    segment_id = None
-    if brand_id and list_id:
-        created_seg = test("create_segment", {
-            "brand_id": brand_id,
-            "list_id": list_id,
-            "name": "MCP Segment"
-        })
-        segment_id = created_seg.get("id") if isinstance(created_seg, dict) else None
-        print(f"--> Created Segment ID: {segment_id}")
+        return sorted(names, key=key)
 
-        test("list_segments", {"brand_id": brand_id})
+    def run(self, skip):
+        by_phase = {p: [] for p in range(5)}
+        for name in self.tools:
+            if name in skip:
+                self.skipped.add(name)
+            else:
+                by_phase[phase_of(name)].append(name)
+        # Brand first so everything else can chain off it.
+        by_phase[CREATE].sort(key=lambda n: (n != "create_brand", n))
 
-    # 7. Rules
-    rule_id = None
-    if brand_id:
-        created_rule = test("create_rule", {
-            "brand_id": brand_id,
-            "trigger": "subscribe",
-            "action": "webhook",
-            "webhook_url": "https://example.com/webhook"
-        })
-        rule_id = created_rule.get("id") if isinstance(created_rule, dict) else None
-        print(f"--> Created Rule ID: {rule_id}")
+        untested = []
+        for phase in (CREATE, READ, MODIFY):
+            untested += self.run_phase(by_phase[phase])
 
-        test("list_rules", {"brand_id": brand_id})
+        # Entries we only discovered (e.g. suppression rows) are deleted
+        # before the clear_* tools empty their collections.
+        leaf = [n for n in by_phase[DELETE] if verb_and_entity(n)[1] not in self.created]
+        untested += self.run_phase(leaf)
+        untested += self.run_phase(by_phase[CLEAR])
 
-    if rule_id:
-        test("toggle_rule", {"rule_id": rule_id})
+        # Deletes: one call per id created by this run, children first.
+        for name in self.delete_order([n for n in by_phase[DELETE] if n not in leaf]):
+            _, entity = verb_and_entity(name)
+            ids = list(reversed(self.created.get(entity, [])))
+            if not ids and f"{entity}_id" in self.ids:
+                ids = [self.ids[f"{entity}_id"]]
+            if not ids:
+                untested.append(name)
+                continue
+            for value in ids:
+                self.ids[f"{entity}_id"] = value
+                args = self.build_args(self.tools[name])
+                if args is None:
+                    untested.append(name)
+                    break
+                self.call(name, args)
+        return untested
 
-    # 8. Settings - Suppression
-    supp_id = None
-    if brand_id:
-        test("add_suppression", {
-            "brand_id": brand_id,
-            "email": "suppressed@example.com"
-        })
-        supp_list = test("list_suppression", {"brand_id": brand_id})
-        if isinstance(supp_list, list) and len(supp_list) > 0:
-            supp_id = supp_list[0].get("id")
-        if supp_id:
-            test("delete_suppression", {"id": supp_id})
 
-    # 8. Settings - Blocked Domains
-    dom_id = None
-    if brand_id:
-        test("add_blocked_domain", {
-            "brand_id": brand_id,
-            "domain": "spam-domain.com"
-        })
-        dom_list = test("list_blocked_domains", {"brand_id": brand_id})
-        if isinstance(dom_list, list) and len(dom_list) > 0:
-            dom_id = dom_list[0].get("id")
-        if dom_id:
-            test("delete_blocked_domain", {"id": dom_id})
+def main():
+    if not API_KEY:
+        print("Set MAILER_API_KEY to the API key of a main user.", file=sys.stderr)
+        sys.exit(2)
+    skip = {s.strip() for s in os.environ.get("MCP_SKIP", "").split(",") if s.strip()}
 
-    # Teardown / Deletes
-    if rule_id:
-        test("delete_rule", {"rule_id": rule_id})
+    client = McpClient(BASE_URL, API_KEY)
+    print(f"Connecting to {BASE_URL} ...")
+    try:
+        client.initialize()
+        tools = client.list_tools()
+    except urllib.error.HTTPError as e:
+        print(f"MCP handshake failed: HTTP {e.code} {e.read().decode()[:200]}", file=sys.stderr)
+        sys.exit(2)
+    print(f"Session {client.session_id}; discovered {len(tools)} tools.")
+    if os.environ.get("MCP_ALLOW_SEND") != "1":
+        skip |= {t["name"] for t in tools if t["name"].startswith("send_")}
 
-    if segment_id:
-        test("delete_segment", {"segment_id": segment_id})
+    runner = Runner(client, tools)
+    seed = os.environ.get("MCP_SEED_IDS")
+    if seed:
+        runner.ids.update(json.loads(seed))
+    untested = sorted(set(runner.run(skip)))
 
-    if campaign_id:
-        test("delete_campaign", {"campaign_id": campaign_id})
+    print("\n" + "=" * 60)
+    print(f"Tools discovered: {len(tools)}")
+    print(f"Passed:           {len(runner.passed)}")
+    print(f"Failed:           {len(runner.failed)} {sorted(runner.failed) or ''}")
+    print(f"Skipped:          {len(runner.skipped)} {sorted(runner.skipped) or ''}")
+    print(f"Not runnable:     {len(untested)} {untested or ''}")
+    sys.exit(0 if not runner.failed and not untested else 1)
 
-    if template_id:
-        test("delete_template", {"template_id": template_id})
-
-    if list_id:
-        test("delete_list", {"list_id": list_id})
-
-    if brand_id:
-        test("delete_brand", {"brand_id": brand_id})
-
-    print("\n" + "="*50)
-    print("SUMMARY")
-    print("="*50)
-    print(f"Total Tools Discovered: {len(all_tools)}")
-    print(f"Total Tools Tested:     {len(tested_tools)}")
-    untested = set(all_tools) - tested_tools
-    print(f"Untested Tools:         {len(untested)} {untested if untested else ''}")
-    print(f"Failed Tools:           {len(failed_tools)} {failed_tools if failed_tools else ''}")
-    
-    if len(failed_tools) == 0 and len(untested) == 0:
-        print("\n ALL 37 MCP TOOLS PASSED SUCCESSFULLY! ")
-        sys.exit(0)
-    else:
-        print("\n SOME MCP TOOLS FAILED OR WERE NOT TESTED.")
-        sys.exit(1)
 
 if __name__ == "__main__":
-    run_tests()
+    main()
