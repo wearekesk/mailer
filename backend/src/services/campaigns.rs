@@ -1478,6 +1478,50 @@ pub async fn send_test_email(
     Ok(())
 }
 
+// ── Web version ─────────────────────────────────────────────────────────────
+
+/// Public "view in browser" page (`/w/:campaign/:subscriber`), personalised
+/// for the subscriber. Token-gated rather than actor-checked: the opaque
+/// tokens come from the email itself. Drafts and scheduled campaigns are
+/// never shown; a subscriber outside the campaign's brand (or token `0`)
+/// gets a generic rendering.
+pub async fn web_version(
+    db: &DatabaseConnection,
+    app_url: &str,
+    campaign_id: i32,
+    subscriber_id: i32,
+) -> AppResult<String> {
+    use crate::database::entities::lists;
+    let c = reload(db, campaign_id).await?;
+    if matches!(
+        status_of(&c),
+        CampaignStatus::Draft | CampaignStatus::Scheduled
+    ) {
+        return Err(AppError::not_found(format!("campaign {campaign_id}")));
+    }
+    let mut sub = None;
+    let mut list_fields = String::new();
+    if subscriber_id > 0
+        && let Some(s) = subscribers::Entity::find_by_id(subscriber_id)
+            .one(db)
+            .await?
+        && let Some(l) = lists::Entity::find_by_id(s.list.unwrap_or_default())
+            .one(db)
+            .await?
+        && l.app == c.app
+    {
+        list_fields = l.custom_fields.unwrap_or_default();
+        sub = Some(s);
+    }
+    let sub = sub.unwrap_or_else(|| crate::services::preview::dummy_subscriber("", ""));
+    let ctx = Context::build(&sub, sub.list.unwrap_or(0), c.id, &list_fields, app_url);
+    let html = c
+        .html_text
+        .filter(|h| !h.trim().is_empty())
+        .unwrap_or_else(|| "<p>No content.</p>".into());
+    Ok(personalization::render(&html, &ctx))
+}
+
 // ── CSV export ──────────────────────────────────────────────────────────────
 
 /// Every campaign of a brand (for the `/files/brands/{id}/campaigns.csv`

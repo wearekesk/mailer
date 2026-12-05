@@ -236,3 +236,92 @@ fn html_escape(s: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
 }
+
+// ── Authorized previews (`GET /files/.../preview`) ──────────────────────────
+
+/// What to preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewTarget {
+    Campaign(i32),
+    Template(i32),
+    AresEmail(i32),
+}
+
+/// Render a preview for the caller. `chrome = false` returns just the
+/// personalised body (thumbnails, iframes); `true` wraps it in the metadata
+/// bar of [`build_preview`].
+pub async fn render_for<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    actor: &crate::auth::Actor,
+    app_url: &str,
+    target: PreviewTarget,
+    mode: PreviewMode,
+    chrome: bool,
+) -> crate::utils::errors::AppResult<String> {
+    use crate::services::{autoresponders, campaigns, templates};
+
+    let (kind, subject, from_name, from_email, html, plain, campaign_id) = match target {
+        PreviewTarget::Campaign(id) => {
+            let c = campaigns::get(db, actor, id).await?;
+            (
+                "Campaign",
+                c.subject,
+                c.from_name,
+                c.from_email,
+                c.html_text,
+                c.plain_text,
+                id,
+            )
+        }
+        PreviewTarget::Template(id) => {
+            let t = templates::get(db, actor, id).await?;
+            (
+                "Template",
+                t.template_name,
+                t.from_name,
+                t.from_email,
+                t.html_text,
+                t.plain_text,
+                0,
+            )
+        }
+        PreviewTarget::AresEmail(id) => {
+            let (e, _, _) = autoresponders::get_email(db, actor, id).await?;
+            (
+                "Autoresponder email",
+                e.title,
+                e.from_name,
+                e.from_email,
+                e.html_text,
+                e.plain_text,
+                0,
+            )
+        }
+    };
+    let dummy = dummy_subscriber("preview@example.com", "Preview Recipient");
+    let ctx = Context::build(&dummy, 0, campaign_id, "", app_url);
+    let html = html.unwrap_or_default();
+    let plain = plain.unwrap_or_default();
+    if !chrome {
+        return Ok(match mode {
+            PreviewMode::Html => render(&html, &ctx),
+            PreviewMode::Plain => format!(
+                "<pre style=\"white-space:pre-wrap;font:13px/1.6 monospace\">{}</pre>",
+                html_escape(&render(&plain, &ctx))
+            ),
+        });
+    }
+    Ok(build_preview(
+        &html,
+        &plain,
+        mode,
+        PreviewMeta {
+            kind,
+            subject: subject.as_deref().unwrap_or(""),
+            from_name: from_name.as_deref().unwrap_or(""),
+            from_email: from_email.as_deref().unwrap_or(""),
+            back_href: "javascript:history.back()",
+        },
+        &ctx,
+    ))
+}

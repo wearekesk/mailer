@@ -1,3 +1,4 @@
+pub mod files;
 pub mod subscription;
 pub mod tracking;
 pub mod webhooks;
@@ -64,6 +65,7 @@ pub fn build(state: AppState) -> impl poem::Endpoint {
         .at("/healthz", get(healthz))
         // ── Model Context Protocol (MCP for AI Agents) ────────────────────────
         .nest("/v1/mcp", crate::mcp::mcp_endpoint(state.clone()))
+        .nest("/files", files::routes())
         .nest("/uploads", StaticFilesEndpoint::new("./uploads"))
         // Attach shared state so every handler can extract Data<&AppState>
         .data(crate::graphql::build_schema(Some(state.clone())))
