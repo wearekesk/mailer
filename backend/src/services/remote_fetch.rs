@@ -1,14 +1,16 @@
-//! Outbound HTTP on behalf of users (HTML import, link checks), guarded
-//! against SSRF:
+//! Outbound HTTP on behalf of users (HTML import, link checks, rule
+//! webhooks), built on shared `reqwest` clients hardened against SSRF:
 //!
-//! - only `http`/`https` URLs, no embedded credentials;
-//! - the host is resolved once and every address must be public (no
-//!   loopback, private, link-local, multicast, unspecified, CGNAT, IPv6 ULA,
-//!   or IPv4-mapped/compatible/NAT64 forms of those); the connection is then
-//!   pinned to the vetted address so DNS rebinding can't swap it;
-//! - redirects are followed manually (max [`MAX_REDIRECTS`]) and every hop is
-//!   re-validated;
-//! - a total timeout and a body-size cap.
+//! - only `http`/`https` URLs, no embedded credentials, no `localhost` /
+//!   `*.internal` names and no non-public IP literals ([`parse_url`]);
+//! - DNS goes through [`PublicOnlyResolver`]: if any resolved address is
+//!   non-public (loopback, private, link-local, multicast, CGNAT, ULA,
+//!   IPv4-mapped forms, …) the lookup fails, so reqwest never connects to it.
+//!   Because the check happens inside the connector, it also covers every
+//!   redirect hop and DNS rebinding between hops;
+//! - reqwest's redirect policy re-validates each hop's URL shape (max
+//!   [`MAX_REDIRECTS`]); webhooks never follow redirects;
+//! - per-request timeouts and a body-size cap.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
@@ -123,97 +125,117 @@ pub fn parse_url(raw: &str) -> Result<Url, FetchError> {
     }
 }
 
-/// Resolve the URL's host and return one vetted public socket address.
-/// Every resolved address must be public (an attacker-controlled DNS name
-/// returning a mix is refused outright).
-pub async fn resolve_public(url: &Url) -> Result<SocketAddr, FetchError> {
-    let port = url.port_or_known_default().ok_or(FetchError::InvalidUrl)?;
-    let addrs: Vec<SocketAddr> = match url.host() {
-        Some(Host::Ipv4(ip)) => vec![SocketAddr::new(IpAddr::V4(ip), port)],
-        Some(Host::Ipv6(ip)) => vec![SocketAddr::new(IpAddr::V6(ip), port)],
-        Some(Host::Domain(d)) => tokio::net::lookup_host((d, port))
-            .await
-            .map_err(|_| FetchError::Resolve)?
-            .collect(),
-        None => return Err(FetchError::InvalidUrl),
-    };
-    if addrs.is_empty() {
-        return Err(FetchError::Resolve);
+/// The resolver error raised for non-public destinations.
+#[derive(Debug)]
+struct ForbiddenDestination;
+
+impl std::fmt::Display for ForbiddenDestination {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("destination resolves to a non-public address")
     }
-    if addrs.iter().any(|a| is_forbidden_ip(a.ip())) {
-        return Err(FetchError::ForbiddenHost);
-    }
-    Ok(addrs[0])
 }
 
-fn client_for(
-    url: &Url,
-    addr: SocketAddr,
-    timeout: Duration,
-) -> Result<reqwest::Client, FetchError> {
-    let mut b = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(timeout)
-        .connect_timeout(timeout)
-        .user_agent(concat!("Mailer/", env!("CARGO_PKG_VERSION")));
-    if let Some(Host::Domain(d)) = url.host() {
-        b = b.resolve(d, addr);
+impl std::error::Error for ForbiddenDestination {}
+
+/// DNS resolver that refuses names resolving to any non-public address.
+/// Refusing the whole name (rather than filtering) stops attacker DNS from
+/// mixing a public and a private record.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PublicOnlyResolver;
+
+impl reqwest::dns::Resolve for PublicOnlyResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            let addrs: Vec<SocketAddr> =
+                tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
+            if addrs.is_empty() || addrs.iter().any(|a| is_forbidden_ip(a.ip())) {
+                return Err(Box::new(ForbiddenDestination) as _);
+            }
+            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+        })
     }
-    b.build().map_err(|e| FetchError::Http(e.to_string()))
 }
+
+fn builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .dns_resolver(PublicOnlyResolver)
+        .connect_timeout(Duration::from_secs(10))
+        .user_agent(concat!("Mailer/", env!("CARGO_PKG_VERSION")))
+}
+
+/// Client for user-supplied URLs: follows up to [`MAX_REDIRECTS`] redirects,
+/// re-checking each hop's URL (hostnames are vetted by the resolver).
+static FOLLOWING: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
+    builder()
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= MAX_REDIRECTS {
+                attempt.error(FetchError::TooManyRedirects)
+            } else if let Err(e) = parse_url(attempt.url().as_str()) {
+                attempt.error(e)
+            } else {
+                attempt.follow()
+            }
+        }))
+        .build()
+        .expect("reqwest client")
+});
+
+/// Client that never follows redirects (webhooks).
+static NO_REDIRECT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
+    builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("reqwest client")
+});
 
 fn map_reqwest(e: reqwest::Error) -> FetchError {
+    // Walk the source chain for our own guard errors.
+    let mut src: Option<&(dyn std::error::Error + 'static)> = Some(&e);
+    while let Some(err) = src {
+        if err.is::<ForbiddenDestination>() {
+            return FetchError::ForbiddenHost;
+        }
+        if let Some(f) = err.downcast_ref::<FetchError>() {
+            return f.clone();
+        }
+        src = err.source();
+    }
     if e.is_timeout() {
         FetchError::Timeout
+    } else if e.is_connect() {
+        FetchError::Resolve
     } else {
         FetchError::Http(e.without_url().to_string())
     }
 }
 
-/// Send `method` to `raw`, following redirects safely. Returns the final
-/// response (status may be non-2xx).
-async fn send_guarded(
+async fn send(
+    client: &reqwest::Client,
     method: reqwest::Method,
     raw: &str,
     timeout: Duration,
 ) -> Result<reqwest::Response, FetchError> {
-    let mut url = parse_url(raw)?;
-    for _ in 0..=MAX_REDIRECTS {
-        let addr = resolve_public(&url).await?;
-        let client = client_for(&url, addr, timeout)?;
-        let resp = client
-            .request(method.clone(), url.clone())
-            .send()
-            .await
-            .map_err(map_reqwest)?;
-        if resp.status().is_redirection()
-            && let Some(loc) = resp
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .and_then(|v| v.to_str().ok())
-        {
-            let next = url.join(loc).map_err(|_| FetchError::InvalidUrl)?;
-            url = parse_url(next.as_str())?;
-            continue;
-        }
-        return Ok(resp);
-    }
-    Err(FetchError::TooManyRedirects)
+    let url = parse_url(raw)?;
+    client
+        .request(method, url)
+        .timeout(timeout)
+        .send()
+        .await
+        .map_err(map_reqwest)
 }
 
-/// POST a JSON body to a public URL (rule webhooks). Redirects are not
-/// followed; the destination is resolved and vetted exactly like fetches, and
-/// the connection is pinned to the vetted address (no DNS rebinding).
+/// POST a JSON body to a public URL (rule webhooks); redirects are not
+/// followed. Returns the HTTP status.
 pub async fn post_json(
     raw: &str,
     body: &serde_json::Value,
     timeout: Duration,
 ) -> Result<u16, FetchError> {
     let url = parse_url(raw)?;
-    let addr = resolve_public(&url).await?;
-    let client = client_for(&url, addr, timeout)?;
-    let resp = client
+    let resp = NO_REDIRECT
         .post(url)
+        .timeout(timeout)
         .json(body)
         .send()
         .await
@@ -232,7 +254,7 @@ pub struct FetchedText {
 /// `max_bytes`, within [`FETCH_TIMEOUT`] overall.
 pub async fn fetch_text(raw: &str, max_bytes: usize) -> Result<FetchedText, FetchError> {
     let fut = async {
-        let mut resp = send_guarded(reqwest::Method::GET, raw, FETCH_TIMEOUT).await?;
+        let mut resp = send(&FOLLOWING, reqwest::Method::GET, raw, FETCH_TIMEOUT).await?;
         if resp
             .content_length()
             .is_some_and(|n| n as usize > max_bytes)
@@ -261,10 +283,10 @@ pub async fn fetch_text(raw: &str, max_bytes: usize) -> Result<FetchedText, Fetc
 /// the final HTTP status.
 pub async fn probe(raw: &str, timeout: Duration) -> Result<u16, FetchError> {
     let fut = async {
-        let resp = send_guarded(reqwest::Method::HEAD, raw, timeout).await?;
+        let resp = send(&FOLLOWING, reqwest::Method::HEAD, raw, timeout).await?;
         let status = resp.status().as_u16();
         if matches!(status, 405 | 501 | 403) {
-            let resp = send_guarded(reqwest::Method::GET, raw, timeout).await?;
+            let resp = send(&FOLLOWING, reqwest::Method::GET, raw, timeout).await?;
             return Ok(resp.status().as_u16());
         }
         Ok(status)
@@ -385,12 +407,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn resolve_rejects_loopback_names() {
-        let url = Url::parse("http://127.0.0.1.nip.invalid/").unwrap();
-        // Unresolvable → Resolve error (never a request).
-        assert!(resolve_public(&url).await.is_err());
-        let url = Url::parse("http://[::1]:80/").unwrap();
-        assert_eq!(resolve_public(&url).await, Err(FetchError::ForbiddenHost));
+    async fn resolver_refuses_names_pointing_inside() {
+        use reqwest::dns::Resolve;
+        // `localhost` resolves to loopback: the resolver must refuse it, so a
+        // hostname (e.g. a redirect target or rebinding DNS) can never reach
+        // an internal address.
+        let name: reqwest::dns::Name = "localhost".parse().unwrap();
+        let err = PublicOnlyResolver
+            .resolve(name)
+            .await
+            .err()
+            .expect("refused");
+        assert!(err.is::<ForbiddenDestination>());
     }
 
     #[tokio::test]
@@ -404,6 +432,22 @@ mod tests {
         assert_eq!(
             fetch_text("http://10.0.0.1/", 1024).await.unwrap_err(),
             FetchError::ForbiddenHost
+        );
+    }
+
+    /// Needs network: `cargo test -- --ignored remote_fetch`.
+    #[tokio::test]
+    #[ignore]
+    async fn fetches_public_page_and_follows_redirects() {
+        let page = fetch_text("http://example.com/", 1 << 20).await.unwrap();
+        assert_eq!(page.status, 200);
+        assert!(page.body.contains("Example Domain"));
+        // http→https style redirect chain on a public host
+        assert_eq!(
+            probe("http://github.com/", Duration::from_secs(10))
+                .await
+                .unwrap(),
+            200
         );
     }
 }
