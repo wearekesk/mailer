@@ -326,11 +326,13 @@ pub async fn timeline<C: ConnectionTrait>(
     };
     let rows: Vec<(i64, i16, i64)> = tracking_events::Entity::find()
         .select_only()
-        .column_as(bucket_expr.clone(), "bucket")
+        .column_as(bucket_expr, "bucket")
         .column(T::Kind)
         .column_as(Expr::col(T::Id).count(), "n")
         .filter(filter)
-        .group_by(bucket_expr)
+        // Group by the output alias: the bucket expression carries bound
+        // parameters, which Postgres won't match against the SELECT list.
+        .group_by(Expr::col(sea_orm::sea_query::Alias::new("bucket")))
         .group_by(T::Kind)
         .into_tuple()
         .all(db)

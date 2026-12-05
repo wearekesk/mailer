@@ -103,16 +103,19 @@ pub fn status_condition(status: CampaignStatus) -> Condition {
     };
     let recipients = Func::coalesce([Expr::col(Col::Recipients), Expr::val(0)]);
     let to_send = Func::coalesce([Expr::col(Col::ToSend), Expr::val(0)]);
+    // `not_stopped` is an OR group: it must be nested inside an AND, never
+    // extended directly.
+    let active = Condition::all().add(not_stopped);
     match status {
         CampaignStatus::Stopped => stopped,
-        CampaignStatus::Sending => not_stopped
+        CampaignStatus::Sending => active
             .add(set(Col::Sent))
             .add(Expr::expr(recipients).lt(Expr::expr(to_send))),
-        CampaignStatus::Sent => not_stopped
+        CampaignStatus::Sent => active
             .add(set(Col::Sent))
             .add(Expr::expr(recipients).gte(Expr::expr(to_send))),
-        CampaignStatus::Scheduled => not_stopped.add(unset(Col::Sent)).add(set(Col::SendDate)),
-        CampaignStatus::Draft => not_stopped.add(unset(Col::Sent)).add(unset(Col::SendDate)),
+        CampaignStatus::Scheduled => active.add(unset(Col::Sent)).add(set(Col::SendDate)),
+        CampaignStatus::Draft => active.add(unset(Col::Sent)).add(unset(Col::SendDate)),
     }
 }
 
@@ -1667,9 +1670,22 @@ mod tests {
             .filter(status_condition(CampaignStatus::Sending))
             .build(DbBackend::Postgres)
             .to_string();
-        assert!(
-            sql.contains("COALESCE(\"recipients\", 0) < COALESCE(\"to_send\", 0)"),
-            "{sql}"
+        let where_clause = sql.split(" WHERE ").nth(1).unwrap();
+        assert_eq!(
+            where_clause,
+            "(\"campaign_stopped\" IS NULL OR \"campaign_stopped\" <> 1) \
+             AND (\"sent\" IS NOT NULL AND \"sent\" <> '' AND \"sent\" <> '0') \
+             AND COALESCE(\"recipients\", 0) < COALESCE(\"to_send\", 0)"
+        );
+        let sql = campaigns::Entity::find()
+            .filter(status_condition(CampaignStatus::Draft))
+            .build(DbBackend::Postgres)
+            .to_string();
+        assert_eq!(
+            sql.split(" WHERE ").nth(1).unwrap(),
+            "(\"campaign_stopped\" IS NULL OR \"campaign_stopped\" <> 1) \
+             AND (\"sent\" IS NULL OR \"sent\" = '' OR \"sent\" = '0') \
+             AND (\"send_date\" IS NULL OR \"send_date\" = '' OR \"send_date\" = '0')"
         );
     }
 
