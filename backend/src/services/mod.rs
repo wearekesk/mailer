@@ -15,6 +15,7 @@ pub mod pagination;
 pub mod personalization;
 pub mod preview;
 pub mod rate_limit;
+pub mod remote_fetch;
 pub mod reports;
 pub mod rules;
 pub mod scheduler;
