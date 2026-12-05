@@ -3,7 +3,7 @@
 //! - `GET /files/brands/{id}/blocked-domains.csv`
 
 use poem::{
-    Request, Response, Route, get, handler,
+    Request, Response, handler,
     web::{Data, Path},
 };
 
