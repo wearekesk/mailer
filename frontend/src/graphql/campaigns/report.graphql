@@ -1,0 +1,112 @@
+fragment CampaignRecipientPage on RecipientActivityConnection {
+  totalCount
+  pageInfo {
+    hasNextPage
+    hasPreviousPage
+    startCursor
+    endCursor
+  }
+  nodes {
+    subscriberId
+    email
+    name
+    at
+  }
+}
+
+query CampaignReport($id: CampaignId!, $bucket: TimelineBucket) {
+  campaign(id: $id) {
+    id
+    title
+    subject
+    label
+    status
+    fromName
+    fromEmail
+    recipients
+    toSend
+    sentAt
+    scheduledAt
+    timezone
+    previewUrl
+    webVersionUrl
+    brand {
+      id
+      name
+    }
+    report {
+      recipients
+      toSend
+      uniqueOpens
+      totalOpens
+      uniqueClickers
+      totalClicks
+      unsubscribed
+      bounced
+      complained
+      topLinks(first: 20) {
+        url
+        clicks
+        uniqueClicks
+      }
+      topCountries(first: 10) {
+        country
+        count
+      }
+      timeline(bucket: $bucket) {
+        at
+        opens
+        clicks
+      }
+    }
+  }
+}
+
+query CampaignReportRecipients(
+  $id: CampaignId!
+  $first: Int
+  $after: String
+  $last: Int
+  $before: String
+  $unsubscribed: Boolean!
+  $bounced: Boolean!
+  $complained: Boolean!
+) {
+  campaign(id: $id) {
+    id
+    report {
+      unsubscribedSubscribers(first: $first, after: $after, last: $last, before: $before) @include(if: $unsubscribed) {
+        ...CampaignRecipientPage
+      }
+      bouncedSubscribers(first: $first, after: $after, last: $last, before: $before) @include(if: $bounced) {
+        ...CampaignRecipientPage
+      }
+      complainedSubscribers(first: $first, after: $after, last: $last, before: $before) @include(if: $complained) {
+        ...CampaignRecipientPage
+      }
+    }
+  }
+}
+
+query CampaignStatusPoll($id: CampaignId!) {
+  campaign(id: $id) {
+    id
+    status
+    recipients
+    toSend
+  }
+}
+
+mutation CampaignStop($id: CampaignId!) {
+  stopCampaign(id: $id) {
+    id
+    status
+  }
+}
+
+mutation CampaignSaveAsTemplate($id: CampaignId!, $name: String!) {
+  saveCampaignAsTemplate(id: $id, name: $name) {
+    id
+    name
+  }
+}
