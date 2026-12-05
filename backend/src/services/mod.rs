@@ -1,5 +1,7 @@
+pub mod account;
 pub mod attachments;
 pub mod auth;
+pub mod authz;
 pub mod autoresponders;
 pub mod brands;
 pub mod campaigns;
@@ -9,8 +11,10 @@ pub mod housekeeping;
 pub mod list_emails;
 pub mod lists;
 pub mod mailer;
+pub mod pagination;
 pub mod personalization;
 pub mod preview;
+pub mod rate_limit;
 pub mod reports;
 pub mod rules;
 pub mod scheduler;

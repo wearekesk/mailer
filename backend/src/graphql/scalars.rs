@@ -1,0 +1,43 @@
+//! GraphQL scalars for opaque ids: one named scalar per resource type
+//! (`BrandId`, `ListId`, …). Values are the same encrypted tokens used
+//! everywhere else; a token for one type never parses as another.
+
+use async_graphql::{InputValueError, InputValueResult, Scalar, ScalarType, Value};
+
+use crate::utils::opaque_id::*;
+
+macro_rules! opaque_scalar {
+    ($tag:ty, $name:literal, $desc:literal) => {
+        #[Scalar(name = $name, use_type_description = false)]
+        /// Opaque identifier
+        impl ScalarType for OpaqueId<$tag> {
+            fn parse(value: Value) -> InputValueResult<Self> {
+                match &value {
+                    Value::String(s) => s
+                        .parse::<OpaqueId<$tag>>()
+                        .map_err(|_| InputValueError::custom(concat!("invalid ", $name))),
+                    _ => Err(InputValueError::expected_type(value)),
+                }
+            }
+
+            fn to_value(&self) -> Value {
+                Value::String(self.to_string())
+            }
+        }
+    };
+}
+
+opaque_scalar!(Brand, "BrandId", "brand");
+opaque_scalar!(List, "ListId", "list");
+opaque_scalar!(Campaign, "CampaignId", "campaign");
+opaque_scalar!(Segment, "SegmentId", "segment");
+opaque_scalar!(SegmentCondition, "SegmentConditionId", "segment condition");
+opaque_scalar!(Subscriber, "SubscriberId", "subscriber");
+opaque_scalar!(Link, "LinkId", "link");
+opaque_scalar!(Template, "TemplateId", "template");
+opaque_scalar!(Rule, "RuleId", "rule");
+opaque_scalar!(Autoresponder, "AutoresponderId", "autoresponder");
+opaque_scalar!(AresEmail, "AresEmailId", "autoresponder email");
+opaque_scalar!(Suppression, "SuppressionId", "suppression entry");
+opaque_scalar!(BlockedDomain, "BlockedDomainId", "blocked domain");
+opaque_scalar!(User, "UserId", "user");

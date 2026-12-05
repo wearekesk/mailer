@@ -1,0 +1,210 @@
+//! GraphQL API (async-graphql 8) at `POST /graphql`.
+//!
+//! The single entry point for the Next.js app and API clients. Resolvers are
+//! thin: they decode ids, call the authorized service layer with the request
+//! [`Actor`](crate::auth::Actor), and map models to GraphQL types. Errors are
+//! plain `AppError`s (`?`); the handler rewrites them into public messages
+//! with a stable `extensions.code`.
+
+pub mod connection;
+pub mod context;
+pub mod scalars;
+
+pub mod account;
+pub mod brands;
+pub mod templates;
+
+use async_graphql::{
+    EmptySubscription, ErrorExtensionValues, MergedObject, Schema, ServerError, Value,
+    http::GraphiQLSource,
+};
+use poem::{
+    Body, IntoResponse, Request, Response, handler,
+    http::{StatusCode, header},
+    web::{Data, Html},
+};
+
+use crate::AppState;
+use crate::auth::request::{check_csrf, cookie_value, origin_of, resolve_actor};
+use crate::auth::sessions::{ClientInfo, PRE_2FA_COOKIE, SESSION_COOKIE};
+use crate::utils::errors::AppError;
+use context::RequestCtx;
+
+#[derive(MergedObject, Default)]
+pub struct Query(account::AccountQuery, templates::TemplatesQuery);
+
+#[derive(MergedObject, Default)]
+pub struct Mutation(account::AccountMutation, templates::TemplatesMutation);
+
+pub type AppSchema = Schema<Query, Mutation, EmptySubscription>;
+
+/// Build the schema. `state` is attached as schema data.
+pub fn build_schema(state: Option<AppState>) -> AppSchema {
+    let mut b = Schema::build(Query::default(), Mutation::default(), EmptySubscription)
+        .limit_depth(16)
+        .limit_complexity(5_000)
+        .limit_recursive_depth(32)
+        .limit_directives(16);
+    if let Some(state) = state {
+        b = b.data(state);
+    }
+    b.finish()
+}
+
+/// SDL for `frontend/schema.graphql`.
+pub fn sdl() -> String {
+    build_schema(None).sdl()
+}
+
+fn dev_mode() -> bool {
+    std::env::var("APP_ENV")
+        .map(|v| v == "dev")
+        .unwrap_or(false)
+}
+
+/// Origins allowed to make cookie-authenticated requests.
+pub fn allowed_origins(state: &AppState) -> Vec<String> {
+    let mut v: Vec<String> = [
+        Some(state.config.app_url.as_str()),
+        state.config.frontend_url.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(origin_of)
+    .collect();
+    v.dedup();
+    v
+}
+
+/// `GET /graphql` — GraphiQL in development only.
+#[handler]
+pub async fn graphiql() -> Response {
+    if dev_mode() {
+        Html(GraphiQLSource::build().endpoint("/graphql").finish()).into_response()
+    } else {
+        StatusCode::NOT_FOUND.into_response()
+    }
+}
+
+/// `POST /graphql`.
+#[handler]
+pub async fn graphql_handler(
+    req: &Request,
+    body: Body,
+    schema: Data<&AppSchema>,
+    state: Data<&AppState>,
+) -> Response {
+    let headers = req.headers();
+    if let Err(e) = check_csrf(req.method(), headers, &allowed_origins(&state)) {
+        return error_response(StatusCode::FORBIDDEN, &e);
+    }
+    let actor = match resolve_actor(&state.db, headers).await {
+        Ok(a) => a,
+        Err(e @ AppError::Unauthorized) => return error_response(StatusCode::UNAUTHORIZED, &e),
+        Err(e) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    };
+
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let gql_req = match async_graphql::http::receive_batch_body(
+        content_type,
+        tokio_util::compat::TokioAsyncReadCompatExt::compat(body.into_async_read()),
+        async_graphql::http::MultipartOptions::default()
+            .max_file_size(5 * 1024 * 1024)
+            .max_num_files(10),
+    )
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                &AppError::BadRequest(e.to_string()),
+            );
+        }
+    };
+
+    let ctx = RequestCtx {
+        actor,
+        client: ClientInfo {
+            ip: client_ip(req),
+            user_agent: headers
+                .get(header::USER_AGENT)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string),
+        },
+        session_token: cookie_value(headers, SESSION_COOKIE),
+        pre_2fa_token: cookie_value(headers, PRE_2FA_COOKIE),
+        secure_cookies: state.config.app_url.starts_with("https://"),
+    };
+    let gql_req = gql_req.data(ctx);
+
+    let mut resp = schema.execute_batch(gql_req).await;
+    match &mut resp {
+        async_graphql::BatchResponse::Single(r) => r.errors.iter_mut().for_each(sanitize_error),
+        async_graphql::BatchResponse::Batch(rs) => rs
+            .iter_mut()
+            .for_each(|r| r.errors.iter_mut().for_each(sanitize_error)),
+    }
+    async_graphql_poem::GraphQLBatchResponse(resp).into_response()
+}
+
+/// Client IP: first `X-Forwarded-For` hop (set by the Next.js proxy), else
+/// the socket address.
+pub fn client_ip(req: &Request) -> Option<String> {
+    req.headers()
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            req.remote_addr()
+                .as_socket_addr()
+                .map(|a| a.ip().to_string())
+        })
+}
+
+/// Replace `AppError` messages with their public form and attach
+/// `extensions.code` (+ `field` for validation errors).
+fn sanitize_error(err: &mut ServerError) {
+    let Some(app) = err.source::<AppError>() else {
+        // Parse/validation errors from async-graphql itself.
+        let ext = err
+            .extensions
+            .get_or_insert_with(ErrorExtensionValues::default);
+        if ext.get("code").is_none() {
+            ext.set("code", "BAD_REQUEST");
+        }
+        return;
+    };
+    let code = app.code();
+    let message = app.public_message();
+    let field = match app {
+        AppError::Validation { field, .. } => Some(field.clone()),
+        _ => None,
+    };
+    err.message = message;
+    let ext = err
+        .extensions
+        .get_or_insert_with(ErrorExtensionValues::default);
+    ext.set("code", code);
+    if let Some(f) = field {
+        ext.set("field", Value::String(f));
+    }
+    if code == "RATE_LIMITED" {
+        ext.set("retryAfter", 60);
+    }
+}
+
+fn error_response(status: StatusCode, e: &AppError) -> Response {
+    let body = serde_json::json!({
+        "errors": [{ "message": e.public_message(), "extensions": { "code": e.code() } }]
+    });
+    Response::builder()
+        .status(status)
+        .content_type("application/json")
+        .body(body.to_string())
+}

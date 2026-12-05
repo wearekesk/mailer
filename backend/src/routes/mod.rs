@@ -1,4 +1,3 @@
-pub mod api;
 pub mod subscription;
 pub mod tracking;
 pub mod webhooks;
@@ -56,12 +55,17 @@ pub fn build(state: AppState) -> impl poem::Endpoint {
         .at("/webhooks/elasticemail", post(webhooks::elasticemail))
         .at("/webhooks/mailjet", post(webhooks::mailjet))
         .at("/webhooks/sendgrid", post(webhooks::sendgrid))
-        // ── REST API ─────────────────────────────────────────────────────────
-        .nest("/api", api::routes())
+        // ── GraphQL ──────────────────────────────────────────────────────────
+        .at(
+            "/graphql",
+            get(crate::graphql::graphiql).post(crate::graphql::graphql_handler),
+        )
+        .at("/healthz", get(healthz))
         // ── Model Context Protocol (MCP for AI Agents) ────────────────────────
         .nest("/v1/mcp", crate::mcp::mcp_endpoint(state.clone()))
         .nest("/uploads", StaticFilesEndpoint::new("./uploads"))
         // Attach shared state so every handler can extract Data<&AppState>
+        .data(crate::graphql::build_schema(Some(state.clone())))
         .data(state)
         // CookieJar extractor (used by the session/auth modules) panics at
         // runtime without this middleware — see poem's request.rs:432.
@@ -69,4 +73,9 @@ pub fn build(state: AppState) -> impl poem::Endpoint {
         // Convert any handler panic into a 500 response instead of dropping
         // the connection, so a single bad page doesn't take down the server.
         .with(CatchPanic::new())
+}
+
+#[poem::handler]
+fn healthz() -> &'static str {
+    "ok"
 }

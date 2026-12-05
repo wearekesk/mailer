@@ -57,6 +57,34 @@ define_tag!(
     /// Tag for `template` rows.
     Template => "template"
 );
+define_tag!(
+    /// Tag for `seg_cons` rows.
+    SegmentCondition => "segment_condition"
+);
+define_tag!(
+    /// Tag for `rules` rows.
+    Rule => "rule"
+);
+define_tag!(
+    /// Tag for `ares` rows.
+    Autoresponder => "autoresponder"
+);
+define_tag!(
+    /// Tag for `ares_emails` rows.
+    AresEmail => "ares_email"
+);
+define_tag!(
+    /// Tag for `suppression_list` rows.
+    Suppression => "suppression"
+);
+define_tag!(
+    /// Tag for `blocked_domains` rows.
+    BlockedDomain => "blocked_domain"
+);
+define_tag!(
+    /// Tag for `login` rows (users / sub-users).
+    User => "user"
+);
 
 /// Opaque public identifier for a resource of type `Tag`.
 #[derive(Default)]
