@@ -14,12 +14,9 @@ export type Scalars = {
   BlockedDomainId: { input: string; output: string; }
   BrandId: { input: string; output: string; }
   CampaignId: { input: string; output: string; }
-  /** Calendar date, YYYY-MM-DD. */
   Date: { input: string; output: string; }
-  /** RFC 3339 timestamp, UTC. */
   DateTime: { input: string; output: string; }
   ImportJobId: { input: string; output: string; }
-  /** Arbitrary JSON value (Templatical TemplateContent documents). */
   JSON: { input: unknown; output: unknown; }
   ListId: { input: string; output: string; }
   MediaAssetId: { input: string; output: string; }
@@ -30,7 +27,6 @@ export type Scalars = {
   SubscriberId: { input: string; output: string; }
   SuppressionId: { input: string; output: string; }
   TemplateId: { input: string; output: string; }
-  /** GraphQL multipart upload. */
   Upload: { input: File; output: File; }
   UserId: { input: string; output: string; }
 };
@@ -47,6 +43,7 @@ export type SchemaAttachment = {
   __typename?: 'Attachment';
   filename: Scalars['String']['output'];
   size: Scalars['Int']['output'];
+  /** Authenticated download URL. */
   url: Scalars['String']['output'];
 };
 
@@ -77,15 +74,22 @@ export type SchemaAutoresponderEmailsArgs = {
 
 export type SchemaAutoresponderConnection = {
   __typename?: 'AutoresponderConnection';
+  /** A list of edges. */
   edges: Array<SchemaAutoresponderEdge>;
+  /** A list of nodes. */
   nodes: Array<SchemaAutoresponder>;
+  /** Information to aid in pagination. */
   pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
   totalCount: Scalars['Int']['output'];
 };
 
+/** An edge in a connection. */
 export type SchemaAutoresponderEdge = {
   __typename?: 'AutoresponderEdge';
+  /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
   node: SchemaAutoresponder;
 };
 
@@ -133,15 +137,22 @@ export type SchemaAutoresponderEmailSegmentsArgs = {
 
 export type SchemaAutoresponderEmailConnection = {
   __typename?: 'AutoresponderEmailConnection';
+  /** A list of edges. */
   edges: Array<SchemaAutoresponderEmailEdge>;
+  /** A list of nodes. */
   nodes: Array<SchemaAutoresponderEmail>;
+  /** Information to aid in pagination. */
   pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
   totalCount: Scalars['Int']['output'];
 };
 
+/** An edge in a connection. */
 export type SchemaAutoresponderEmailEdge = {
   __typename?: 'AutoresponderEmailEdge';
+  /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
   node: SchemaAutoresponderEmail;
 };
 
@@ -176,15 +187,22 @@ export type SchemaBlockedDomain = {
 
 export type SchemaBlockedDomainConnection = {
   __typename?: 'BlockedDomainConnection';
+  /** A list of edges. */
   edges: Array<SchemaBlockedDomainEdge>;
+  /** A list of nodes. */
   nodes: Array<SchemaBlockedDomain>;
+  /** Information to aid in pagination. */
   pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
   totalCount: Scalars['Int']['output'];
 };
 
+/** An edge in a connection. */
 export type SchemaBlockedDomainEdge = {
   __typename?: 'BlockedDomainEdge';
+  /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
   node: SchemaBlockedDomain;
 };
 
@@ -337,9 +355,13 @@ export type SchemaBrandTemplatesArgs = {
 
 export type SchemaBrandConnection = {
   __typename?: 'BrandConnection';
+  /** A list of edges. */
   edges: Array<SchemaBrandEdge>;
+  /** A list of nodes. */
   nodes: Array<SchemaBrand>;
+  /** Information to aid in pagination. */
   pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
   totalCount: Scalars['Int']['output'];
 };
 
@@ -357,9 +379,12 @@ export type SchemaBrandDashboard = {
   totalSubscribers: Scalars['Int']['output'];
 };
 
+/** An edge in a connection. */
 export type SchemaBrandEdge = {
   __typename?: 'BrandEdge';
+  /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
   node: SchemaBrand;
 };
 
@@ -409,8 +434,10 @@ export type SchemaBrandStats = {
   subscriberCount: Scalars['Int']['output'];
 };
 
+/** Result of a bulk operation. */
 export type SchemaBulkResult = {
   __typename?: 'BulkResult';
+  /** Number of rows added, changed or removed. */
   affected: Scalars['Int']['output'];
 };
 
@@ -436,7 +463,7 @@ export type SchemaCampaign = {
   /** GET /files/campaigns/{id}/preview */
   previewUrl: Scalars['String']['output'];
   queryString: Maybe<Scalars['String']['output']>;
-  /** Delivered so far / total target. */
+  /** Delivered so far. */
   recipients: Scalars['Int']['output'];
   replyTo: Scalars['String']['output'];
   report: SchemaCampaignReport;
@@ -449,9 +476,11 @@ export type SchemaCampaign = {
   timezone: Maybe<Scalars['String']['output']>;
   /** Internal name. */
   title: Scalars['String']['output'];
+  /** Total target. */
   toSend: Scalars['Int']['output'];
   trackClicks: Scalars['Boolean']['output'];
   trackOpens: Scalars['Boolean']['output'];
+  /** Public "view in browser" URL (generic recipient), once sending started. */
   webVersionUrl: Maybe<Scalars['String']['output']>;
 };
 
@@ -497,15 +526,22 @@ export type SchemaCampaignAudienceSegmentsArgs = {
 
 export type SchemaCampaignConnection = {
   __typename?: 'CampaignConnection';
+  /** A list of edges. */
   edges: Array<SchemaCampaignEdge>;
+  /** A list of nodes. */
   nodes: Array<SchemaCampaign>;
+  /** Information to aid in pagination. */
   pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
   totalCount: Scalars['Int']['output'];
 };
 
+/** An edge in a connection. */
 export type SchemaCampaignEdge = {
   __typename?: 'CampaignEdge';
+  /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
   node: SchemaCampaign;
 };
 
@@ -706,7 +742,7 @@ export type SchemaDelayUnit =
 
 /** Email body as stored by the Templatical editor: JSON + compiled HTML. */
 export type SchemaEmailContentInput = {
-  /** Compiled, sendable HTML (MJML compiled server-side). */
+  /** Compiled, sendable HTML. */
   html: Scalars['String']['input'];
   plainText?: InputMaybe<Scalars['String']['input']>;
   /** Templatical TemplateContent JSON. Null for legacy HTML-only content. */
@@ -850,9 +886,13 @@ export type SchemaListSubscribersArgs = {
 
 export type SchemaListConnection = {
   __typename?: 'ListConnection';
+  /** A list of edges. */
   edges: Array<SchemaListEdge>;
+  /** A list of nodes. */
   nodes: Array<SchemaList>;
+  /** Information to aid in pagination. */
   pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
   totalCount: Scalars['Int']['output'];
 };
 
@@ -867,9 +907,12 @@ export type SchemaListCounts = {
   unsubscribed: Scalars['Int']['output'];
 };
 
+/** An edge in a connection. */
 export type SchemaListEdge = {
   __typename?: 'ListEdge';
+  /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
   node: SchemaList;
 };
 
@@ -900,7 +943,7 @@ export type SchemaListEmbed = {
 export type SchemaLoginInput = {
   email: Scalars['String']['input'];
   password: Scalars['String']['input'];
-  /** Extend session lifetime (e.g. 30 days instead of 12 hours). */
+  /** Extend session lifetime (30 days instead of 12 hours). */
   remember?: InputMaybe<Scalars['Boolean']['input']>;
 };
 
@@ -953,15 +996,22 @@ export type SchemaMediaAsset = {
 
 export type SchemaMediaAssetConnection = {
   __typename?: 'MediaAssetConnection';
+  /** A list of edges. */
   edges: Array<SchemaMediaAssetEdge>;
+  /** A list of nodes. */
   nodes: Array<SchemaMediaAsset>;
+  /** Information to aid in pagination. */
   pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
   totalCount: Scalars['Int']['output'];
 };
 
+/** An edge in a connection. */
 export type SchemaMediaAssetEdge = {
   __typename?: 'MediaAssetEdge';
+  /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
   node: SchemaMediaAsset;
 };
 
@@ -988,6 +1038,12 @@ export type SchemaMutation = {
   changePassword: Scalars['Boolean']['output'];
   clearBlockedDomains: SchemaBulkResult;
   clearSuppressions: SchemaBulkResult;
+  /**
+   * Completes `requestDataDeletion`: `token` comes from the emailed link
+   * (`/data-deletion/confirm?token=…`). Returns false for invalid or
+   * expired tokens.
+   */
+  confirmDataDeletion: Scalars['Boolean']['output'];
   confirmSubscription: SchemaConfirmResult;
   confirmTotp: SchemaMe;
   createAutoresponder: SchemaAutoresponder;
@@ -1034,8 +1090,10 @@ export type SchemaMutation = {
   renameAutoresponder: SchemaAutoresponder;
   /** Sends a confirmation email; deletion happens after the link is clicked. */
   requestDataDeletion: Scalars['Boolean']['output'];
+  /** Always returns true (does not reveal whether the email exists). */
   requestPasswordReset: Scalars['Boolean']['output'];
   resetPassword: Scalars['Boolean']['output'];
+  /** Clear a stuck scheduler lock (main users only). */
   resetSchedulerLock: Scalars['Boolean']['output'];
   resubscribeSubscriber: SchemaSubscriber;
   revokeOtherSessions: Scalars['Int']['output'];
@@ -1128,6 +1186,11 @@ export type SchemaMutationClearBlockedDomainsArgs = {
 
 export type SchemaMutationClearSuppressionsArgs = {
   brandId: Scalars['BrandId']['input'];
+};
+
+
+export type SchemaMutationConfirmDataDeletionArgs = {
+  token: Scalars['String']['input'];
 };
 
 
@@ -1574,11 +1637,16 @@ export type SchemaMutationVerifyTwoFactorArgs = {
   code: Scalars['String']['input'];
 };
 
+/** Information about pagination in a connection */
 export type SchemaPageInfo = {
   __typename?: 'PageInfo';
+  /** When paginating forwards, the cursor to continue. */
   endCursor: Maybe<Scalars['String']['output']>;
+  /** When paginating forwards, are there more items? */
   hasNextPage: Scalars['Boolean']['output'];
+  /** When paginating backwards, are there more items? */
   hasPreviousPage: Scalars['Boolean']['output'];
+  /** When paginating backwards, the cursor to continue. */
   startCursor: Maybe<Scalars['String']['output']>;
 };
 
@@ -1628,7 +1696,10 @@ export type SchemaPublicSubscribeInput = {
 
 export type SchemaQuery = {
   __typename?: 'Query';
-  /** Recipient estimate for a campaign audience (deduplicated, active only, suppression applied). */
+  /**
+   * Recipient estimate for a campaign audience (deduplicated, active only,
+   * suppression applied).
+   */
   audienceSize: Scalars['Int']['output'];
   autoresponder: Maybe<SchemaAutoresponder>;
   autoresponderEmail: Maybe<SchemaAutoresponderEmail>;
@@ -1765,15 +1836,22 @@ export type SchemaRecipientActivity = {
 
 export type SchemaRecipientActivityConnection = {
   __typename?: 'RecipientActivityConnection';
+  /** A list of edges. */
   edges: Array<SchemaRecipientActivityEdge>;
+  /** A list of nodes. */
   nodes: Array<SchemaRecipientActivity>;
+  /** Information to aid in pagination. */
   pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
   totalCount: Scalars['Int']['output'];
 };
 
+/** An edge in a connection. */
 export type SchemaRecipientActivityEdge = {
   __typename?: 'RecipientActivityEdge';
+  /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
   node: SchemaRecipientActivity;
 };
 
@@ -1805,15 +1883,22 @@ export type SchemaRuleAction =
 
 export type SchemaRuleConnection = {
   __typename?: 'RuleConnection';
+  /** A list of edges. */
   edges: Array<SchemaRuleEdge>;
+  /** A list of nodes. */
   nodes: Array<SchemaRule>;
+  /** Information to aid in pagination. */
   pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
   totalCount: Scalars['Int']['output'];
 };
 
+/** An edge in a connection. */
 export type SchemaRuleEdge = {
   __typename?: 'RuleEdge';
+  /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
   node: SchemaRule;
 };
 
@@ -1891,15 +1976,22 @@ export type SchemaSegmentCondition = {
 
 export type SchemaSegmentConditionConnection = {
   __typename?: 'SegmentConditionConnection';
+  /** A list of edges. */
   edges: Array<SchemaSegmentConditionEdge>;
+  /** A list of nodes. */
   nodes: Array<SchemaSegmentCondition>;
+  /** Information to aid in pagination. */
   pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
   totalCount: Scalars['Int']['output'];
 };
 
+/** An edge in a connection. */
 export type SchemaSegmentConditionEdge = {
   __typename?: 'SegmentConditionEdge';
+  /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
   node: SchemaSegmentCondition;
 };
 
@@ -1911,15 +2003,22 @@ export type SchemaSegmentConditionInput = {
 
 export type SchemaSegmentConnection = {
   __typename?: 'SegmentConnection';
+  /** A list of edges. */
   edges: Array<SchemaSegmentEdge>;
+  /** A list of nodes. */
   nodes: Array<SchemaSegment>;
+  /** Information to aid in pagination. */
   pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
   totalCount: Scalars['Int']['output'];
 };
 
+/** An edge in a connection. */
 export type SchemaSegmentEdge = {
   __typename?: 'SegmentEdge';
+  /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
   node: SchemaSegment;
 };
 
@@ -1981,9 +2080,9 @@ export type SchemaSesSendQuota = {
 export type SchemaSesSettings = {
   __typename?: 'SesSettings';
   accessKeyConfigured: Scalars['Boolean']['output'];
-  /** e.g. email.us-east-1.amazonaws.com */
   endpoint: Maybe<Scalars['String']['output']>;
   region: Maybe<Scalars['String']['output']>;
+  /** Live quota from SES (null when not configured or unreachable). */
   sendQuota: Maybe<SchemaSesSendQuota>;
 };
 
@@ -1992,6 +2091,7 @@ export type SchemaSession = {
   createdAt: Scalars['DateTime']['output'];
   current: Scalars['Boolean']['output'];
   expiresAt: Scalars['DateTime']['output'];
+  /** Opaque session id (a hash; not usable as a credential). */
   id: Scalars['SessionId']['output'];
   ip: Maybe<Scalars['String']['output']>;
   lastSeenAt: Scalars['DateTime']['output'];
@@ -2000,15 +2100,22 @@ export type SchemaSession = {
 
 export type SchemaSessionConnection = {
   __typename?: 'SessionConnection';
+  /** A list of edges. */
   edges: Array<SchemaSessionEdge>;
+  /** A list of nodes. */
   nodes: Array<SchemaSession>;
+  /** Information to aid in pagination. */
   pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
   totalCount: Scalars['Int']['output'];
 };
 
+/** An edge in a connection. */
 export type SchemaSessionEdge = {
   __typename?: 'SessionEdge';
+  /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
   node: SchemaSession;
 };
 
@@ -2087,29 +2194,43 @@ export type SchemaSubscriberConflict = {
 
 export type SchemaSubscriberConflictConnection = {
   __typename?: 'SubscriberConflictConnection';
+  /** A list of edges. */
   edges: Array<SchemaSubscriberConflictEdge>;
+  /** A list of nodes. */
   nodes: Array<SchemaSubscriberConflict>;
+  /** Information to aid in pagination. */
   pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
   totalCount: Scalars['Int']['output'];
 };
 
+/** An edge in a connection. */
 export type SchemaSubscriberConflictEdge = {
   __typename?: 'SubscriberConflictEdge';
+  /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
   node: SchemaSubscriberConflict;
 };
 
 export type SchemaSubscriberConnection = {
   __typename?: 'SubscriberConnection';
+  /** A list of edges. */
   edges: Array<SchemaSubscriberEdge>;
+  /** A list of nodes. */
   nodes: Array<SchemaSubscriber>;
+  /** Information to aid in pagination. */
   pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
   totalCount: Scalars['Int']['output'];
 };
 
+/** An edge in a connection. */
 export type SchemaSubscriberEdge = {
   __typename?: 'SubscriberEdge';
+  /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
   node: SchemaSubscriber;
 };
 
@@ -2157,15 +2278,22 @@ export type SchemaSuppression = {
 
 export type SchemaSuppressionConnection = {
   __typename?: 'SuppressionConnection';
+  /** A list of edges. */
   edges: Array<SchemaSuppressionEdge>;
+  /** A list of nodes. */
   nodes: Array<SchemaSuppression>;
+  /** Information to aid in pagination. */
   pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
   totalCount: Scalars['Int']['output'];
 };
 
+/** An edge in a connection. */
 export type SchemaSuppressionEdge = {
   __typename?: 'SuppressionEdge';
+  /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
   node: SchemaSuppression;
 };
 
@@ -2179,15 +2307,22 @@ export type SchemaTeamMember = {
 
 export type SchemaTeamMemberConnection = {
   __typename?: 'TeamMemberConnection';
+  /** A list of edges. */
   edges: Array<SchemaTeamMemberEdge>;
+  /** A list of nodes. */
   nodes: Array<SchemaTeamMember>;
+  /** Information to aid in pagination. */
   pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
   totalCount: Scalars['Int']['output'];
 };
 
+/** An edge in a connection. */
 export type SchemaTeamMemberEdge = {
   __typename?: 'TeamMemberEdge';
+  /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
   node: SchemaTeamMember;
 };
 
@@ -2206,7 +2341,7 @@ export type SchemaTemplate = {
   id: Scalars['TemplateId']['output'];
   name: Scalars['String']['output'];
   plainText: Maybe<Scalars['String']['output']>;
-  /** GET /files/templates/{id}/preview (rendered HTML, used for thumbnails). */
+  /** Rendered HTML preview (authenticated GET). */
   previewUrl: Scalars['String']['output'];
   replyTo: Maybe<Scalars['String']['output']>;
   templateJson: Maybe<Scalars['JSON']['output']>;
@@ -2215,15 +2350,22 @@ export type SchemaTemplate = {
 
 export type SchemaTemplateConnection = {
   __typename?: 'TemplateConnection';
+  /** A list of edges. */
   edges: Array<SchemaTemplateEdge>;
+  /** A list of nodes. */
   nodes: Array<SchemaTemplate>;
+  /** Information to aid in pagination. */
   pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
   totalCount: Scalars['Int']['output'];
 };
 
+/** An edge in a connection. */
 export type SchemaTemplateEdge = {
   __typename?: 'TemplateEdge';
+  /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
   node: SchemaTemplate;
 };
 
@@ -2334,11 +2476,8 @@ export type SchemaUserKind =
 
 export type SchemaUserRestrictions = {
   __typename?: 'UserRestrictions';
-  /** Sub-user may only access campaigns. */
   campaignsOnly: Scalars['Boolean']['output'];
-  /** Sub-user may only access lists & subscribers. */
   listsOnly: Scalars['Boolean']['output'];
-  /** Sub-user may only access templates. */
   templatesOnly: Scalars['Boolean']['output'];
 };
 
@@ -2489,7 +2628,7 @@ export type DelayUnit =
 
 /** Email body as stored by the Templatical editor: JSON + compiled HTML. */
 export type EmailContentInput = {
-  /** Compiled, sendable HTML (MJML compiled server-side). */
+  /** Compiled, sendable HTML. */
   html: string;
   plainText?: string | null | undefined;
   /** Templatical TemplateContent JSON. Null for legacy HTML-only content. */
@@ -2539,7 +2678,7 @@ export type ListEmailSettingsInput = {
 export type LoginInput = {
   email: string;
   password: string;
-  /** Extend session lifetime (e.g. 30 days instead of 12 hours). */
+  /** Extend session lifetime (30 days instead of 12 hours). */
   remember?: boolean | null | undefined;
 };
 
@@ -3695,6 +3834,13 @@ export type PublicRequestDataDeletionMutationVariables = Exact<{
 
 
 export type PublicRequestDataDeletionMutation = { requestDataDeletion: boolean };
+
+export type PublicConfirmDataDeletionMutationVariables = Exact<{
+  token: string;
+}>;
+
+
+export type PublicConfirmDataDeletionMutation = { confirmDataDeletion: boolean };
 
 export type SegmentFieldsFragment = { id: string, name: string, subscriberCount: number, updatedAt: string | null, conditions: { nodes: Array<{ id: string, groupIndex: number, field: string, comparison: ConditionComparison, value: string | null }> } };
 
@@ -6102,6 +6248,11 @@ export const PublicRequestDataDeletionDocument = `
   requestDataDeletion(listToken: $listToken, email: $email)
 }
     `;
+export const PublicConfirmDataDeletionDocument = `
+    mutation PublicConfirmDataDeletion($token: String!) {
+  confirmDataDeletion(token: $token)
+}
+    `;
 export const SegmentsForListDocument = `
     query SegmentsForList($listId: ListId!, $first: Int, $after: String) {
   list(id: $listId) {
@@ -6820,6 +6971,9 @@ export function getSdk(client: GraphQLClient, withWrapper: SdkFunctionWrapper = 
     },
     PublicRequestDataDeletion(variables: PublicRequestDataDeletionMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<PublicRequestDataDeletionMutation> {
       return withWrapper((wrappedRequestHeaders) => client.request<PublicRequestDataDeletionMutation>({ document: PublicRequestDataDeletionDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'PublicRequestDataDeletion', 'mutation', variables);
+    },
+    PublicConfirmDataDeletion(variables: PublicConfirmDataDeletionMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<PublicConfirmDataDeletionMutation> {
+      return withWrapper((wrappedRequestHeaders) => client.request<PublicConfirmDataDeletionMutation>({ document: PublicConfirmDataDeletionDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'PublicConfirmDataDeletion', 'mutation', variables);
     },
     SegmentsForList(variables: SegmentsForListQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<SegmentsForListQuery> {
       return withWrapper((wrappedRequestHeaders) => client.request<SegmentsForListQuery>({ document: SegmentsForListDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'SegmentsForList', 'query', variables);

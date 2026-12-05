@@ -20,9 +20,9 @@ const idScalars = [
 ] as const
 
 /**
- * Schema source: live introspection of the backend by default
- * (`$BACKEND_URL/graphql`). Until the backend implements the full contract,
- * `bun run codegen:contract` sets GRAPHQL_SCHEMA=./schema.graphql.
+ * Schema source: live introspection of the running backend
+ * (`$BACKEND_URL/graphql`, default http://localhost:8080). Set GRAPHQL_SCHEMA
+ * to point at another endpoint or an SDL file.
  */
 const schema =
   process.env.GRAPHQL_SCHEMA ??

@@ -93,3 +93,7 @@ mutation PublicSavePreferences(
 mutation PublicRequestDataDeletion($listToken: ListId!, $email: String!) {
   requestDataDeletion(listToken: $listToken, email: $email)
 }
+
+mutation PublicConfirmDataDeletion($token: String!) {
+  confirmDataDeletion(token: $token)
+}

@@ -13,6 +13,8 @@ const BACKEND_PREFIXES = [
   "/files/",
   "/v1/mcp",
   "/healthz",
+  // Plain HTML signup forms embedded on customer sites POST here.
+  "/forms/",
 ]
 
 /** Routes that render without a session. */
@@ -25,6 +27,7 @@ const PUBLIC_PREFIXES = [
   "/unsubscribe",
   "/subscription/",
   "/delete-data",
+  "/data-deletion",
 ]
 
 /** Read per request so the standalone image follows the runtime env. */
