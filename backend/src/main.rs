@@ -39,10 +39,10 @@ async fn main() -> anyhow::Result<()> {
         config: Arc::new(config.clone()),
     };
 
-    // Spawn the campaign scheduler in the background. Uses the StubMailer
-    // until SMTP/SES is configured — replace with a real provider later.
+    // Spawn the campaign scheduler. Brands without SMTP fall back to this
+    // mailer (the stub logs instead of sending).
     let mailer: Arc<dyn services::mailer::EmailProvider> = Arc::new(services::mailer::StubMailer);
-    services::scheduler::spawn(db, mailer);
+    services::scheduler::spawn(db, state.config.clone(), mailer);
 
     let app = routes::build(state);
 
