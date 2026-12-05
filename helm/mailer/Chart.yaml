@@ -1,0 +1,8 @@
+apiVersion: v2
+name: mailer
+description: Mailer — self-hosted email marketing (Next.js frontend + Rust backend in one Pod, exposed via Gateway API).
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords: [email, newsletter, marketing, graphql, mcp]
+kubeVersion: ">=1.27.0-0"

@@ -1,0 +1,55 @@
+{{- if .Values.httpRoute.enabled }}
+{{- $fullname := include "mailer.fullname" . -}}
+{{- $parentRefs := .Values.httpRoute.parentRefs -}}
+{{- if and (not $parentRefs) .Values.gateway.create -}}
+{{- $parentRefs = list (dict "name" $fullname) -}}
+{{- end -}}
+{{- if not $parentRefs -}}
+{{- fail "httpRoute.parentRefs is required unless gateway.create=true" -}}
+{{- end -}}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "mailer.labels" . | nindent 4 }}
+  {{- with .Values.httpRoute.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  parentRefs:
+    {{- toYaml $parentRefs | nindent 4 }}
+  {{- with .Values.httpRoute.hostnames }}
+  hostnames:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    # Rust backend: API, MCP, tracking links, webhooks, uploads, file exports.
+    - matches:
+        {{- range .Values.httpRoute.backendPathPrefixes }}
+        - path:
+            type: PathPrefix
+            value: {{ . | quote }}
+        {{- end }}
+        # RFC 8058 one-click unsubscribe (List-Unsubscribe-Post).
+        - path:
+            type: PathPrefix
+            value: /unsubscribe
+          method: POST
+      backendRefs:
+        - name: {{ $fullname }}
+          port: {{ .Values.backend.port }}
+      {{- with .Values.httpRoute.backendTimeout }}
+      timeouts:
+        request: {{ . | quote }}
+      {{- end }}
+    # Everything else: the Next.js app (including GET /unsubscribe/... pages).
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: {{ $fullname }}
+          port: {{ .Values.frontend.port }}
+{{- end }}

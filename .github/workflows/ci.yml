@@ -17,6 +17,7 @@ jobs:
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
       frontend: ${{ steps.filter.outputs.frontend }}
+      helm: ${{ steps.filter.outputs.helm }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v3
@@ -29,6 +30,8 @@ jobs:
             frontend:
               - 'frontend/**'
               - 'backend/**'
+            helm:
+              - 'helm/**'
               - '.github/workflows/ci.yml'
 
   backend:
@@ -136,3 +139,22 @@ jobs:
       - run: bun run build
         env:
           NEXT_TELEMETRY_DISABLED: 1
+
+  helm:
+    name: Helm chart (lint, render, schema-validate)
+    needs: changes
+    if: needs.changes.outputs.helm == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v4
+      - name: Lint
+        run: helm lint helm/mailer --set secrets.databaseUrl=postgres://ci --set 'httpRoute.parentRefs[0].name=gw'
+      - name: Render and validate (incl. Gateway API CRDs)
+        run: |
+          for extra in "--set httpRoute.parentRefs[0].name=gw" "--set gateway.create=true --set gateway.className=eg"; do
+            helm template ci helm/mailer --set secrets.databaseUrl=postgres://ci $extra \
+              | docker run --rm -i ghcr.io/yannh/kubeconform:latest -strict -summary \
+                  -schema-location default \
+                  -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
+          done

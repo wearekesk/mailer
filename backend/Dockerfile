@@ -21,7 +21,7 @@ RUN cargo build --release --bin mailer
 FROM alpine:3
 WORKDIR /app
 RUN apk add --no-cache ca-certificates tzdata \
- && addgroup -S mailer && adduser -S -G mailer mailer \
+ && addgroup -S -g 10001 mailer && adduser -S -u 10001 -G mailer mailer \
  && mkdir -p /app/uploads /app/data \
  && chown -R mailer:mailer /app
 
@@ -32,7 +32,7 @@ ENV BIND_ADDR=0.0.0.0:8080 \
     GEOIP_DB=/app/data/GeoLite2-Country.mmdb \
     RUST_LOG=info,mailer=info
 
-USER mailer
+USER 10001:10001
 EXPOSE 8080
 # Brand logos, media and attachments; optional GeoLite2 database.
 VOLUME ["/app/uploads", "/app/data"]
