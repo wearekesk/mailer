@@ -2,6 +2,7 @@ pub mod prelude;
 
 pub mod apps;
 pub mod ares;
+pub mod ares_email_sends;
 pub mod ares_emails;
 pub mod blocked_domains;
 pub mod campaigns;
@@ -18,5 +19,6 @@ pub mod subscribers;
 pub mod subscribers_seg;
 pub mod suppression_list;
 pub mod template;
+pub mod tracking_events;
 pub mod webhooks_log;
 pub mod zapier;
