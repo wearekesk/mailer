@@ -1,5 +1,21 @@
 # Install and mount
 
+For an animated countdown, use the `countdown` capability row below, read
+[providers.md](providers.md), and fetch `guide/countdown` through
+[docs.md](docs.md). Configure `imageUrl(block)` with a real image URL; check
+that `editor.toMjml()` contains the countdown `<mj-image src="…">`.
+
+For host controls in the editor header, or requests to hide its Preview,
+dark-mode or viewport toggle, use the `header` row in the capability map and
+fetch `api/editor#header-actions` through [docs.md](docs.md). The host owns the
+element and its CSS; the editor moves it into the header.
+
+For template language versions, `localization`, disabled versions, locale locks or missing/stale translations, follow [localize.md](localize.md). It owns the compatibility rule (no template migration, one version for every `@templatical/*` package) and the `validate --locale` check.
+
+For `translation`, Translate availability, provider errors or tag masking, follow [localize.md](localize.md) and fetch `backend/translation` through [docs.md](docs.md). Check `translation`, `localization` and an enabled non-default language view before changing the backend. Verify mask placeholders and run `runTranslationConformance` for backend conformance; then validate the saved language with `validate --locale de`.
+
+For brand names changing during Translate, use `localization.doNotTranslate` from [providers.md](providers.md) and the [localize.md](localize.md) round trip; pass the same list to both strings helpers. Fetch `backend/translation` for matching and limits, then check that the provider sees a placeholder and the saved field keeps the term.
+
 **Read first:** [failure-modes.md](failure-modes.md) — before editing any of
 their files
 **Then:** [scaffold.md](scaffold.md) for the procedure to follow when writing
@@ -9,10 +25,11 @@ into their repository
 **Related:** [diagnose.md](diagnose.md) when a mount already exists and
 misbehaves · [docs.md](docs.md) for anything not covered here
 
-`@templatical/editor` is self-contained: Vue, TipTap and its other runtime
-dependencies are all bundled inside it. There is **no** framework component —
+`@templatical/editor` bundles its **required runtime**: Vue, TipTap and its
+other required runtime dependencies. `@templatical/quality` is an optional
+dependency installed separately by default. There is **no** framework component —
 no `<TemplaticalEditor />`, no Vue SFC export, no `@templatical/react`. The
-public API is `init()` / `initCloud()` / `unmount()` in every stack, including
+public API is `init()` / `unmount()` in every stack, including
 React. The `useRef` + `useEffect` wrapper below is that API used
 idiomatically, not a missing-component workaround.
 
@@ -20,9 +37,71 @@ idiomatically, not a missing-component workaround.
 npm install @templatical/editor
 ```
 
-`@templatical/renderer`, `@templatical/quality` and `pusher-js` are optional
-peers, each gated by a specific feature — install only the ones actually used
-(see [failure-modes.md](failure-modes.md)).
+`@templatical/quality` is an optional dependency of the editor and installs by default. Leaving it out is supported: the editor works without it and hides the Issues tab. The default install is recommended for the Issues panel and lint badges. `@templatical/renderer` stays an optional peer; install it only for the feature used (see [failure-modes.md](failure-modes.md)).
+
+## Host capability map
+
+Every `init()` option, by the host need it answers. When integrating, decide
+every row explicitly before writing the mount: **use**, **not needed** or
+**later**. Report the decisions to the user: each **use** and **later** row
+with a one-line reason, and the **not needed** options together on one line.
+A row the request does not settle is a question for the user, never a silent
+skip.
+
+Before building anything next to the editor (a preview-as bar, a media
+picker, a token inserter, a condition dialog), find its row. The editor
+usually has the hook, and a host-built copy sits outside the editor's
+preview, undo and export. The async hooks (`resolvePreview`,
+`onRequestMedia`, and the `onRequest` of `mergeTags`, `logicTags` and
+`displayConditions`) may open the host's own UI before they resolve, so "the
+SDK doesn't pass X" usually means "the host provides X". Fetch the row's Docs
+page through [docs.md](docs.md) before proposing a design or an SDK change,
+not only before wiring it; the storage providers' shared rules are in
+[providers.md](providers.md).
+
+| Host need | Options | When | Docs |
+| --- | --- | --- | --- |
+| Save and open templates in the host's backend | `templates` | The editor adds the name field, Save and the unsaved-changes guard; autosave is `templates.autoSave: true` (off by default). The host still opens a template with `editor.load(id)` or `editor.create()`. | `backend/templates` |
+| Keep the host's own persistence, or open existing JSON | `content`, `onChange` | `content` seeds the canvas (the editor edits a copy); `onChange` hands back the debounced content for the host to store. Use when the host owns saving and wants no editor Save button. | `backend/templates` |
+| Host controls in the editor header | `header` | `actions` is a host-owned `HTMLElement` before Test email and Save; `darkModeToggle`, `previewToggle` and `viewportToggle` opt out of the centre controls for the session. Style `[data-tpl-compact="true"]` in CSS, and portal menus to `document.body` or position them absolutely inside the element. Hiding Preview removes the editor's preview mode; the Test email dialog still calls `resolvePreview`. | `api/editor` |
+| Warn before a client-side route change drops unsaved edits | `onDirtyChange` | `beforeunload` cannot see SPA navigation. Fires on every dirty flip, with or without `templates`. | `backend/templates` |
+| Browse and restore past versions | `versionHistory` | Needs a loaded template. The editor never records a version itself: the host's `templates.save` decides when one is stored. | `backend/version-history` |
+| Sendable HTML from `toHtml()` | `render` | The SDK bundles no MJML compiler, so `toHtml()` rejects without `render.compileMjml` or `render.toHtml`. A local `toMjml()` needs the optional `@templatical/renderer` peer. | `backend/render` |
+| Animated countdown images in email | `countdown` | Supply `imageUrl(block: CountdownBlock): string` from a URL-based countdown image service or your own endpoint. Enables the palette block and local MJML image rendering; an empty URL renders an unrenderable marker. The image service owns expiry. | `guide/countdown` |
+| Self-hosted social icons in exported email | `socialIconsBaseUrl` | Local `toMjml()` / `toHtml()` path only. A `render.toMjml` provider passes the URL to its own `renderToMjml`. | `api/renderer-typescript` |
+| Preview an email as a specific recipient, with real data and evaluated logic | `resolvePreview` | Called with `{ content, recipient?, surface, trigger }`: `surface` is `"preview"` (preview mode) or `"test-email"` (the test-email dialog) on every call; `trigger` is `open` on opening a preview, `refresh` from the Refresh preview pill or the instance method `refreshPreview()`, `recipient` after a test-email recipient change, and `locale` after a template-language switch. `recipient` is the dialog's field value, set only while that field is non-empty and possibly a half-typed address (validate it before a lookup), so key on `surface`, never on a missing `recipient`. No recipient in preview mode? The callback is async: open the host's own picker on `surface: "preview"` with `trigger: "open"` / `"refresh"` and resolve after the user chooses; reuse that choice on every other call, and keep the picker closed in the dialog. Returns `TemplateContent` resolved by the host's backend; with `layout`, `content` is the composed document, so return that shape. A tag previews as plain text once its span is replaced or its `data-merge-tag` / `data-logic-merge-tag` attribute holds the value (rendering the whole string does that); one still holding a token keeps its label and highlight. Display-only: never in `getContent()`, a send or an export. Supersedes `MergeTag.sample`, the no-backend option for value tags. | `guide/preview-rendering` |
+| Authors send themselves a test | `testEmail` | One `send({ recipient, content })`, plus `mjml` with `includeMjml`. `allowedRecipients` and `defaultRecipient` shape the dialog but are not a security boundary: validate the recipient on the server. | `backend/test-email` |
+| Personalization placeholders (first name, unsubscribe link) | `mergeTags` | `syntax` picks the token format (`liquid`, `handlebars`, `mailchimp`, `ampscript` or a custom `SyntaxPreset` object); `tags` lists them with `label`, `value` and an optional `sample` for previews; `onRequest` opens the host's own picker. | `guide/merge-tags` |
+| Conditionals and loops inside text | `logicTags` | Adds Insert logic with `tags` and open/close `pairs`, or the host's picker through `onRequest`. Typed or pasted logic is highlighted without it. | `guide/logic-tags` |
+| Show or hide a block per audience or segment | `displayConditions` | Wraps a block in before/after strings that the sending platform evaluates. A preset list, raw boxes with `allowCustom`, or the host's own condition builder through `onRequest` (see Display conditions below). | `guide/display-conditions` |
+| A media library over the host's storage | `media` | The editor's library modal over a `MediaProvider`; `createLocalStorageMediaProvider()` for demos. Without it (or `onRequestMedia`) image fields are URL-only. | `backend/media` |
+| The host's own DAM or picker (Bynder, Cloudinary, a host modal) | `onRequestMedia` | The editor calls it instead of its library and fills the field from the returned `{ url, alt?, width?, height? }`; it wins over `media`. Dropped files arrive in `context.files`. | `guide/images` |
+| Stored image srcs that are not directly displayable (file names, asset ids) | `resolveImageUrl` | Maps a stored src to a preview URL on the canvas, cached per src for the editor's lifetime, failures included. Content and export keep the stored value. | `guide/images` |
+| The host's own block types (product card, testimonial, data from its API) | `customBlocks` | Fields plus a Liquid template, optionally filled from the host's API. Follow [custom-block.md](custom-block.md). | `guide/custom-blocks` |
+| Reusable blocks or groups authors save and insert again | `savedBlocks` | The editor's save action and browser over the host's storage; `createLocalStorageSavedBlocksProvider()` for demos. Optional `listCategories` supplies fixed choices (validate on the backend); `onInserted(block, { blockIds })` reports landed top-level copies for analytics. Not `customBlocks`, which defines block types. | `backend/saved-blocks` |
+| Limit or reorder the block palette | `paletteBlocks` | Allowlist and order; custom blocks as `custom:<type>`; omitted or `[]` shows the full palette. Hiding a type never changes how existing content renders. | `api/editor` |
+| Platform chrome around every email (header, footer, imprint, background mat) | `layout`, `sectionWrapper` | A shell with one `slot`, composed at preview and export, never in `getContent()`. `sectionWrapper: false` hides Add wrapper; a card layout already disables it without the flag. | `guide/layout` |
+| House style for new blocks and empty templates | `blockDefaults`, `templateDefaults` | `blockDefaults` applies to new built-in blocks (custom blocks keep their own field defaults) and wins over the localized default text; `templateDefaults` applies only when no content is supplied. Existing content keeps its values. | `guide/defaults` |
+| Brand fonts | `fonts` | `customFonts` adds web fonts, `defaultFont` is the font new templates start on, `builtIns` narrows or removes the built-in list. | `guide/fonts` |
+| Brand colours in every colour picker | `colors` | `presets` show as a grid; `allowCustom: false` together with `presets` locks authors to them. | `api/editor` |
+| Hide template settings the host controls | `templateSettings` | `fields` is an allowlist, or `fields: false` for no Settings tab. Presentation only: set the hidden values in the content the host loads. | `api/editor` |
+| Match the host's design system and dark mode | `theme`, `uiTheme` | Prefer `--tpl-user-*` CSS variables (see Theming below); `theme` is for runtime-computed values. Dark values apply when `uiTheme` is `"dark"`, or `"auto"` (the default) on a dark system. | `guide/theming` |
+| White-label: no Templatical footer | `branding` | `false` hides "Powered by Templatical"; the licence does not require it. | `api/editor` |
+| Editor interface language | `locale` | The chrome's language and the default text of new Title, Paragraph and Button blocks. It also seeds a blank template's `settings.locale` unless `templateDefaults.locale` is set; loaded content keeps its own. Language versions are `localization`. | `guide/i18n` |
+| Review comments on a template | `comments`, `user` | `comments` needs `user` (`{ id, name }`) and a loaded template; an optional `subscribe` adds realtime. `user` also leaves this user's own sessions out of the collaborator bar. | `backend/comments` |
+| Real-time co-editing over the host's backend | `collaboration`, `onRemoteChange` | Needs `templates`, whose `load` returns the `revision`; edits travel as operations through `submit`. `onRemoteChange` tells the host about another session's batches. | `backend/collaboration` |
+| AI assistant, rewrite, alt text, Fix with AI | `ai` | Over the host's own model and backend; `createHttpAiProvider` from `@templatical/ai-kit/client` speaks the documented wire. Needs a loaded template; Fix with AI and Write alt text also need `lint` on. | `backend/ai` |
+| Quality checks in the Issues panel | `lint` | Needs the optional `@templatical/quality`, installed by default. A category set to `false` is off; `disabled: true` removes the Issues tab and badges. | `quality/options` |
+| Language versions of one template | `localization`, `onLocaleChange` | `localization.locales` enables the versions authors add in Languages; `onLocaleChange` reports the language on the canvas. Follow [localize.md](localize.md). | `guide/localized-templates` |
+| Machine translation of language versions | `translation` | Translate shows in an enabled non-default language view, so it needs `localization`; independent of `ai`. Keep model and service keys on the backend. | `backend/translation` |
+| Host code that reaches into the editor's DOM, or old browsers | `shadowDom` | Keep the default `true`. `false` only when host code needs `document.querySelector` on editor internals (`container.shadowRoot` usually works instead), or for browsers without `adoptedStyleSheets` (Firefox before 101, Safari before 16.4). Never for theming. | `guide/shadow-dom` |
+| The host handles small viewports itself | `smallScreenNotice` | Below a ~768px viewport the editor shows a "use a larger screen" notice; `false` renders the editor anyway. The check reads the viewport, not the container. | `api/editor` |
+| Live previews of HTML blocks on the canvas | `htmlBlockPreview` | Renders each HTML block in a sandboxed iframe with no scripts instead of a placeholder card. Off by default; export is unaffected. | `api/editor` |
+
+Not in the map, because no feature hangs on them: `container` is the mount
+target in every snippet, `onError` hands editor errors to the host's
+logger, and `changeDebounce` tunes the timer behind `onChange` and, with
+`templates.autoSave`, autosave (2000 ms by default).
 
 ## Vanilla
 
@@ -51,8 +130,8 @@ Platform chrome around every email — view-in-browser, Imprint, a grey mat, a
 card — is `init({ layout })`, a JSON document with one `slot`. It is not
 blocks in the template JSON and not a `render.toMjml` splice. Preview and
 `toMjml()` / `toHtml()` compose the shell; `getContent()` does not.
-`sectionWrapper: false` hides Add wrapper on author sections (needed when the
-slot sits in a layout card). See [docs.md](docs.md) → `guide/layout`.
+`sectionWrapper: false` hides Add wrapper on author sections; a card layout
+already disables it, so the flag only removes the control. See [docs.md](docs.md) → `guide/layout`.
 
 ## Framework
 
@@ -103,10 +182,10 @@ export function EmailEditor() {
 }
 ```
 
-If the effect re-runs before `init()` resolves (React StrictMode does this in
-development), `cancelled` unmounts the editor that arrives late and `instance`
-is what the cleanup unmounts once one has settled; unmounting only the ref
-leaks an editor.
+If the component unmounts while `init()` is pending (a route change, a
+conditional render), that call still mounts an editor when it resolves:
+`cancelled` unmounts that late editor, and `instance` is what the cleanup
+unmounts once one has settled. Unmounting only the ref leaks an editor.
 
 ## Working examples
 
@@ -131,28 +210,9 @@ The full-stack examples share these files byte for byte (React Router names the 
 
 Only the framework glue differs. When a consumer's repository uses one of these frameworks, follow that example's file layout. The provider contracts are in [providers.md](providers.md).
 
-## Cloud
+## Display conditions
 
-`initCloud()` is the same mount with Cloud's storage, comments, saved blocks,
-test email, rendering and AI wired in behind an auth endpoint the consumer
-hosts — swap the import, add `auth`, nothing else about the mount changes:
-
-```ts
-import { initCloud } from "@templatical/editor";
-
-const editor = await initCloud({
-  container: "#editor",
-  auth: { url: "/api/templatical/token" },
-});
-```
-
-Issuing keys, plan entitlements and the Cloud account itself are Cloud's own
-dashboard — this skill documents `initCloud()`'s shape and the provider
-contracts it fills in, not signup. The auth endpoint the consumer's server
-needs to implement is in [docs.md](docs.md) → `cloud/getting-started`.
-
-Countdown is Cloud-only. `paletteBlocks` (or any other `init()` key) cannot
-turn it on under a plain `init()` — see [failure-modes.md](failure-modes.md).
+`init({ displayConditions })` offers a preset list and, with `allowCustom`, raw before/after boxes. `displayConditions.onRequest` replaces that UI: the block settings show Add condition, and Edit when one is set. The callback receives `{ block }` or `{ current, block }` (copies) and returns a `DisplayCondition` or `null` to cancel. `current.data` is opaque host state, returned so a builder can reopen filled in; it must survive `JSON.stringify`. With `onRequest` set, `conditions` and `allowCustom` are ignored. A resolved value needs string `label`, `before` and `after`. The Remove condition button clears the condition. See [docs.md](docs.md) → `guide/display-conditions`.
 
 ## Theming
 
@@ -164,3 +224,5 @@ shadow boundary, so this works in both DOM modes with no JS.
 not switch the chrome. The `theme` object on `init()` is the alternative for
 runtime-computed values and wins because it is inline style. Do not turn
 shadow DOM off to make theming work.
+
+For AI assistant file attachments or screenshot/PDF import, consult [providers.md](providers.md) and fetch `backend/ai`, `api/ai-kit` and `guide/bring-your-own-ai` through [docs.md](docs.md). Check `chat` is a function, `chatAttachments` is true and a template is loaded. Text-only backends set `features: { chatAttachments: false }`; use `runAiWireConformance` to check multipart generate and upload limits. The author sends after the import picker; no automatic turn starts.

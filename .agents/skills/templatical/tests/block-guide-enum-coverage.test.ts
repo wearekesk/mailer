@@ -31,11 +31,10 @@ type SchemaNode = {
   properties?: Record<string, SchemaNode>;
 };
 
-// `countdown` needs Cloud to render, `custom` is registered at runtime, and
-// `slot`/`wrapper` are layout markers — the skill emits none of them and the
-// guide documents none. `countdown` carries an inline `separator` enum, so
-// without this it would be looked up in a section that does not exist.
-const NEVER_EMITTED = new Set(["countdown", "custom", "slot", "wrapper"]);
+// `countdown` is emittable with a host image provider; `custom` is registered
+// at runtime, and `slot`/`wrapper` are layout markers. The guide documents
+// only block types the skill can emit.
+const NEVER_EMITTED = new Set(["custom", "slot", "wrapper"]);
 
 /** Heading text -> that section's body, ending at the next heading. */
 function sections(): Map<string, string> {
@@ -134,7 +133,17 @@ function enumSites(): EnumSite[] {
     path: string,
     seen: Set<SchemaNode>,
   ) => {
-    if (!definition?.properties || seen.has(definition)) return;
+    if (!definition || seen.has(definition)) return;
+    // A union definition (`SocialIcon`) has no properties of its own: its
+    // members' fields sit at the same path.
+    if (Array.isArray(definition.anyOf)) {
+      seen.add(definition);
+      for (const member of definition.anyOf) {
+        walk(deref(member), heading, path, seen);
+      }
+      return;
+    }
+    if (!definition.properties) return;
     seen.add(definition);
     for (const [field, spec] of Object.entries(definition.properties)) {
       if (Array.isArray(spec.enum)) {
@@ -202,8 +211,10 @@ describe("block-guide.md documents every enum value the schema declares", () => 
       // once, through the first side that reaches it.
       "button.border.top.style",
       "image.border.top.style",
+      "section.backgroundImage.size",
       "section.border.top.style",
       "section.columns",
+      "section.hero.verticalAlign",
       "settings.direction",
       "social.iconSize",
       "social.iconStyle",

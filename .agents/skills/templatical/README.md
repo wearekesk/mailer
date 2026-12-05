@@ -7,8 +7,8 @@ templates and helps you integrate
 [`@templatical/editor`](https://www.npmjs.com/package/@templatical/editor)
 into an application. Ask for an email and it writes, edits, imports,
 validates or previews a template; ask about the SDK and it installs, mounts,
-scaffolds or diagnoses an integration. One skill, and it decides for itself
-which job a request needs.
+scaffolds, diagnoses or upgrades an integration. One skill, and it decides for
+itself which job a request needs.
 
 ## Install
 
@@ -29,7 +29,7 @@ npx skills update templatical
 - **Edit** — change a template that already exists, as a scoped edit rather
   than a rewrite.
 - **Import** — convert a template from almost anywhere. Dedicated converters
-  handle Unlayer, BeeFree, Stripo, Topol, Chamaileon, Easy Email Pro, MJML and
+  handle Unlayer, Beefree, Stripo, Topol, Chamaileon, Easy Email Pro, MJML and
   HTML; for anything else, it reads the source and maps it onto the block
   schema by hand — a WordPress block template, a Mailchimp or Klaviyo export,
   even a screenshot of an email.
@@ -43,10 +43,19 @@ npx skills update templatical
 - **Scaffold** — write a proposed integration into your repository,
   installed with your own package manager and checked against your running
   dev server.
+- **Custom block** — define a custom block type (fields and a Liquid
+  template), preview it live with real API data, and write it into your
+  codebase, or change one you already have.
 - **Diagnose** — fix an integration that misbehaves, checked against a table
   of verified traps.
+- **Upgrade** — move an integration to a newer release: it reads every
+  changelog entry in between, applies the breaking changes that touch your
+  code, and checks the result with your typecheck, your build and the
+  validator.
 - **Docs** — answer a question about the SDK from the reference
   documentation.
+
+Language versions of one template use the [Localize a template playbook](reference/localize.md): add a language, write text and overrides, validate and render per locale.
 
 ## Good to know
 

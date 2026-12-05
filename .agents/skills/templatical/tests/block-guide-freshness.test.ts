@@ -12,12 +12,12 @@ const schema = JSON.parse(
   readFileSync(resolve(REFERENCE_DIR, "schema.json"), "utf8"),
 );
 
-// `countdown` needs the Cloud backend to render its animated GIF, `custom`
-// blocks are consumer-registered at runtime, and `slot`/`wrapper` are layout
-// markers — the skill never emits any of them. All four stay valid in
-// schema.json for Cloud, layout, and headless callers.
+// `countdown` is emittable when the host configures its image provider.
+// `custom` blocks are consumer-registered at runtime, and `slot`/`wrapper`
+// are layout markers — the skill never emits those three.
 const EMITTABLE = [
   "button",
+  "countdown",
   "divider",
   "html",
   "image",
@@ -41,8 +41,8 @@ describe("block-guide.md's generated field lists", () => {
 
   it("carries a matched marker pair for exactly the emittable block types", () => {
     // Written literally rather than derived from the schema, so adding a block
-    // type is a deliberate edit here — `countdown` needs Cloud to render and
-    // `custom` is registered at runtime, so the skill emits neither.
+    // type is a deliberate edit here — `countdown` is emitted only with a
+    // configured image URL, while `custom` is registered at runtime.
     //
     // Both sides are asserted, not just BEGIN. A BEGIN whose END was deleted
     // leaves the region's regex without a closing anchor, so `applyGuideRegions`
@@ -93,13 +93,14 @@ describe("block-guide.md's generated field lists", () => {
   });
 
   it("renders a literal union member as its literal, not its base type", () => {
-    // `width?: number | "full"` reaches `renderType` as an `anyOf` whose second
-    // member carries `const`. Handling `const` after `enum` — or not reaching
-    // it through `anyOf` — renders `int | string`, which tells the agent a
-    // button may be any width string. The freshness case above would also fail,
-    // but as an unexplained diff; this one names the cause.
+    // `width?: number | "full" | PercentWidth` reaches `renderType` as an
+    // `anyOf` whose second member carries `const`. Handling `const` after
+    // `enum` — or not reaching it through `anyOf` — renders `int | string |
+    // PercentWidth`, which tells the agent a button may be any width string.
+    // The freshness case above would also fail, but as an unexplained diff;
+    // this one names the cause.
     expect(buildGuideRegions(schema).get("button")).toContain(
-      '`width` (int | "full")',
+      '`width` (int | "full" | PercentWidth)',
     );
   });
 });
