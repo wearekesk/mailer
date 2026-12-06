@@ -57,6 +57,8 @@ pub struct Context {
     pub list_name: String,
     /// `(subject, title)` when rendering a campaign or autoresponder email.
     pub campaign: Option<(String, String)>,
+    /// Double opt-in link (`links.confirm`), only in the confirmation email.
+    pub confirm_url: Option<String>,
     /// Base URL (e.g. `https://mailer.example.com`) used to build tracking
     /// + unsubscribe links.
     pub app_url: String,
@@ -117,6 +119,11 @@ impl Context {
 
     pub fn with_campaign(mut self, subject: impl Into<String>, title: impl Into<String>) -> Self {
         self.campaign = Some((subject.into(), title.into()));
+        self
+    }
+
+    pub fn with_confirm_url(mut self, url: impl Into<String>) -> Self {
+        self.confirm_url = Some(url.into());
         self
     }
 
@@ -195,13 +202,16 @@ impl Context {
                     .str("id", OpaqueId::<List>::new(self.list_id).to_string()),
             )
             .with("brand", Obj::new().str("name", self.brand_name.clone()))
-            .with(
-                "links",
-                Obj::new()
+            .with("links", {
+                let links = Obj::new()
                     .str("unsubscribe", self.unsubscribe_url())
                     .str("webversion", self.webversion_url())
-                    .str("preferences", self.preferences_url()),
-            )
+                    .str("preferences", self.preferences_url());
+                match &self.confirm_url {
+                    Some(u) => links.str("confirm", u.clone()),
+                    None => links,
+                }
+            })
             .with("today", lq::timestamp_value(now.timestamp()))
             .with(
                 "date",
@@ -703,6 +713,17 @@ pub fn presets(
             "",
             "URL of the subscription preferences page",
         ),
+    ]);
+    if list_name.is_some() {
+        merge.push(mt(
+            "Confirmation link",
+            "{{ links.confirm }}".into(),
+            "Links",
+            "",
+            "Double opt-in confirmation URL; only available in this list's confirmation email",
+        ));
+    }
+    merge.extend([
         mt(
             "Today",
             format!(r#"{{{{ today | date: "{DATE_FMT}" }}}}"#),
@@ -868,7 +889,7 @@ pub async fn list_tags(
     let segments = list_segments(db, list.id).await?;
     Ok(presets(
         brand.app_name.as_deref().unwrap_or(""),
-        list.name.as_deref(),
+        Some(list.name.as_deref().unwrap_or("")),
         &crate::services::lists::custom_fields_of(&list),
         &segments,
     ))

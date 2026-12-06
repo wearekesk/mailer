@@ -87,6 +87,36 @@ async fn dispatch(
     Ok(())
 }
 
+/// Personalization context of a list email.
+fn context(
+    subscriber: &subscribers::Model,
+    list: &lists::Model,
+    brand: Option<&apps::Model>,
+    app_url: &str,
+) -> Context {
+    Context::build(
+        subscriber,
+        list.id,
+        0,
+        list.custom_fields.as_deref().unwrap_or(""),
+        app_url,
+    )
+    .with_brand(brand.and_then(|b| b.app_name.clone()).unwrap_or_default())
+    .with_list(list.name.clone().unwrap_or_default())
+}
+
+/// Whether a confirmation body carries the confirmation link (`None` or
+/// empty means the default body, which does).
+pub fn has_confirmation_link(body: Option<&str>) -> bool {
+    match body.map(str::trim).filter(|b| !b.is_empty()) {
+        None => true,
+        Some(b) => {
+            b.contains("[confirmation_link]")
+                || crate::services::liquid::normalize(b).contains("links.confirm")
+        }
+    }
+}
+
 /// Send the double-opt-in confirmation email.
 pub async fn send_confirmation(
     db: &DatabaseConnection,
@@ -112,8 +142,7 @@ pub async fn send_confirmation(
     // Resolve [confirmation_link] before generic personalization.
     let body_with_link = body_template.replace("[confirmation_link]", &confirm_url);
 
-    let cf_packed = list.custom_fields.clone().unwrap_or_default();
-    let ctx = Context::build(subscriber, list.id, 0, &cf_packed, app_url);
+    let ctx = context(subscriber, list, brand.as_ref(), app_url).with_confirm_url(confirm_url);
     let subject = render(&subject_template, &ctx);
     let html = render(&body_with_link, &ctx);
 
@@ -144,8 +173,7 @@ pub async fn send_thank_you(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| default_thankyou_body().to_string());
 
-    let cf_packed = list.custom_fields.clone().unwrap_or_default();
-    let ctx = Context::build(subscriber, list.id, 0, &cf_packed, app_url);
+    let ctx = context(subscriber, list, brand.as_ref(), app_url);
     let subject = render(&subject_template, &ctx);
     let html = render(&body_template, &ctx);
 
@@ -176,8 +204,7 @@ pub async fn send_goodbye(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| default_goodbye_body().to_string());
 
-    let cf_packed = list.custom_fields.clone().unwrap_or_default();
-    let ctx = Context::build(subscriber, list.id, 0, &cf_packed, app_url);
+    let ctx = context(subscriber, list, brand.as_ref(), app_url);
     let subject = render(&subject_template, &ctx);
     let html = render(&body_template, &ctx);
 
@@ -187,6 +214,40 @@ pub async fn send_goodbye(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn confirmation_link_detection() {
+        assert!(has_confirmation_link(None));
+        assert!(has_confirmation_link(Some("  ")));
+        assert!(has_confirmation_link(Some(
+            "<a href=\"[confirmation_link]\">Yes</a>"
+        )));
+        assert!(has_confirmation_link(Some(
+            "<a href=\"{{ links.confirm }}\">Yes</a>"
+        )));
+        assert!(has_confirmation_link(Some(
+            "<span data-merge-tag=\"{{links.confirm}}\">Confirmation link</span>"
+        )));
+        assert!(!has_confirmation_link(Some(
+            "<p>Hi {{ subscriber.name }}</p>"
+        )));
+    }
+
+    #[test]
+    fn confirm_link_renders_with_legacy_and_liquid() {
+        crate::utils::crypto::init_secret("test");
+        let sub = crate::services::preview::dummy_subscriber("a@b.com", "Ada");
+        let url = confirmation_link("http://app.test", sub.id, 3);
+        let ctx = Context::build(&sub, 3, 0, "", "http://app.test")
+            .with_list("News")
+            .with_confirm_url(url.clone());
+        let body = "[confirmation_link]|{{ links.confirm }}|{{ list.name }}"
+            .replace("[confirmation_link]", &url);
+        assert_eq!(render(&body, &ctx), format!("{url}|{url}|News"));
+        // Outside the confirmation email the variable is empty.
+        let other = Context::build(&sub, 3, 0, "", "http://app.test");
+        assert_eq!(render("[{{ links.confirm }}]", &other), "[]");
+    }
 
     #[test]
     fn confirmation_link_contains_opaque_tokens() {

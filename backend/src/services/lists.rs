@@ -520,6 +520,30 @@ pub async fn update<C: ConnectionTrait>(
         "reconsentSuccessUrl",
         input.reconsent_success_url,
     )?);
+    for (field, v) in [
+        (
+            "confirmationEmail.subject",
+            &input.confirmation_email.subject,
+        ),
+        ("confirmationEmail.body", &input.confirmation_email.body),
+        ("thankYouEmail.subject", &input.thank_you_email.subject),
+        ("thankYouEmail.body", &input.thank_you_email.body),
+        ("goodbyeEmail.subject", &input.goodbye_email.subject),
+        ("goodbyeEmail.body", &input.goodbye_email.body),
+    ] {
+        if let Some(v) = v {
+            crate::services::personalization::validate(field, v)?;
+        }
+    }
+    if input.double_opt_in
+        && !crate::services::list_emails::has_confirmation_link(
+            input.confirmation_email.body.as_deref(),
+        )
+    {
+        // Allowed (as before) but subscribers can't confirm: surfaced as
+        // `missingConfirmationLink` on the list.
+        tracing::warn!(list = id, "confirmation email has no confirmation link");
+    }
     a.confirmation_subject = Set(nonempty(input.confirmation_email.subject));
     a.confirmation_email = Set(nonempty(input.confirmation_email.body));
     a.thankyou = Set(flag(input.thank_you_email.enabled));

@@ -74,6 +74,10 @@ pub struct ListEmailSettings {
     pub subject: Option<String>,
     /// HTML body.
     pub body: Option<String>,
+    /// Confirmation email of a double opt-in list whose custom body has no
+    /// `{{ links.confirm }}` / `[confirmation_link]` (subscribers can't
+    /// confirm). Always false for the other list emails.
+    pub missing_confirmation_link: bool,
 }
 
 #[derive(SimpleObject)]
@@ -178,6 +182,10 @@ impl List {
             enabled: on(self.0.opt_in),
             subject: self.0.confirmation_subject.clone(),
             body: self.0.confirmation_email.clone(),
+            missing_confirmation_link: on(self.0.opt_in)
+                && !crate::services::list_emails::has_confirmation_link(
+                    self.0.confirmation_email.as_deref(),
+                ),
         }
     }
 
@@ -186,6 +194,7 @@ impl List {
             enabled: on(self.0.thankyou),
             subject: self.0.thankyou_subject.clone(),
             body: self.0.thankyou_message.clone(),
+            missing_confirmation_link: false,
         }
     }
 
@@ -194,6 +203,7 @@ impl List {
             enabled: on(self.0.goodbye),
             subject: self.0.goodbye_subject.clone(),
             body: self.0.goodbye_message.clone(),
+            missing_confirmation_link: false,
         }
     }
 
