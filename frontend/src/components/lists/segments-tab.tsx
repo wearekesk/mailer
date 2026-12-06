@@ -1,5 +1,6 @@
 "use client"
 
+import { useAccess } from "@/components/shell/me-context"
 import * as React from "react"
 import { DownloadIcon, EllipsisIcon, FilterIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
 
@@ -107,6 +108,7 @@ function CreateSegmentDialog({
 }
 
 export function SegmentsTab({ listId }: { listId: string }) {
+  const access = useAccess()
   const [createOpen, setCreateOpen] = React.useState(false)
   const [editing, setEditing] = React.useState<string | null>(null)
   const [toDelete, setToDelete] = React.useState<SegmentFieldsFragment | null>(null)
@@ -165,10 +167,12 @@ export function SegmentsTab({ listId }: { listId: string }) {
                           <PencilIcon />
                           Edit conditions
                         </DropdownMenuItem>
-                        <DropdownMenuItem render={<a href={files.segmentMembersCsv(segment.id)} download />}>
-                          <DownloadIcon />
-                          Export members
-                        </DropdownMenuItem>
+                        {access.can("SUBSCRIBERS_READ") && (
+                          <DropdownMenuItem render={<a href={files.segmentMembersCsv(segment.id)} download />}>
+                            <DownloadIcon />
+                            Export members
+                          </DropdownMenuItem>
+                        )}
                       </DropdownMenuGroup>
                       <DropdownMenuSeparator />
                       <DropdownMenuGroup>

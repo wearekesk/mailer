@@ -48,6 +48,8 @@ export function subscribeCampaignProgress(
     {
       next: (result) => {
         if (result.data) handlers.next(result.data.campaignProgress)
+        // e.g. RATE_LIMITED (too many concurrent subscriptions): let the caller fall back to polling.
+        else if (result.errors?.length) handlers.error?.(result.errors)
       },
       error: (error) => handlers.error?.(error),
       complete: () => handlers.complete?.(),

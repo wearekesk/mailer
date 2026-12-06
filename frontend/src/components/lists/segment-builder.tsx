@@ -1,5 +1,6 @@
 "use client"
 
+import { useAccess } from "@/components/shell/me-context"
 import * as React from "react"
 import { DownloadIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react"
 
@@ -173,6 +174,7 @@ function ConditionRow({
 }
 
 function Builder({ segment, onDone }: { segment: SegmentDetail; onDone: () => void }) {
+  const access = useAccess()
   const [name, setName] = React.useState(segment.name)
   const [groups, setGroups] = React.useState<DraftGroup[]>(() => toDraft(segment))
   const update = useSdkMutation("SegmentsUpdate", {
@@ -278,14 +280,20 @@ function Builder({ segment, onDone }: { segment: SegmentDetail; onDone: () => vo
         </Button>
       </div>
       <SheetFooter className="flex-row items-center justify-between">
-        <Button
-          variant="ghost"
-          render={<a href={files.segmentMembersCsv(segment.id)} download />}
-          nativeButton={false}
-        >
-          <DownloadIcon data-icon="inline-start" />
-          {formatCount(segment.subscriberCount, "member", "members")}
-        </Button>
+        {access.can("SUBSCRIBERS_READ") ? (
+          <Button
+            variant="ghost"
+            render={<a href={files.segmentMembersCsv(segment.id)} download />}
+            nativeButton={false}
+          >
+            <DownloadIcon data-icon="inline-start" />
+            {formatCount(segment.subscriberCount, "member", "members")}
+          </Button>
+        ) : (
+          <span className="text-sm text-muted-foreground">
+            {formatCount(segment.subscriberCount, "member", "members")}
+          </span>
+        )}
         <Button onClick={save} disabled={!complete || update.isPending}>
           {update.isPending && <Spinner data-icon="inline-start" />}
           Save segment

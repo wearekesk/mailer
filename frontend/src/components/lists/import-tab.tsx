@@ -1,5 +1,6 @@
 "use client"
 
+import { useAccess } from "@/components/shell/me-context"
 import * as React from "react"
 import { DownloadIcon, FileSpreadsheetIcon, SquareIcon, UploadIcon } from "lucide-react"
 
@@ -37,6 +38,7 @@ const MODES: { value: SchemaImportMode; title: string; description: string }[] =
 const ACTIVE = new Set(["QUEUED", "RUNNING"])
 
 function JobCard({ job }: { job: ImportJobFieldsFragment }) {
+  const access = useAccess()
   const cancel = useSdkMutation("ImportsCancel", { invalidate: ["ImportsJob", "ImportsLatest"], successMessage: "Import cancelled" })
   const running = ACTIVE.has(job.status)
   const percent = job.totalRows ? Math.min(100, Math.round((job.processedRows / job.totalRows) * 100)) : running ? null : 100
@@ -85,7 +87,7 @@ function JobCard({ job }: { job: ImportJobFieldsFragment }) {
       {(running || job.skipped > 0) && (
         <CardFooter className="gap-2">
           {running && (
-            <Button variant="outline" disabled={cancel.isPending} onClick={() => cancel.mutate({ id: job.id })}>
+            <Button variant="outline" disabled={cancel.isPending || !access.writeSubscribers} onClick={() => cancel.mutate({ id: job.id })}>
               <SquareIcon data-icon="inline-start" />
               Stop import
             </Button>
