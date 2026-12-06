@@ -108,7 +108,8 @@ pub struct ListForm {
     pub gdpr_enabled: bool,
     pub marketing_permission: Option<String>,
     pub what_to_expect: Option<String>,
-    pub recaptcha_site_key: Option<String>,
+    /// Active signup captcha, if any: (provider, public site key).
+    pub captcha: Option<(crate::services::captcha::Provider, String)>,
 }
 
 pub async fn list_form(db: &DatabaseConnection, list_id: i32) -> AppResult<Option<ListForm>> {
@@ -122,7 +123,8 @@ pub async fn list_form(db: &DatabaseConnection, list_id: i32) -> AppResult<Optio
             gdpr_enabled: list.gdpr_enabled.unwrap_or(0) == 1,
             marketing_permission: nonempty(list.marketing_permission.clone()),
             what_to_expect: nonempty(list.what_to_expect.clone()),
-            recaptcha_site_key: nonempty(brand.recaptcha_sitekey.clone()),
+            captcha: crate::services::captcha::site_key(&brand)
+                .map(|k| (crate::services::captcha::provider(&brand), k)),
         }))
 }
 
@@ -133,7 +135,8 @@ pub struct SubscribeInput {
     pub name: Option<String>,
     pub custom_fields: Vec<(String, Option<String>)>,
     pub gdpr_consent: bool,
-    pub recaptcha_token: Option<String>,
+    /// Token from the reCAPTCHA or Turnstile widget.
+    pub captcha_token: Option<String>,
     /// Honeypot; non-empty means a bot.
     pub website: Option<String>,
     pub referrer: Option<String>,
@@ -144,41 +147,6 @@ pub struct SubscribeInput {
 pub struct SubscribeResult {
     pub outcome: SubscribeOutcome,
     pub redirect_url: Option<String>,
-}
-
-/// Verify a reCAPTCHA v2 token with Google.
-async fn verify_recaptcha(secret: &str, token: &str, ip: Option<&str>) -> bool {
-    let body = {
-        let mut ser = url::form_urlencoded::Serializer::new(String::new());
-        ser.append_pair("secret", secret)
-            .append_pair("response", token);
-        if let Some(ip) = ip {
-            ser.append_pair("remoteip", ip);
-        }
-        ser.finish()
-    };
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build();
-    let Ok(client) = client else { return false };
-    let resp = client
-        .post("https://www.google.com/recaptcha/api/siteverify")
-        .header("content-type", "application/x-www-form-urlencoded")
-        .body(body)
-        .send()
-        .await;
-    match resp {
-        Ok(r) => r
-            .json::<serde_json::Value>()
-            .await
-            .ok()
-            .and_then(|v| v.get("success").and_then(|s| s.as_bool()))
-            .unwrap_or(false),
-        Err(e) => {
-            tracing::warn!(error = %e, "reCAPTCHA verification failed");
-            false
-        }
-    }
 }
 
 pub async fn subscribe(
@@ -208,16 +176,13 @@ pub async fn subscribe(
     if !is_valid_email(&email) {
         return Err(AppError::validation("email", "Enter a valid email address"));
     }
-    if let Some(secret) = nonempty(brand.recaptcha_secretkey.clone()) {
-        let token = nonempty(input.recaptcha_token.clone())
-            .ok_or_else(|| AppError::validation("recaptchaToken", "Please complete the captcha"))?;
-        if !verify_recaptcha(&secret, &token, input.ip.as_deref()).await {
-            return Err(AppError::validation(
-                "recaptchaToken",
-                "Captcha verification failed",
-            ));
-        }
-    }
+    crate::services::captcha::verify(
+        &brand,
+        input.captcha_token.as_deref(),
+        input.ip.as_deref(),
+        "captchaToken",
+    )
+    .await?;
     // Validate custom fields against the list (unknown names are ignored).
     let fields = custom_fields_of(&list);
     let mut cf = Vec::new();

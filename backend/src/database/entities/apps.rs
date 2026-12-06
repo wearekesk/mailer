@@ -37,8 +37,10 @@ pub struct Model {
     pub gdpr_only: Option<i16>,
     pub gdpr_only_ar: Option<i16>,
     pub gdpr_options: Option<i16>,
-    pub recaptcha_sitekey: Option<String>,
-    pub recaptcha_secretkey: Option<String>,
+    pub captcha_site_key: Option<String>,
+    pub captcha_secret_key: Option<String>,
+    /// `recaptcha` | `turnstile` | `none`; NULL = legacy (reCAPTCHA if a secret is set).
+    pub captcha_provider: Option<String>,
     pub custom_domain: Option<String>,
     pub custom_domain_protocol: Option<String>,
     pub custom_domain_enabled: Option<i16>,

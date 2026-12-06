@@ -94,9 +94,12 @@ pub struct BrandInput {
     pub gdpr_only: Option<bool>,
     pub gdpr_only_autoresponders: Option<bool>,
     pub gdpr_options: Option<bool>,
-    pub recaptcha_site_key: Option<String>,
+    /// `None` keeps the stored provider.
+    pub captcha_provider: Option<crate::services::captcha::Provider>,
+    /// Site key of the selected captcha provider (reCAPTCHA or Turnstile).
+    pub captcha_site_key: Option<String>,
     /// `None` keeps the stored secret; `Some("")` clears it.
-    pub recaptcha_secret_key: Option<String>,
+    pub captcha_secret_key: Option<String>,
     pub custom_domain: Option<String>,
     pub custom_domain_protocol: Option<String>,
     pub custom_domain_enabled: Option<bool>,
@@ -186,9 +189,12 @@ fn apply(a: &mut apps::ActiveModel, input: BrandInput, name: String) -> AppResul
     if let Some(v) = input.gdpr_options {
         a.gdpr_options = Set(flag(v));
     }
-    a.recaptcha_sitekey = Set(nonempty(input.recaptcha_site_key));
-    if let Some(secret) = input.recaptcha_secret_key {
-        a.recaptcha_secretkey = Set(nonempty(Some(secret)));
+    if let Some(p) = input.captcha_provider {
+        a.captcha_provider = Set(Some(p.as_str().to_string()));
+    }
+    a.captcha_site_key = Set(nonempty(input.captcha_site_key));
+    if let Some(secret) = input.captcha_secret_key {
+        a.captcha_secret_key = Set(nonempty(Some(secret)));
     }
     a.custom_domain = Set(nonempty(input.custom_domain));
     a.custom_domain_protocol = Set(nonempty(input.custom_domain_protocol));

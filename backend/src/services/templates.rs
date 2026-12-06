@@ -82,6 +82,11 @@ pub async fn create<C: ConnectionTrait>(
     actor.require(Area::Templates)?;
     authz::brand(db, actor, brand_id).await?;
     let name = validate_name(&input.name)?;
+    crate::services::personalization::validate_email(
+        input.html_text.as_deref(),
+        input.plain_text.as_deref(),
+        None,
+    )?;
     Ok(template::ActiveModel {
         user_id: Set(Some(actor.owner_id)),
         app: Set(Some(brand_id)),
@@ -109,6 +114,11 @@ pub async fn update<C: ConnectionTrait>(
 ) -> AppResult<template::Model> {
     actor.require(Area::Templates)?;
     let row = authz::template(db, actor, id).await?;
+    crate::services::personalization::validate_email(
+        patch.html_text.as_deref(),
+        patch.plain_text.as_deref(),
+        None,
+    )?;
     let mut active: template::ActiveModel = row.into();
     if let Some(name) = patch.name {
         active.template_name = Set(Some(validate_name(&name)?));

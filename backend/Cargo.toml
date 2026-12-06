@@ -71,7 +71,7 @@ lettre = { version = "0.11", default-features = false, features = ["tokio1-rustl
 csv = "1"
 
 # HTTP client (used by SNS subscription-confirmation handshake)
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "form"] }
 url = "2"
 http = "1"
 governor = "0.10"
@@ -100,3 +100,7 @@ schemars = "1.2"
 # MJML support
 mrml = "7.0"
 html2text = "0.17"
+
+# Liquid personalization (restricted parser: stdlib tags/filters, no partials)
+liquid = "0.26.11"
+liquid-lib = "0.26.11"

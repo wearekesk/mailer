@@ -291,17 +291,40 @@ impl Brand {
         on(self.0.gdpr_options)
     }
 
-    async fn recaptcha_site_key(&self) -> Option<&str> {
+    /// Signup captcha in effect (NONE unless both keys are set).
+    async fn captcha_provider(&self) -> super::common::CaptchaProvider {
+        crate::services::captcha::provider(&self.0).into()
+    }
+
+    /// The provider chosen in settings, even if keys are still missing.
+    async fn captcha_provider_setting(&self) -> super::common::CaptchaProvider {
         self.0
-            .recaptcha_sitekey
+            .captcha_provider
             .as_deref()
-            .filter(|s| !s.is_empty())
+            .and_then(crate::services::captcha::Provider::parse)
+            .map(Into::into)
+            .unwrap_or(
+                if self
+                    .0
+                    .captcha_site_key
+                    .as_deref()
+                    .is_some_and(|s| !s.is_empty())
+                {
+                    super::common::CaptchaProvider::Recaptcha
+                } else {
+                    super::common::CaptchaProvider::None
+                },
+            )
+    }
+
+    async fn captcha_site_key(&self) -> Option<&str> {
+        self.0.captcha_site_key.as_deref().filter(|s| !s.is_empty())
     }
 
     /// Never returned; true when stored.
-    async fn recaptcha_secret_set(&self) -> bool {
+    async fn captcha_secret_set(&self) -> bool {
         self.0
-            .recaptcha_secretkey
+            .captcha_secret_key
             .as_deref()
             .is_some_and(|s| !s.is_empty())
     }
@@ -665,6 +688,15 @@ impl Brand {
         .await
     }
     // ── end sending domain ──
+
+    /// Liquid tag presets for the editor (built-ins only; use
+    /// `List.personalization` for a list's fields and segments).
+    async fn personalization(
+        &self,
+        ctx: &Context<'_>,
+    ) -> Result<super::personalization::Personalization> {
+        super::personalization::for_brand(ctx, self.0.id).await
+    }
 }
 
 // ── Inputs ───────────────────────────────────────────────────────────────────
@@ -702,9 +734,13 @@ pub struct BrandInput {
     pub gdpr_only: Option<bool>,
     pub gdpr_only_autoresponders: Option<bool>,
     pub gdpr_options: Option<bool>,
-    pub recaptcha_site_key: Option<String>,
-    /// Omit to keep the stored secret; empty string clears it.
-    pub recaptcha_secret_key: Option<String>,
+    /// Signup captcha provider; omit to keep the current one.
+    pub captcha_provider: Option<super::common::CaptchaProvider>,
+    /// Site key for the selected captcha provider.
+    pub captcha_site_key: Option<String>,
+    /// Secret key for the selected provider. Omit to keep; "" clears.
+    pub captcha_secret_key: Option<String>,
+
     pub custom_domain: Option<String>,
     pub custom_domain_protocol: Option<String>,
     pub custom_domain_enabled: Option<bool>,
@@ -731,8 +767,9 @@ impl From<BrandInput> for svc::BrandInput {
             gdpr_only: i.gdpr_only,
             gdpr_only_autoresponders: i.gdpr_only_autoresponders,
             gdpr_options: i.gdpr_options,
-            recaptcha_site_key: i.recaptcha_site_key,
-            recaptcha_secret_key: i.recaptcha_secret_key,
+            captcha_provider: i.captcha_provider.map(Into::into),
+            captcha_site_key: i.captcha_site_key,
+            captcha_secret_key: i.captcha_secret_key,
             custom_domain: i.custom_domain,
             custom_domain_protocol: i.custom_domain_protocol,
             custom_domain_enabled: i.custom_domain_enabled,

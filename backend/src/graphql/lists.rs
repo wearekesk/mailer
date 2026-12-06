@@ -315,6 +315,15 @@ impl List {
     // ── Fields contributed by other domains (e.g. autoresponders) go below
     // ── this line. ───────────────────────────────────────────────────────────
 
+    /// Liquid tag presets for the editor: built-ins plus this list's custom
+    /// fields and segments.
+    async fn personalization(
+        &self,
+        ctx: &Context<'_>,
+    ) -> Result<super::personalization::Personalization> {
+        super::personalization::for_list(ctx, self.0.id).await
+    }
+
     async fn autoresponders(
         &self,
         ctx: &Context<'_>,

@@ -47,7 +47,10 @@ pub struct PublicListForm {
     pub gdpr_enabled: bool,
     pub marketing_permission: Option<String>,
     pub what_to_expect: Option<String>,
-    pub recaptcha_site_key: Option<String>,
+    /// Captcha widget to render on the form (NONE = no widget).
+    pub captcha_provider: super::common::CaptchaProvider,
+    /// Public site key for the captcha widget.
+    pub captcha_site_key: Option<String>,
 }
 
 #[derive(InputObject)]
@@ -57,7 +60,8 @@ pub struct PublicSubscribeInput {
     pub name: Option<String>,
     pub custom_fields: Option<Vec<CustomFieldValueInput>>,
     pub gdpr_consent: Option<bool>,
-    pub recaptcha_token: Option<String>,
+    /// Token from the reCAPTCHA or Turnstile widget.
+    pub captcha_token: Option<String>,
     /// Honeypot; must be empty.
     pub website: Option<String>,
     pub referrer: Option<String>,
@@ -171,7 +175,12 @@ impl PublicQuery {
                 gdpr_enabled: f.gdpr_enabled,
                 marketing_permission: f.marketing_permission,
                 what_to_expect: f.what_to_expect,
-                recaptcha_site_key: f.recaptcha_site_key,
+                captcha_provider: f
+                    .captcha
+                    .as_ref()
+                    .map(|(p, _)| (*p).into())
+                    .unwrap_or(super::common::CaptchaProvider::None),
+                captcha_site_key: f.captcha.as_ref().map(|(_, k)| k.clone()),
             }))
     }
 
@@ -230,7 +239,7 @@ impl PublicMutation {
                 name: input.name,
                 custom_fields: cf_pairs(input.custom_fields),
                 gdpr_consent: input.gdpr_consent.unwrap_or(false),
-                recaptcha_token: input.recaptcha_token,
+                captcha_token: input.captcha_token,
                 website: input.website,
                 referrer: input.referrer,
                 ip: req(ctx).client.ip.clone(),

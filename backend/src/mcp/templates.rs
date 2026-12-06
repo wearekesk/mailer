@@ -162,7 +162,7 @@ impl MailerMcpServer {
 
     #[tool(
         name = "create_template",
-        description = "Create an email template in a brand.",
+        description = "Create an email template in a brand. Personalize HTML and plain text with Liquid: {{ subscriber.first_name | default: \"there\" }}, {{ subscriber.email }}, {{ subscriber.<field_slug> }}, {{ list.name }}, {{ brand.name }}, {{ campaign.subject }}, {{ links.unsubscribe }}, {{ links.webversion }}, {{ links.preferences }}, {{ today | date: \"%B %-d, %Y\" }}, and {% if subscriber.segments contains \"<segment_id>\" %}…{% endif %}; legacy [Name] / [unsubscribe] tags still work. Call get_personalization_tags for the exact tags of a brand or list. Liquid syntax errors are rejected.",
         title = "Create template",
         annotations(
             read_only_hint = false,
@@ -198,7 +198,7 @@ impl MailerMcpServer {
 
     #[tool(
         name = "update_template",
-        description = "Update fields of an email template; omitted fields are unchanged.",
+        description = "Update fields of an email template; omitted fields are unchanged. Personalize HTML and plain text with Liquid: {{ subscriber.first_name | default: \"there\" }}, {{ subscriber.email }}, {{ subscriber.<field_slug> }}, {{ list.name }}, {{ brand.name }}, {{ campaign.subject }}, {{ links.unsubscribe }}, {{ links.webversion }}, {{ links.preferences }}, {{ today | date: \"%B %-d, %Y\" }}, and {% if subscriber.segments contains \"<segment_id>\" %}…{% endif %}; legacy [Name] / [unsubscribe] tags still work. Call get_personalization_tags for the exact tags of a brand or list. Liquid syntax errors are rejected.",
         title = "Update template",
         annotations(
             read_only_hint = false,

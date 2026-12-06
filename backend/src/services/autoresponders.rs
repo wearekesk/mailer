@@ -391,7 +391,9 @@ async fn apply_input<C: ConnectionTrait>(
     a: &mut ares_emails::ActiveModel,
     input: EmailInput,
 ) -> AppResult<()> {
-    a.title = Set(Some(name_field("subject", &input.subject, 500)?));
+    let subject = name_field("subject", &input.subject, 500)?;
+    crate::services::personalization::validate("subject", &subject)?;
+    a.title = Set(Some(subject));
     a.from_name = Set(input
         .from_name
         .map(|s| s.trim().to_string())
@@ -432,6 +434,11 @@ async fn apply_input<C: ConnectionTrait>(
         a.segs_excl = Set(ids_csv(&ids));
     }
     if let Some(c) = input.content {
+        crate::services::personalization::validate_email(
+            Some(&c.html),
+            c.plain_text.as_deref(),
+            None,
+        )?;
         a.plain_text = Set(Some(crate::services::plain_text::or_generate(
             c.plain_text,
             &c.html,
@@ -488,6 +495,11 @@ pub async fn update_email_content<C: ConnectionTrait>(
     if content.html.len() > crate::services::remote_fetch::MAX_BODY_BYTES {
         return Err(AppError::validation("html", "Content is too large"));
     }
+    crate::services::personalization::validate_email(
+        Some(&content.html),
+        content.plain_text.as_deref(),
+        None,
+    )?;
     let mut a: ares_emails::ActiveModel = row.into();
     a.plain_text = Set(Some(crate::services::plain_text::or_generate(
         content.plain_text,

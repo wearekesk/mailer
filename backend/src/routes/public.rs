@@ -94,6 +94,7 @@ pub async fn form_subscribe(
         "gdpr",
         "website",
         "g-recaptcha-response",
+        "cf-turnstile-response",
         "referrer",
         "submit",
     ];
@@ -114,7 +115,7 @@ pub async fn form_subscribe(
                 .as_deref(),
             Some("true" | "on" | "1" | "yes")
         ),
-        recaptcha_token: get("g-recaptcha-response"),
+        captcha_token: get("cf-turnstile-response").or_else(|| get("g-recaptcha-response")),
         website: get(crate::services::embed::HONEYPOT_FIELD),
         referrer: get("referrer").or_else(|| {
             req.headers()

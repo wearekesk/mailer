@@ -34,7 +34,7 @@ use crate::database::entities::{
 };
 use crate::services::campaigns::{self as camp, Audience, CampaignStatus};
 use crate::services::mailer::{EmailProvider, OutboundEmail, SmtpConfig, SmtpMailer, StubMailer};
-use crate::services::personalization::{self, Context};
+use crate::services::personalization::{self, Context, Prepared, SegmentCache};
 use crate::services::{attachments, autoresponders, lists as lists_svc};
 use crate::utils::config::Config;
 use crate::utils::errors::{AppError, AppResult};
@@ -263,31 +263,58 @@ async fn is_stopped<C: ConnectionTrait>(db: &C, id: i32) -> bool {
     )
 }
 
-/// Pre-loaded list custom-field schemas.
-async fn list_fields<C: ConnectionTrait>(
+/// Pre-loaded lists (custom-field schema, name).
+async fn load_lists<C: ConnectionTrait>(
     db: &C,
     list_ids: &HashSet<i32>,
-) -> AppResult<HashMap<i32, String>> {
+) -> AppResult<HashMap<i32, lists::Model>> {
     Ok(lists::Entity::find()
         .filter(lists::Column::Id.is_in(list_ids.iter().copied()))
         .all(db)
         .await?
         .into_iter()
-        .map(|l| (l.id, l.custom_fields.unwrap_or_default()))
+        .map(|l| (l.id, l))
         .collect())
 }
 
-/// Render one recipient's message (tags, then tracked links + pixel).
+/// Subject, HTML and plain text of one email, with Liquid parsed once for
+/// the whole send loop.
+struct Bodies {
+    subject: Prepared,
+    html: Prepared,
+    plain: Prepared,
+}
+
+impl Bodies {
+    fn new(subject: &str, html: &str, plain: &str) -> Self {
+        Self {
+            subject: Prepared::new(subject),
+            html: Prepared::new(html),
+            plain: Prepared::new(plain),
+        }
+    }
+
+    fn segment_cache(&self) -> SegmentCache {
+        SegmentCache::for_bodies(&[&self.subject, &self.html, &self.plain])
+    }
+}
+
+/// Render one recipient's message (tags, then tracked links + pixel). The
+/// subject is rendered first so `campaign.subject` in the body is the
+/// personalised subject.
 async fn render_for(
     db: &DatabaseConnection,
-    ctx: &Context,
-    subject: &str,
-    html: &str,
-    plain: &str,
+    mut ctx: Context,
+    bodies: &Bodies,
     track_links: bool,
     track_opens: bool,
 ) -> (String, String, String) {
-    let mut out_html = personalization::render(html, ctx);
+    let subject = personalization::render_text(&bodies.subject, &ctx);
+    if let Some((s, _)) = ctx.campaign.as_mut() {
+        s.clone_from(&subject);
+    }
+    let ctx = &ctx;
+    let mut out_html = personalization::render_prepared(&bodies.html, ctx);
     if track_links {
         match personalization::rewrite_links_for_send(db, &out_html, ctx).await {
             Ok(h) => out_html = h,
@@ -298,9 +325,9 @@ async fn render_for(
         out_html = personalization::insert_open_pixel(&out_html, ctx);
     }
     (
-        personalization::render(subject, ctx),
+        subject,
         out_html,
-        personalization::render(plain, ctx),
+        personalization::render_text(&bodies.plain, ctx),
     )
 }
 
@@ -357,6 +384,10 @@ async fn send_batch(
         .unwrap_or_else(|| from_email.clone());
     let track_links = c.links_tracking.unwrap_or(1) != 0;
     let track_opens = c.opens_tracking.unwrap_or(1) != 0;
+    let bodies = Bodies::new(&subject, &html, &plain);
+    let mut segments = bodies.segment_cache();
+    let brand_name = brand.app_name.clone().unwrap_or_default();
+    let title = c.title.clone().unwrap_or_default();
 
     let mut processed = 0usize;
     let mut failed: Vec<i32> = Vec::new();
@@ -366,7 +397,7 @@ async fn send_batch(
             .order_by_asc(subscribers::Column::Id)
             .all(db)
             .await?;
-        let fields = list_fields(db, &subs.iter().filter_map(|s| s.list).collect()).await?;
+        let lists = load_lists(db, &subs.iter().filter_map(|s| s.list).collect()).await?;
         for sub in subs {
             if Instant::now() >= deadline {
                 break 'outer;
@@ -377,15 +408,19 @@ async fn send_batch(
             }
             processed += 1;
             let list_id = sub.list.unwrap_or(0);
+            let list = lists.get(&list_id);
             let ctx = Context::build(
                 &sub,
                 list_id,
                 c.id,
-                fields.get(&list_id).map(String::as_str).unwrap_or(""),
+                list.and_then(|l| l.custom_fields.as_deref()).unwrap_or(""),
                 &config.app_url,
-            );
-            let (s, h, p) =
-                render_for(db, &ctx, &subject, &html, &plain, track_links, track_opens).await;
+            )
+            .with_brand(brand_name.clone())
+            .with_list(list.and_then(|l| l.name.clone()).unwrap_or_default())
+            .with_campaign(subject.clone(), title.clone())
+            .with_segments(segments.segments_of(db, list_id, sub.id).await);
+            let (s, h, p) = render_for(db, ctx, &bodies, track_links, track_opens).await;
             let result = mailer
                 .send(OutboundEmail {
                     from_name: c.from_name.clone().unwrap_or_default(),
@@ -670,6 +705,18 @@ async fn send_autoresponder(
         .or_else(|| brand.as_ref().and_then(|b| b.reply_to.clone()))
         .unwrap_or_else(|| from_email.clone());
     let cf = list.custom_fields.clone().unwrap_or_default();
+    let subject = email.title.clone().unwrap_or_default();
+    let html = email.html_text.clone().unwrap_or_default();
+    let bodies = Bodies::new(
+        &subject,
+        &html,
+        &crate::services::plain_text::or_generate(email.plain_text.clone(), &html),
+    );
+    let mut segments = bodies.segment_cache();
+    let brand_name = brand
+        .as_ref()
+        .and_then(|b| b.app_name.clone())
+        .unwrap_or_default();
 
     for sub in candidates {
         if Instant::now() >= deadline {
@@ -681,16 +728,15 @@ async fn send_autoresponder(
         let Some(to) = sub.email.clone().filter(|e| !e.is_empty()) else {
             continue;
         };
-        let ctx = Context::build(&sub, list.id, 0, &cf, &config.app_url);
+        let ctx = Context::build(&sub, list.id, 0, &cf, &config.app_url)
+            .with_brand(brand_name.clone())
+            .with_list(list.name.clone().unwrap_or_default())
+            .with_campaign(subject.clone(), ar.name.clone().unwrap_or_default())
+            .with_segments(segments.segments_of(db, list.id, sub.id).await);
         let (s, h, p) = render_for(
             db,
-            &ctx,
-            email.title.as_deref().unwrap_or(""),
-            email.html_text.as_deref().unwrap_or(""),
-            &crate::services::plain_text::or_generate(
-                email.plain_text.clone(),
-                email.html_text.as_deref().unwrap_or(""),
-            ),
+            ctx,
+            &bodies,
             email.links_tracking.unwrap_or(1) != 0,
             email.opens_tracking.unwrap_or(1) != 0,
         )

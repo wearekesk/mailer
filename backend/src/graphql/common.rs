@@ -42,3 +42,35 @@ pub async fn read_upload(ctx: &Context<'_>, file: &Upload) -> AppResult<Vec<u8>>
     .map_err(|e| AppError::Internal(e.to_string()))?
     .map_err(AppError::from)
 }
+
+/// Signup-form spam protection.
+#[derive(async_graphql::Enum, Copy, Clone, Eq, PartialEq, Debug)]
+pub enum CaptchaProvider {
+    /// No captcha (honeypot + rate limiting only).
+    None,
+    /// Google reCAPTCHA v2 (checkbox).
+    Recaptcha,
+    /// Cloudflare Turnstile.
+    Turnstile,
+}
+
+impl From<crate::services::captcha::Provider> for CaptchaProvider {
+    fn from(p: crate::services::captcha::Provider) -> Self {
+        use crate::services::captcha::Provider as P;
+        match p {
+            P::None => Self::None,
+            P::Recaptcha => Self::Recaptcha,
+            P::Turnstile => Self::Turnstile,
+        }
+    }
+}
+
+impl From<CaptchaProvider> for crate::services::captcha::Provider {
+    fn from(p: CaptchaProvider) -> Self {
+        match p {
+            CaptchaProvider::None => Self::None,
+            CaptchaProvider::Recaptcha => Self::Recaptcha,
+            CaptchaProvider::Turnstile => Self::Turnstile,
+        }
+    }
+}

@@ -14,6 +14,7 @@ pub mod brands;
 pub mod common;
 pub mod deliverability;
 pub mod lists;
+pub mod personalization;
 pub mod rules;
 pub mod segments;
 pub mod subscribers;
@@ -58,7 +59,8 @@ impl MailerMcpServer {
                 + Self::segments_router()
                 + Self::campaigns_router()
                 + Self::reports_router()
-                + Self::autoresponders_router(),
+                + Self::autoresponders_router()
+                + Self::personalization_router(),
         }
     }
 }

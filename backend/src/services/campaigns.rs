@@ -581,6 +581,7 @@ pub async fn create<C: ConnectionTrait>(
     let brand = authz::brand(db, actor, brand_id).await?;
     let title = required("title", &input.title, 255)?;
     let subject = required("subject", &input.subject, 500)?;
+    personalization::validate("subject", &subject)?;
     let from_name = required("fromName", &input.from_name, 100)?;
     let from_email = email_field("fromEmail", &input.from_email)?;
     let reply_to = email_field("replyTo", &input.reply_to)?;
@@ -634,7 +635,9 @@ pub async fn update<C: ConnectionTrait>(
     ensure_editable(&row)?;
     let mut a: campaigns::ActiveModel = row.into();
     a.title = Set(Some(required("title", &d.title, 255)?));
-    a.subject = Set(Some(required("subject", &d.subject, 500)?));
+    let subject = required("subject", &d.subject, 500)?;
+    personalization::validate("subject", &subject)?;
+    a.subject = Set(Some(subject));
     a.from_name = Set(Some(required("fromName", &d.from_name, 100)?));
     a.from_email = Set(Some(email_field("fromEmail", &d.from_email)?));
     a.reply_to = Set(Some(email_field("replyTo", &d.reply_to)?));
@@ -657,6 +660,7 @@ pub async fn update_content<C: ConnectionTrait>(
     if content.html.len() > remote_fetch::MAX_BODY_BYTES {
         return Err(AppError::validation("html", "Content is too large"));
     }
+    personalization::validate_email(Some(&content.html), content.plain_text.as_deref(), None)?;
     let mut a: campaigns::ActiveModel = row.into();
     a.plain_text = Set(Some(crate::services::plain_text::or_generate(
         content.plain_text,
@@ -1403,6 +1407,7 @@ pub async fn send_test_email(
     let mut reply_to = opt_trim(t.reply_to);
     let mut files = Vec::new();
     let mut campaign_id = 0;
+    let mut title = String::new();
 
     if let Some(cid) = t.campaign_id {
         let c = authz::campaign(db, actor, cid).await?;
@@ -1414,6 +1419,7 @@ pub async fn send_test_email(
         reply_to = c.reply_to.clone().or(reply_to);
         files = attachments::load(uploads, Owner::Campaign(cid)).await;
         campaign_id = cid;
+        title = c.title.clone().unwrap_or_default();
     }
     if let Some(eid) = t.ares_email_id {
         let (e, _, list) = authz::autoresponder_email(db, actor, eid).await?;
@@ -1432,7 +1438,7 @@ pub async fn send_test_email(
     let reply_to = reply_to.unwrap_or_else(|| from_email.clone());
 
     // Personalisation source: a real subscriber of the list when given.
-    let (list_id, list_fields, sample) = match t.list_id {
+    let (list_id, list_fields, list_name, sample) = match t.list_id {
         Some(lid) => {
             let list = authz::list(db, actor, lid).await?;
             if list.app != Some(brand.id) {
@@ -1444,9 +1450,22 @@ pub async fn send_test_email(
                 .order_by_asc(subscribers::Column::Id)
                 .one(db)
                 .await?;
-            (lid, list.custom_fields.unwrap_or_default(), sample)
+            (
+                lid,
+                list.custom_fields.unwrap_or_default(),
+                list.name.unwrap_or_default(),
+                sample,
+            )
         }
-        None => (0, String::new(), None),
+        None => (0, String::new(), String::new(), None),
+    };
+    let segments = match &sample {
+        Some(s) => {
+            personalization::SegmentCache::enabled()
+                .segments_of(db, list_id, s.id)
+                .await
+        }
+        None => Vec::new(),
     };
 
     let prefix = brand
@@ -1460,18 +1479,19 @@ pub async fn send_test_email(
         let sub = sample
             .clone()
             .unwrap_or_else(|| crate::services::preview::dummy_subscriber(&to, "Test Recipient"));
-        let ctx = Context::build(&sub, list_id, campaign_id, &list_fields, app_url);
+        let mut ctx = Context::build(&sub, list_id, campaign_id, &list_fields, app_url)
+            .with_brand(brand.app_name.clone().unwrap_or_default())
+            .with_list(list_name.clone())
+            .with_segments(segments.clone());
+        let subject = personalization::render(&t.subject, &ctx);
+        ctx = ctx.with_campaign(subject.clone(), title.clone());
         let email = OutboundEmail {
             from_name: from_name.clone().unwrap_or_default(),
             from_email: from_email.clone(),
             to_email: to.clone(),
             to_name: None,
             reply_to: reply_to.clone(),
-            subject: format!(
-                "{} {}",
-                prefix.trim(),
-                personalization::render(&t.subject, &ctx)
-            ),
+            subject: format!("{} {}", prefix.trim(), subject),
             html: personalization::render(&t.html, &ctx),
             plain: personalization::render(&plain, &ctx),
             attachments: files.clone(),
@@ -1507,6 +1527,7 @@ pub async fn web_version(
     }
     let mut sub = None;
     let mut list_fields = String::new();
+    let mut list_name = String::new();
     if subscriber_id > 0
         && let Some(s) = subscribers::Entity::find_by_id(subscriber_id)
             .one(db)
@@ -1517,10 +1538,33 @@ pub async fn web_version(
         && l.app == c.app
     {
         list_fields = l.custom_fields.unwrap_or_default();
+        list_name = l.name.unwrap_or_default();
         sub = Some(s);
     }
+    let segments = match &sub {
+        Some(s) => {
+            personalization::SegmentCache::enabled()
+                .segments_of(db, s.list.unwrap_or(0), s.id)
+                .await
+        }
+        None => Vec::new(),
+    };
+    let brand_name = match c.app {
+        Some(id) => crate::database::entities::apps::Entity::find_by_id(id)
+            .one(db)
+            .await?
+            .and_then(|b| b.app_name),
+        None => None,
+    };
     let sub = sub.unwrap_or_else(|| crate::services::preview::dummy_subscriber("", ""));
-    let ctx = Context::build(&sub, sub.list.unwrap_or(0), c.id, &list_fields, app_url);
+    let ctx = Context::build(&sub, sub.list.unwrap_or(0), c.id, &list_fields, app_url)
+        .with_brand(brand_name.unwrap_or_default())
+        .with_list(list_name)
+        .with_segments(segments);
+    let ctx = ctx.clone().with_campaign(
+        personalization::render(c.subject.as_deref().unwrap_or(""), &ctx),
+        c.title.clone().unwrap_or_default(),
+    );
     let html = c
         .html_text
         .filter(|h| !h.trim().is_empty())

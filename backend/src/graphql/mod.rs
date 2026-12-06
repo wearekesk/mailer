@@ -18,6 +18,7 @@ pub mod autoresponders;
 pub mod brands;
 pub mod deliverability;
 pub mod lists;
+pub mod personalization;
 pub mod public;
 pub mod rules;
 pub mod search;
@@ -56,6 +57,7 @@ pub struct Query(
     public::PublicQuery,
     campaigns::CampaignsQuery,
     autoresponders::AutorespondersQuery,
+    personalization::PersonalizationQuery,
 );
 
 #[derive(MergedObject, Default)]

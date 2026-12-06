@@ -28,7 +28,8 @@ pub struct EmbedSettings {
     pub gdpr_enabled: bool,
     pub marketing_permission: String,
     pub what_to_expect: String,
-    pub recaptcha_sitekey: Option<String>,
+    /// Active captcha provider and its public site key.
+    pub captcha: Option<(crate::services::captcha::Provider, String)>,
     pub from_email: String,
     pub app_name: String,
 }
@@ -46,10 +47,8 @@ impl EmbedSettings {
             gdpr_enabled: list.gdpr_enabled.unwrap_or(0) == 1,
             marketing_permission: list.marketing_permission.clone().unwrap_or_default(),
             what_to_expect: list.what_to_expect.clone().unwrap_or_default(),
-            recaptcha_sitekey: app
-                .recaptcha_sitekey
-                .clone()
-                .filter(|s| !s.trim().is_empty()),
+            captcha: crate::services::captcha::site_key(app)
+                .map(|k| (crate::services::captcha::provider(app), k)),
             from_email: app.from_email.clone().unwrap_or_default(),
             app_name: app.app_name.clone().unwrap_or_default(),
         }
@@ -58,10 +57,8 @@ impl EmbedSettings {
     /// The copy-paste `<form>` snippet.
     pub fn html_form_code(&self) -> String {
         let mut out = String::new();
-        if self.recaptcha_sitekey.is_some() {
-            out.push_str(
-                "<script src=\"https://www.google.com/recaptcha/api.js\" async defer></script>\n",
-            );
+        if let Some(src) = self.captcha.as_ref().and_then(|(p, _)| p.script_url()) {
+            out.push_str(&format!("<script src=\"{src}\" async defer></script>\n"));
         }
         out.push_str(&format!(
             "<form action=\"{}\" method=\"POST\" accept-charset=\"utf-8\">\n",
@@ -113,9 +110,13 @@ impl EmbedSettings {
                 "  <p><strong>What to expect</strong>: {what}</p>\n"
             ));
         }
-        if let Some(key) = &self.recaptcha_sitekey {
+        if let Some((class, key)) = self
+            .captcha
+            .as_ref()
+            .and_then(|(p, k)| p.widget().map(|(class, _)| (class, k)))
+        {
             out.push_str(&format!(
-                "  <div class=\"g-recaptcha\" data-sitekey=\"{}\"></div>\n",
+                "  <div class=\"{class}\" data-sitekey=\"{}\"></div>\n",
                 html_escape(key),
             ));
         }
