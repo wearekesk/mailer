@@ -257,11 +257,12 @@ pub async fn send_password_reset<C: ConnectionTrait>(
         app_url.trim_end_matches('/')
     );
     let Some(brand) = brand else {
+        // Never log the link or token: logs are not a secure channel.
         tracing::warn!(
             user_id = user.id,
-            "no brand to send password reset through; link logged"
+            "password reset requested but the account has no brand to send it through; \
+             no email was sent"
         );
-        tracing::info!(%link, "password reset link");
         return Ok(());
     };
     let to = user.username.clone().unwrap_or_default();
