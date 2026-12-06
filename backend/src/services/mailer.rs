@@ -169,6 +169,15 @@ pub fn new_message_id(from_email: &str) -> String {
     format!("{}@{}", crate::utils::crypto::random_hex(16), domain)
 }
 
+/// A mailbox from a display name and an address. The name is never parsed,
+/// so commas, quotes or angle brackets in it are encoded, not interpreted.
+pub fn mailbox(name: Option<&str>, address: &str) -> anyhow::Result<Mailbox> {
+    let name = name
+        .map(|n| n.trim().replace(['\r', '\n'], " "))
+        .filter(|n| !n.is_empty());
+    Ok(Mailbox::new(name, address.trim().parse()?))
+}
+
 /// Build the MIME message (multipart/alternative, wrapped in
 /// multipart/mixed when there are attachments) with the email's headers
 /// plus `extra_headers`.
@@ -179,11 +188,8 @@ pub fn build_message(
 ) -> anyhow::Result<Message> {
     use lettre::message::header::{HeaderName, HeaderValue};
 
-    let from: Mailbox = format!("{} <{}>", email.from_name, email.from_email).parse()?;
-    let to: Mailbox = match email.to_name.as_deref() {
-        Some(name) if !name.is_empty() => format!("{} <{}>", name, email.to_email).parse()?,
-        _ => email.to_email.parse()?,
-    };
+    let from = mailbox(Some(&email.from_name), &email.from_email)?;
+    let to = mailbox(email.to_name.as_deref(), &email.to_email)?;
     let reply_to: Mailbox = email.reply_to.parse()?;
 
     let plain = if email.plain.is_empty() {
@@ -362,6 +368,59 @@ pub async fn send_via_brand(brand: &apps::Model, email: OutboundEmail) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_names_with_specials_are_encoded_not_parsed() {
+        for name in [
+            "Doe, Jane",
+            "\"Quoted\" Name",
+            "Acme <Sales>",
+            "Ünïcode, Ltd.",
+        ] {
+            let mb = mailbox(Some(name), "jane@example.com").unwrap();
+            assert_eq!(mb.name.as_deref(), Some(name));
+            assert_eq!(mb.email.to_string(), "jane@example.com");
+        }
+        assert_eq!(mailbox(Some("  "), "a@example.com").unwrap().name, None);
+        assert_eq!(mailbox(None, " a@example.com ").unwrap().name, None);
+        assert!(mailbox(Some("x"), "not an address").is_err());
+        let email = OutboundEmail {
+            from_name: "Doe, Jane \"JD\"".into(),
+            from_email: "jane@example.com".into(),
+            to_email: "bob@example.com".into(),
+            to_name: Some("Smith, Bob".into()),
+            reply_to: "jane@example.com".into(),
+            subject: "Hi".into(),
+            html: "<p>Hi</p>".into(),
+            ..Default::default()
+        };
+        let raw = String::from_utf8(
+            build_message(&email, "<id@example.com>", &[])
+                .unwrap()
+                .formatted(),
+        )
+        .unwrap();
+        // Names are RFC 2047 encoded words, so their commas and quotes
+        // can't split or break the address list.
+        use base64::Engine;
+        let word = |n: &str| {
+            format!(
+                "=?utf-8?b?{}?=",
+                base64::engine::general_purpose::STANDARD.encode(n)
+            )
+        };
+        assert!(
+            raw.contains(&format!(
+                "From: {} <jane@example.com>",
+                word(&email.from_name)
+            )),
+            "{raw}"
+        );
+        assert!(
+            raw.contains(&format!("To: {} <bob@example.com>", word("Smith, Bob"))),
+            "{raw}"
+        );
+    }
 
     fn empty_brand() -> apps::Model {
         apps::Model {
