@@ -121,7 +121,8 @@ See [`.env.example`](.env.example) for every variable. The essentials:
 | `FRONTEND_URL` | Extra allowed browser origin (optional) |
 | `UPLOADS_DIR` | Logos, media and attachments (`/app/uploads` in Docker) |
 | `WEBHOOK_SECRET` | Shared secret for the SendGrid, Mailjet and Elastic Email webhooks (`?token=…`, `X-Webhook-Token` header or HTTP Basic password). Without it those endpoints are disabled (404). |
-| `APP_ENV=dev` | Local development: enables GraphiQL and allows the example `SECRET_KEY` |
+| `MAILER_ADMIN_EMAIL` / `MAILER_ADMIN_PASSWORD` | The account owner created on first start. Unless `APP_ENV=dev`, a missing or example password is replaced with a random one, logged once at startup. |
+| `APP_ENV=dev` | Local development: enables GraphiQL and allows the example `SECRET_KEY` and admin password |
 | `BACKEND_URL` (frontend) | Where the Next.js proxy forwards backend paths. Read at runtime. |
 
 **Spam protection:** each brand chooses **None**, **Google reCAPTCHA v2** or
@@ -159,8 +160,11 @@ sessions): `truncate` (default; IPv4 /24, IPv6 /48), `full` or `none`.
 `X-Forwarded-For` is trusted only from `TRUSTED_PROXIES` (backend default:
 loopback only). List only proxies that **append** the real client address,
 never the Next.js frontend: it forwards a client-supplied `X-Forwarded-For`
-unchanged. In docker-compose, Next.js is the edge, so the backend uses the peer
-address. The Helm chart trusts loopback and private ranges by default (its
+unchanged. In docker-compose, Next.js is the edge, so by default the backend
+sees the frontend container's address for every request (per-IP limits and
+geolocation become install-wide). In production, put a proxy that appends the
+client address in front of port 3000 and set `TRUSTED_PROXIES` to the compose
+network. The Helm chart trusts loopback and private ranges by default (its
 ClusterIP Service is only reached through the Gateway, which appends the client
 IP); narrow `config.trustedProxies` to the Gateway's pod CIDR if you ever expose
 the Service directly. Login attempts are

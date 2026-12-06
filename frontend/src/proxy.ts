@@ -19,6 +19,9 @@ const BACKEND_PREFIXES = [
   "/forms/",
 ]
 
+/** Public pages whose POSTs go to the backend. */
+const LEGACY_POST_PREFIXES = ["/unsubscribe/", "/subscribe/", "/delete/"]
+
 /** Routes that render without a session. */
 const PUBLIC_PREFIXES = [
   "/login",
@@ -42,9 +45,14 @@ function isBackendRequest(request: NextRequest) {
   if (BACKEND_PREFIXES.some((p) => pathname === p.replace(/\/$/, "") || pathname.startsWith(p))) {
     return true
   }
-  // RFC 8058 one-click unsubscribe (List-Unsubscribe-Post) is handled by Rust;
-  // the GET renders the Next.js confirmation page.
-  return request.method === "POST" && pathname.startsWith("/unsubscribe/")
+  // POSTs to these public pages are handled by Rust; the GETs render the
+  // Next.js pages. /unsubscribe: RFC 8058 one-click (List-Unsubscribe-Post).
+  // /subscribe and /delete: HTML forms embedded on customer sites before
+  // the /forms/ endpoints existed.
+  return (
+    request.method === "POST" &&
+    LEGACY_POST_PREFIXES.some((p) => pathname.startsWith(p))
+  )
 }
 
 export function proxy(request: NextRequest) {

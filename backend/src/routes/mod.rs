@@ -44,6 +44,14 @@ pub fn build(state: AppState) -> impl poem::Endpoint {
             post(public::one_click_unsubscribe),
         )
         .at("/forms/subscribe/:list_token", post(public::form_subscribe))
+        .at(
+            "/forms/delete/:list_token",
+            post(public::form_request_deletion),
+        )
+        // Legacy embed-code targets (forms already pasted on customer sites).
+        // The GETs are the Next.js pages; only the form POSTs land here.
+        .at("/subscribe/:list_token", post(public::form_subscribe))
+        .at("/delete/:list_token", post(public::form_request_deletion))
         // ── Webhooks ─────────────────────────────────────────────────────────
         .at("/webhooks/sns/bounce", post(webhooks::sns_bounce))
         .at("/webhooks/sns/complaint", post(webhooks::sns_complaint))

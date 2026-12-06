@@ -43,8 +43,10 @@ use poem::{
 };
 
 use crate::AppState;
-use crate::auth::request::{check_csrf, cookie_value, origin_of, resolve_actor};
-use crate::auth::sessions::{ClientInfo, PRE_2FA_COOKIE, SESSION_COOKIE};
+use crate::auth::request::{
+    check_csrf, cookie_value, origin_of, resolve_actor, resolve_actor_refreshing,
+};
+use crate::auth::sessions::{self, ClientInfo, PRE_2FA_COOKIE, SESSION_COOKIE};
 use crate::utils::errors::AppError;
 use context::RequestCtx;
 
@@ -144,7 +146,7 @@ pub async fn graphql_handler(
     if let Err(e) = check_csrf(req.method(), headers, &allowed_origins(&state)) {
         return error_response(StatusCode::FORBIDDEN, &e);
     }
-    let actor = match resolve_actor(&state.db, headers).await {
+    let (actor, refreshed_ttl) = match resolve_actor_refreshing(&state.db, headers).await {
         Ok(a) => a,
         Err(e @ AppError::Unauthorized) => return error_response(StatusCode::UNAUTHORIZED, &e),
         Err(e) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &e),
@@ -185,11 +187,29 @@ pub async fn graphql_handler(
         pre_2fa_token: cookie_value(headers, PRE_2FA_COOKIE),
         secure_cookies: state.config.app_url.starts_with("https://"),
     };
+    let session_token = ctx.session_token.clone();
+    let secure = ctx.secure_cookies;
     let gql_req = gql_req.data(ctx);
 
     // Errors are sanitized by the `SanitizeErrors` extension (all transports).
     let resp = schema.execute_batch(gql_req).await;
-    async_graphql_poem::GraphQLBatchResponse(resp).into_response()
+    let mut response = async_graphql_poem::GraphQLBatchResponse(resp).into_response();
+
+    // The session's expiry just slid forward: move the cookie's Max-Age with
+    // it, unless this request already set the session cookie (login/logout).
+    if let (Some(ttl), Some(token)) = (refreshed_ttl, session_token) {
+        let prefix = format!("{SESSION_COOKIE}=");
+        let already_set = response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .any(|v| v.to_str().is_ok_and(|v| v.starts_with(&prefix)));
+        if !already_set && let Ok(v) = sessions::cookie(SESSION_COOKIE, &token, ttl, secure).parse()
+        {
+            response.headers_mut().append(header::SET_COOKIE, v);
+        }
+    }
+    response
 }
 
 /// Client IP, honouring `X-Forwarded-For` only from trusted proxies (see

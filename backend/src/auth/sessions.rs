@@ -127,12 +127,18 @@ fn truncate(mut s: String, max: usize) -> String {
     s
 }
 
-/// Resolve a full-session cookie token into (session_id, user). Expired or
-/// pending-2FA sessions are rejected. Sliding expiry is applied.
-pub async fn resolve<C: ConnectionTrait>(
-    db: &C,
-    token: &str,
-) -> AppResult<Option<(String, login::Model)>> {
+/// A resolved full session.
+pub struct Resolved {
+    pub session_id: String,
+    pub user: login::Model,
+    /// Set when the sliding expiry was just extended: the new lifetime in
+    /// seconds, so the caller can refresh the cookie's `Max-Age` to match.
+    pub refreshed_ttl: Option<i64>,
+}
+
+/// Resolve a full-session cookie token. Expired or pending-2FA sessions are
+/// rejected. Sliding expiry is applied.
+pub async fn resolve<C: ConnectionTrait>(db: &C, token: &str) -> AppResult<Option<Resolved>> {
     let Some((row, user)) = lookup(db, token).await? else {
         return Ok(None);
     };
@@ -152,9 +158,17 @@ pub async fn resolve<C: ConnectionTrait>(
         active.last_seen_at = Set(now);
         active.expires_at = Set(now + window);
         active.update(db).await?;
-        return Ok(Some((id, user)));
+        return Ok(Some(Resolved {
+            session_id: id,
+            user,
+            refreshed_ttl: Some(window),
+        }));
     }
-    Ok(Some((row.id, user)))
+    Ok(Some(Resolved {
+        session_id: row.id,
+        user,
+        refreshed_ttl: None,
+    }))
 }
 
 /// Consume a pending-2FA token, returning its user (the row is deleted so a

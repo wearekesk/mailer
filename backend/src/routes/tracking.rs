@@ -60,7 +60,9 @@ pub async fn link_click(
     .await
     {
         Ok(result) => {
-            let mut url = result.redirect_to;
+            // Links stored before entity decoding moved to send time may
+            // still hold `&amp;`.
+            let mut url = html_escape::decode_html_entities(&result.redirect_to).into_owned();
             if !url.to_lowercase().starts_with("http") {
                 url = format!("http://{url}");
             }

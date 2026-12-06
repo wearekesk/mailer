@@ -22,9 +22,10 @@ pub async fn seed_if_needed(db: &DatabaseConnection) -> anyhow::Result<()> {
     let email = std::env::var("MAILER_ADMIN_EMAIL")
         .or_else(|_| std::env::var("SENDY_ADMIN_EMAIL"))
         .unwrap_or_else(|_| "admin@mailer.local".into());
-    let password = std::env::var("MAILER_ADMIN_PASSWORD")
+    let configured = std::env::var("MAILER_ADMIN_PASSWORD")
         .or_else(|_| std::env::var("SENDY_ADMIN_PASSWORD"))
-        .unwrap_or_else(|_| "ChangeMe!2026".into());
+        .ok()
+        .filter(|p| !p.trim().is_empty());
 
     let owners = login::Entity::find()
         .filter(login::Column::TiedTo.is_null())
@@ -35,7 +36,8 @@ pub async fn seed_if_needed(db: &DatabaseConnection) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let hashed = auth::hash_password(&password)?;
+    let password = admin_password(configured, crate::utils::config::is_dev());
+    let hashed = auth::hash_password(&password.value)?;
     let auth_salt = crate::utils::crypto::random_alphanumeric(16);
 
     // One transaction: either the owner and the demo data exist, or nothing.
@@ -57,7 +59,44 @@ pub async fn seed_if_needed(db: &DatabaseConnection) -> anyhow::Result<()> {
     let demo_brands = seed_demo_brands(&txn, admin.id).await?;
     txn.commit().await?;
     tracing::info!(admin_email = %email, brands = ?demo_brands, "Database seeding complete");
+    if password.generated {
+        // Shown once, on the very first start; change it after signing in.
+        tracing::warn!(
+            admin_email = %email,
+            admin_password = %password.value,
+            "MAILER_ADMIN_PASSWORD was not set (or is the documented example): \
+             generated a random admin password"
+        );
+    }
     Ok(())
+}
+
+/// The documented example password; only accepted with `APP_ENV=dev`.
+const EXAMPLE_ADMIN_PASSWORD: &str = "ChangeMe!2026";
+
+struct AdminPassword {
+    value: String,
+    generated: bool,
+}
+
+/// The configured password, except that outside dev a missing or example
+/// password is replaced with a random one (so a fresh install never has the
+/// login published in the README).
+fn admin_password(configured: Option<String>, dev: bool) -> AdminPassword {
+    match configured {
+        Some(p) if dev || p != EXAMPLE_ADMIN_PASSWORD => AdminPassword {
+            value: p,
+            generated: false,
+        },
+        None if dev => AdminPassword {
+            value: EXAMPLE_ADMIN_PASSWORD.into(),
+            generated: false,
+        },
+        _ => AdminPassword {
+            value: crate::utils::crypto::random_alphanumeric(24),
+            generated: true,
+        },
+    }
 }
 
 struct DemoBrand {
@@ -171,5 +210,25 @@ mod tests {
         assert_eq!(owners().await.unwrap().len(), 1);
         assert_eq!(apps::Entity::find().count(&db).await.unwrap(), 0);
         assert_eq!(lists::Entity::find().count(&db).await.unwrap(), 0);
+    }
+}
+
+#[cfg(test)]
+mod admin_password_tests {
+    use super::*;
+
+    #[test]
+    fn example_password_only_in_dev() {
+        let p = admin_password(None, true);
+        assert_eq!(
+            (p.value.as_str(), p.generated),
+            (EXAMPLE_ADMIN_PASSWORD, false)
+        );
+        let p = admin_password(Some(EXAMPLE_ADMIN_PASSWORD.into()), false);
+        assert!(p.generated && p.value != EXAMPLE_ADMIN_PASSWORD);
+        let p = admin_password(None, false);
+        assert!(p.generated && p.value.len() == 24);
+        let p = admin_password(Some("s3cret-pass".into()), false);
+        assert_eq!((p.value.as_str(), p.generated), ("s3cret-pass", false));
     }
 }

@@ -1204,7 +1204,10 @@ pub async fn rewrite_links_for_send(
     // Map original URL -> link id (cached per call).
     let mut url_to_link: HashMap<String, i32> = HashMap::new();
     for url in &urls {
-        if !is_trackable(url) || own.iter().any(|o| o == url) {
+        // `url` is the raw attribute text; store and compare the real URL
+        // (`&amp;` → `&`), or the redirect would carry the entities.
+        let target = html_escape::decode_html_entities(url).into_owned();
+        if !is_trackable(&target) || own.contains(&target) {
             continue;
         }
         let owner = match ctx.ares_email_id {
@@ -1213,7 +1216,7 @@ pub async fn rewrite_links_for_send(
         };
         let existing = links::Entity::find()
             .filter(owner)
-            .filter(links::Column::Link.eq(url))
+            .filter(links::Column::Link.eq(&target))
             .one(db)
             .await?;
         let id = match existing {
@@ -1222,7 +1225,7 @@ pub async fn rewrite_links_for_send(
                 let active = links::ActiveModel {
                     campaign_id: Set(ctx.ares_email_id.is_none().then_some(ctx.campaign_id)),
                     ares_emails_id: Set(ctx.ares_email_id),
-                    link: Set(Some(url.clone())),
+                    link: Set(Some(target)),
                     ..Default::default()
                 };
                 active.insert(db).await?.id

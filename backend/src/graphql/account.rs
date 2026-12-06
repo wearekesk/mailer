@@ -309,6 +309,7 @@ async fn start_session(ctx: &Context<'_>, user: &login::Model, remember: bool) -
     } else {
         SHORT_SESSION_TTL_SECS
     };
+    crate::services::auth::clear_reset_token(db(ctx), user).await?;
     let token = sessions::create_with_ttl(db(ctx), user.id, &req(ctx).client, ttl).await?;
     // Session cookie lives as long as the server-side session.
     set_cookie(ctx, SESSION_COOKIE, &token, ttl);
@@ -424,7 +425,14 @@ impl AccountMutation {
 
     /// Always returns true (does not reveal whether the email exists).
     async fn request_password_reset(&self, ctx: &Context<'_>, email: String) -> Result<bool> {
-        rate_limit::check(Bucket::PasswordReset, &rate_key(ctx, ""))?;
+        // Per (ip, email) and per email: behind a proxy whose client IP isn't
+        // trusted every caller shares one ip, so an ip-only key would cap
+        // resets for the whole install.
+        rate_limit::check(Bucket::PasswordReset, &rate_key(ctx, &email.to_lowercase()))?;
+        rate_limit::check(
+            Bucket::PasswordReset,
+            &format!("reset|{}", rate_limit::account_key(&email)),
+        )?;
         let app_url = state(ctx)
             .config
             .frontend_url

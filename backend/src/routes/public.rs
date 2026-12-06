@@ -28,11 +28,13 @@ fn ip_key(req: &Request) -> String {
 /// `POST /unsubscribe/:list_token/:subscriber_token`
 #[handler]
 pub async fn one_click_unsubscribe(
-    req: &Request,
     Path((list, sub)): Path<(String, String)>,
     Data(state): Data<&AppState>,
 ) -> StatusCode {
-    if rate_limit::check(Bucket::Public, &ip_key(req)).is_err() {
+    // Keyed on the (unguessable) subscriber token, not the ip: mailbox
+    // providers send these from shared infrastructure, and behind an
+    // untrusted proxy every request has the same ip.
+    if rate_limit::check(Bucket::Public, &format!("unsub|{sub}")).is_err() {
         return StatusCode::TOO_MANY_REQUESTS;
     }
     let (Ok(list), Ok(sub)) = (
@@ -136,4 +138,30 @@ pub async fn form_subscribe(
             back("error")
         }
     }
+}
+
+/// `POST /forms/delete/:list_token` (and the legacy `/delete/:list_token`),
+/// form-encoded `email`. Never deletes directly: it emails a confirmation
+/// link, then shows the same "check your inbox" page for every address.
+#[handler]
+pub async fn form_request_deletion(
+    req: &Request,
+    Path(list): Path<String>,
+    Form(form): Form<HashMap<String, String>>,
+    Data(state): Data<&AppState>,
+) -> Response {
+    let base = public::public_base(&state.config);
+    let token: String = url::form_urlencoded::byte_serialize(list.as_bytes()).collect();
+    let back = |status: &str| redirect(&format!("{base}/delete-data/{token}?status={status}"));
+    if rate_limit::check(Bucket::Public, &ip_key(req)).is_err() {
+        return back("rate_limited");
+    }
+    let Ok(list_id) = list.parse::<OpaqueId<List>>() else {
+        return back("invalid_list");
+    };
+    let email = form.get("email").map(String::as_str).unwrap_or_default();
+    if let Err(e) = public::request_data_deletion(&state.db, &base, list_id.raw(), email).await {
+        tracing::warn!(error = %e, "form data-deletion request failed");
+    }
+    back("sent")
 }

@@ -72,19 +72,33 @@ pub async fn resolve_actor<C: ConnectionTrait>(
     db: &C,
     headers: &HeaderMap,
 ) -> AppResult<Option<Actor>> {
+    Ok(resolve_actor_refreshing(db, headers).await?.0)
+}
+
+/// [`resolve_actor`], also returning the session's new lifetime when its
+/// sliding expiry was just extended (see [`sessions::Resolved`]).
+pub async fn resolve_actor_refreshing<C: ConnectionTrait>(
+    db: &C,
+    headers: &HeaderMap,
+) -> AppResult<(Option<Actor>, Option<i64>)> {
     match credential(headers) {
         Credential::ApiKey(key) => crate::services::api_keys::actor_for_key(db, &key)
             .await?
-            .map(Some)
+            .map(|a| (Some(a), None))
             .ok_or(AppError::Unauthorized),
         Credential::Session(token) => match sessions::resolve(db, &token).await? {
-            Some((session_id, user)) => Ok(Some(Actor::from_user(
-                &user,
-                ActorKind::Session { session_id },
-            ))),
-            None => Ok(None),
+            Some(r) => Ok((
+                Some(Actor::from_user(
+                    &r.user,
+                    ActorKind::Session {
+                        session_id: r.session_id,
+                    },
+                )),
+                r.refreshed_ttl,
+            )),
+            None => Ok((None, None)),
         },
-        Credential::None => Ok(None),
+        Credential::None => Ok((None, None)),
     }
 }
 

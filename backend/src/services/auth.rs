@@ -77,17 +77,23 @@ pub async fn login<C: ConnectionTrait>(
     if !verify_password(password, user.password.as_deref().unwrap_or("")) {
         return Ok(LoginOutcome::Invalid);
     }
-    // A successful login invalidates any outstanding reset token.
-    if !user.reset_password_key.as_deref().unwrap_or("").is_empty() {
-        let mut active: login::ActiveModel = user.clone().into();
-        active.reset_password_key = Set(Some(String::new()));
-        active.update(db).await?;
-    }
     if two_factor_enabled(&user) {
         Ok(LoginOutcome::NeedsTwoFactor(user))
     } else {
         Ok(LoginOutcome::Authenticated(user))
     }
+}
+
+/// A completed login (password and, if enabled, 2FA) invalidates any
+/// outstanding reset token. Not done after the password step alone, or a
+/// leaked password could keep cancelling the owner's reset emails.
+pub async fn clear_reset_token<C: ConnectionTrait>(db: &C, user: &login::Model) -> AppResult<()> {
+    if !user.reset_password_key.as_deref().unwrap_or("").is_empty() {
+        let mut active: login::ActiveModel = user.clone().into();
+        active.reset_password_key = Set(Some(String::new()));
+        active.update(db).await?;
+    }
+    Ok(())
 }
 
 pub fn two_factor_enabled(user: &login::Model) -> bool {

@@ -17,8 +17,8 @@ import { FormError } from "@/components/auth/form-error"
 const schema = z.object({ email: z.email("Enter a valid email address") })
 type Values = z.infer<typeof schema>
 
-export function DeleteDataForm({ listToken }: { listToken: string }) {
-  const [sent, setSent] = React.useState(false)
+export function DeleteDataForm({ listToken, initialSent = false }: { listToken: string; initialSent?: boolean }) {
+  const [sent, setSent] = React.useState(initialSent)
   const [error, setError] = React.useState<unknown>(null)
   const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { email: "" } })
 

@@ -449,10 +449,7 @@ pub async fn mailjet(
         }
         let list_id = evt.custom_id.as_deref().and_then(parse_list_token);
         let event = evt.event.as_deref().unwrap_or("");
-        let hard_bounce = matches!(
-            evt.hard_bounce,
-            Some(Value::Bool(true)) | Some(Value::Number(_)) | Some(Value::String(_))
-        );
+        let hard_bounce = is_truthy(evt.hard_bounce.as_ref());
 
         match event {
             "bounce" if hard_bounce => {
@@ -632,5 +629,43 @@ mod tests {
             SnsOutcome::Notification(v) => assert_eq!(v["notificationType"], "Bounce"),
             _ => panic!("expected the notification"),
         }
+    }
+}
+
+/// Mailjet's `hard_bounce`: `true`, a nonzero number, or `"true"`/`"1"`.
+/// Anything else (including `0`, `"false"`, `"0"`) is a soft bounce.
+fn is_truthy(v: Option<&Value>) -> bool {
+    match v {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_f64().is_some_and(|f| f != 0.0),
+        Some(Value::String(s)) => matches!(s.trim().to_ascii_lowercase().as_str(), "true" | "1"),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod hard_bounce_tests {
+    use super::*;
+
+    #[test]
+    fn only_true_values_are_hard_bounces() {
+        for v in [
+            serde_json::json!(true),
+            serde_json::json!(1),
+            serde_json::json!("true"),
+            serde_json::json!("1"),
+        ] {
+            assert!(is_truthy(Some(&v)), "{v}");
+        }
+        for v in [
+            serde_json::json!(false),
+            serde_json::json!(0),
+            serde_json::json!("false"),
+            serde_json::json!("0"),
+            serde_json::json!(null),
+        ] {
+            assert!(!is_truthy(Some(&v)), "{v}");
+        }
+        assert!(!is_truthy(None));
     }
 }

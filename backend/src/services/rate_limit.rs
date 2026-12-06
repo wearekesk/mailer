@@ -31,7 +31,7 @@ static LOGIN_ACCOUNT: LazyLock<DefaultKeyedRateLimiter<String>> =
 /// 15 minutes per `login.id`.
 static TWO_FACTOR: LazyLock<DefaultKeyedRateLimiter<String>> =
     LazyLock::new(|| limiter(10, Duration::from_secs(15 * 60)));
-/// Password-reset requests: 5 per hour per ip.
+/// Password-reset requests: 5 per hour per (ip, email) and per email.
 static RESET: LazyLock<DefaultKeyedRateLimiter<String>> =
     LazyLock::new(|| limiter(5, Duration::from_secs(3600)));
 /// Public subscribe / unsubscribe / data-deletion: 30 per 10 minutes per ip.
