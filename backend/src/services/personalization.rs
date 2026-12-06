@@ -171,13 +171,22 @@ impl Context {
         ]
     }
 
+    /// `[webversion]` URL: `/w/:campaign/:subscriber`, or
+    /// `/w/ar/:ares_email/:subscriber` for an autoresponder email.
     pub fn webversion_url(&self) -> String {
-        format!(
-            "{}/w/{}/{}",
-            trim_slash(&self.app_url),
-            OpaqueId::<Campaign>::new(self.campaign_id),
-            OpaqueId::<Subscriber>::new(self.subscriber_id),
-        )
+        let subscriber = OpaqueId::<Subscriber>::new(self.subscriber_id);
+        match self.ares_email_id {
+            Some(id) => format!(
+                "{}/w/ar/{}/{subscriber}",
+                trim_slash(&self.app_url),
+                OpaqueId::<crate::utils::opaque_id::AresEmail>::new(id),
+            ),
+            None => format!(
+                "{}/w/{}/{subscriber}",
+                trim_slash(&self.app_url),
+                OpaqueId::<Campaign>::new(self.campaign_id),
+            ),
+        }
     }
 
     /// Render a `[preferences]` URL — points at the brand-wide subscription
@@ -1614,7 +1623,20 @@ mod pixel_tests {
             "https://m.example.com/o/{}/{sub}\"",
             OpaqueId::<Campaign>::new(0)
         )));
-        let ares = insert_open_pixel("<body></body>", &ctx.with_ares_email(4));
+        let ares = insert_open_pixel("<body></body>", &ctx.clone().with_ares_email(4));
+        let web = ctx.clone().with_ares_email(4).webversion_url();
+        assert_eq!(
+            web,
+            format!(
+                "https://m.example.com/w/ar/{}/{sub}",
+                OpaqueId::<crate::utils::opaque_id::AresEmail>::new(4)
+            )
+        );
+        assert_eq!(render("[webversion]", &ctx.clone().with_ares_email(4)), web);
+        assert_eq!(
+            render("{{ links.webversion }}", &ctx.clone().with_ares_email(4)),
+            web
+        );
         assert!(
             ares.contains(&format!(
                 "https://m.example.com/o/ar/{}/{sub}\"",

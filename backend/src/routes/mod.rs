@@ -34,6 +34,10 @@ pub fn build(state: AppState) -> impl poem::Endpoint {
             "/w/:campaign_token/:subscriber_token",
             get(tracking::web_version),
         )
+        .at(
+            "/w/ar/:ares_email_token/:subscriber_token",
+            get(tracking::ares_web_version),
+        )
         // ── Public (non-GraphQL) ─────────────────────────────────────────────
         .at(
             "/unsubscribe/:list_token/:subscriber_token",

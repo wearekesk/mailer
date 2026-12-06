@@ -152,14 +152,37 @@ pub async fn web_version(
     Path((campaign_token, subscriber_token)): Path<(OpaqueId<Campaign>, OpaqueId<Subscriber>)>,
     Data(state): Data<&AppState>,
 ) -> Response {
-    match campaigns::web_version(
-        &state.db,
-        &state.config.app_url,
-        campaign_token.raw(),
-        subscriber_token.raw(),
+    let (campaign, subscriber) = (campaign_token.raw(), subscriber_token.raw());
+    let app_url = &state.config.app_url;
+    web_page(if campaign == 0 && subscriber > 0 {
+        // Autoresponder emails sent before `/w/ar/…` carried campaign 0.
+        crate::services::autoresponders::legacy_web_version(&state.db, app_url, subscriber).await
+    } else {
+        campaigns::web_version(&state.db, app_url, campaign, subscriber).await
+    })
+}
+
+/// `GET /w/ar/:ares_email/:subscriber` — browser version of an autoresponder
+/// email. (Emails sent before this route carry `/w/<campaign 0>/…`.)
+#[handler]
+pub async fn ares_web_version(
+    Path((ares_token, subscriber_token)): Path<(OpaqueId<AresEmail>, OpaqueId<Subscriber>)>,
+    Data(state): Data<&AppState>,
+) -> Response {
+    web_page(
+        crate::services::autoresponders::web_version(
+            &state.db,
+            &state.config.app_url,
+            ares_token.raw(),
+            subscriber_token.raw(),
+        )
+        .await,
     )
-    .await
-    {
+}
+
+/// The sandboxed HTML response shared by both web versions.
+fn web_page(result: crate::utils::errors::AppResult<String>) -> Response {
+    match result {
         Ok(body) => Response::builder()
             .status(StatusCode::OK)
             .header("Content-Type", "text/html; charset=utf-8")
@@ -177,7 +200,7 @@ pub async fn web_version(
             Response::builder()
                 .status(StatusCode::NOT_FOUND)
                 .header("Content-Type", "text/html; charset=utf-8")
-                .body("<h2>Campaign not found</h2>")
+                .body("<h2>Email not found</h2>")
         }
     }
 }

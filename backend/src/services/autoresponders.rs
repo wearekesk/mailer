@@ -784,6 +784,95 @@ pub(crate) async fn enabled_emails(
         .collect())
 }
 
+// ── Web version ─────────────────────────────────────────────────────────────
+
+/// Public "view in browser" page of an autoresponder email
+/// (`/w/ar/:ares_email/:subscriber`), personalised for the subscriber.
+/// Token-gated like the campaign web version: a subscriber who isn't on the
+/// autoresponder's list (or token `0`) gets a generic rendering.
+pub async fn web_version(
+    db: &DatabaseConnection,
+    app_url: &str,
+    ares_email_id: i32,
+    subscriber_id: i32,
+) -> AppResult<String> {
+    use crate::database::entities::{apps, subscribers};
+    use crate::services::personalization::{self as p, Context};
+    let not_found = || AppError::not_found(format!("autoresponder email {ares_email_id}"));
+    let email = ares_emails::Entity::find_by_id(ares_email_id)
+        .one(db)
+        .await?
+        .ok_or_else(not_found)?;
+    let ar = ares::Entity::find_by_id(email.ares_id.unwrap_or_default())
+        .one(db)
+        .await?
+        .ok_or_else(not_found)?;
+    let list = lists::Entity::find_by_id(ar.list.unwrap_or_default())
+        .one(db)
+        .await?
+        .ok_or_else(not_found)?;
+    let sub = if subscriber_id > 0 {
+        subscribers::Entity::find_by_id(subscriber_id)
+            .one(db)
+            .await?
+            .filter(|s| s.list == Some(list.id))
+    } else {
+        None
+    };
+    let segments = match &sub {
+        Some(s) => {
+            p::SegmentCache::enabled()
+                .segments_of(db, list.id, s.id)
+                .await
+        }
+        None => Vec::new(),
+    };
+    let brand_name = match list.app {
+        Some(id) => apps::Entity::find_by_id(id)
+            .one(db)
+            .await?
+            .and_then(|b| b.app_name),
+        None => None,
+    };
+    let sub = sub.unwrap_or_else(|| crate::services::preview::dummy_subscriber("", ""));
+    let ctx = Context::build(
+        &sub,
+        list.id,
+        0,
+        list.custom_fields.as_deref().unwrap_or(""),
+        app_url,
+    )
+    .with_ares_email(email.id)
+    .with_brand(brand_name.unwrap_or_default())
+    .with_list(list.name.clone().unwrap_or_default())
+    .with_segments(segments);
+    let ctx = ctx.clone().with_campaign(
+        p::render(email.title.as_deref().unwrap_or(""), &ctx),
+        ar.name.clone().unwrap_or_default(),
+    );
+    let html = email
+        .html_text
+        .filter(|h| !h.trim().is_empty())
+        .unwrap_or_else(|| "<p>No content.</p>".into());
+    Ok(p::render(&html, &ctx))
+}
+
+/// Legacy `/w/<campaign 0>/:subscriber` links (autoresponder emails sent
+/// before `/w/ar/…`): the subscriber's most recent autoresponder email.
+pub async fn legacy_web_version(
+    db: &DatabaseConnection,
+    app_url: &str,
+    subscriber_id: i32,
+) -> AppResult<String> {
+    let last = ares_email_sends::Entity::find()
+        .filter(ares_email_sends::Column::SubscriberId.eq(subscriber_id))
+        .order_by_desc(ares_email_sends::Column::SentAt)
+        .one(db)
+        .await?
+        .ok_or_else(|| AppError::not_found("autoresponder email"))?;
+    web_version(db, app_url, last.ares_email_id, subscriber_id).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -816,5 +905,122 @@ mod tests {
         assert_eq!(parse_delay(""), (0, DelayUnit::Days));
         assert_eq!(parse_delay("1 hour"), (1, DelayUnit::Hours));
         assert_eq!(parse_delay("2"), (2, DelayUnit::Days));
+    }
+}
+
+#[cfg(test)]
+mod web_version_tests {
+    use super::*;
+    use crate::database::entities::subscribers;
+    use crate::utils::opaque_id::{AresEmail, OpaqueId, Subscriber};
+
+    /// `/w/ar/…` renders the autoresponder email for its subscriber; old
+    /// campaign-0 links resolve to the subscriber's latest autoresponder
+    /// email. Needs `MAILER_TEST_DATABASE_URL`; skipped otherwise.
+    #[tokio::test]
+    async fn db_autoresponder_web_version() {
+        let Some(db) = crate::database::test_db().await else {
+            return;
+        };
+        crate::utils::crypto::init_secret("test-secret-key-for-unit-tests-32b");
+        let app = "https://m.example.com";
+        let list = lists::ActiveModel {
+            name: Set(Some("AR list".into())),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let other = lists::ActiveModel {
+            name: Set(Some("Other".into())),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let ar = ares::ActiveModel {
+            name: Set(Some("Welcome series".into())),
+            list: Set(Some(list.id)),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let email = ares_emails::ActiveModel {
+            ares_id: Set(Some(ar.id)),
+            title: Set(Some("Hi".into())),
+            html_text: Set(Some(
+                "<p>Hello [Email]</p><a href=\"[webversion]\">web</a>".into(),
+            )),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let sub = |list_id: i32, addr: &str| subscribers::ActiveModel {
+            email: Set(Some(addr.into())),
+            list: Set(Some(list_id)),
+            ..Default::default()
+        };
+        let reader = sub(list.id, "reader@example.com")
+            .insert(&db)
+            .await
+            .unwrap();
+        let outsider = sub(other.id, "outsider@example.com")
+            .insert(&db)
+            .await
+            .unwrap();
+
+        let page = web_version(&db, app, email.id, reader.id).await.unwrap();
+        assert!(page.contains("Hello reader@example.com"), "{page}");
+        let self_link = format!(
+            "{app}/w/ar/{}/{}",
+            OpaqueId::<AresEmail>::new(email.id),
+            OpaqueId::<Subscriber>::new(reader.id)
+        );
+        assert!(page.contains(&self_link), "{page}");
+        // Not on the autoresponder's list: generic rendering.
+        let page = web_version(&db, app, email.id, outsider.id).await.unwrap();
+        assert!(!page.contains("outsider@example.com"), "{page}");
+        assert!(matches!(
+            web_version(&db, app, i32::MAX, reader.id).await,
+            Err(AppError::NotFound(_))
+        ));
+
+        // Legacy `/w/<campaign 0>/…`: latest autoresponder email sent.
+        assert!(matches!(
+            legacy_web_version(&db, app, reader.id).await,
+            Err(AppError::NotFound(_))
+        ));
+        ares_email_sends::ActiveModel {
+            ares_email_id: Set(email.id),
+            subscriber_id: Set(reader.id),
+            sent_at: Set(chrono::Utc::now().timestamp()),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let page = legacy_web_version(&db, app, reader.id).await.unwrap();
+        assert!(page.contains("Hello reader@example.com"), "{page}");
+
+        ares_email_sends::Entity::delete_many()
+            .filter(ares_email_sends::Column::SubscriberId.eq(reader.id))
+            .exec(&db)
+            .await
+            .unwrap();
+        for id in [reader.id, outsider.id] {
+            subscribers::Entity::delete_by_id(id)
+                .exec(&db)
+                .await
+                .unwrap();
+        }
+        ares_emails::Entity::delete_by_id(email.id)
+            .exec(&db)
+            .await
+            .unwrap();
+        ares::Entity::delete_by_id(ar.id).exec(&db).await.unwrap();
+        for id in [list.id, other.id] {
+            lists::Entity::delete_by_id(id).exec(&db).await.unwrap();
+        }
     }
 }
