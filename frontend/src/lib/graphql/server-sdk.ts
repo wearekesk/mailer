@@ -7,24 +7,35 @@ import { getSdk, type Sdk } from "@/gql/sdk"
 import { toRequestError } from "./errors"
 
 /**
- * Typed SDK for Server Components. Talks to the backend directly, forwarding
- * the caller's cookies, client IP and an Origin matching APP_URL so the
- * backend's CSRF check passes for this server-to-server hop.
+ * Origin sent on server-to-server calls so the backend's CSRF check passes.
+ * Production must set APP_URL (the public origin); in development we fall
+ * back to the request host. Client-supplied forwarding headers are never
+ * trusted for this.
+ */
+function appOrigin(host: string | null): string {
+  const configured = process.env.APP_URL?.replace(/\/$/, "")
+  if (configured) return configured
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("APP_URL must be set in production (the public origin, e.g. https://mail.example.com).")
+  }
+  return `http://${host ?? "localhost:3000"}`
+}
+
+/**
+ * Typed SDK for Server Components. Talks to the backend directly and
+ * forwards only the caller's cookies and user agent. Client IP headers are
+ * not forwarded: the backend trusts forwarding headers from its own proxy
+ * only.
  */
 export async function serverSdk(): Promise<Sdk> {
   const [cookieStore, headerStore] = await Promise.all([cookies(), headers()])
-  const host = headerStore.get("x-forwarded-host") ?? headerStore.get("host") ?? "localhost:3000"
-  const proto = headerStore.get("x-forwarded-proto") ?? "http"
-  const origin = process.env.APP_URL?.replace(/\/$/, "") ?? `${proto}://${host}`
   const base = (process.env.BACKEND_URL ?? "http://localhost:8080").replace(/\/$/, "")
 
   const forward: Record<string, string> = {
     cookie: cookieStore.toString(),
-    origin,
+    origin: appOrigin(headerStore.get("host")),
     "x-mailer-csrf": "1",
   }
-  const forwardedFor = headerStore.get("x-forwarded-for") ?? headerStore.get("x-real-ip")
-  if (forwardedFor) forward["x-forwarded-for"] = forwardedFor
   const ua = headerStore.get("user-agent")
   if (ua) forward["user-agent"] = ua
 

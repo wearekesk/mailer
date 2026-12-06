@@ -12,8 +12,11 @@ bun dev           # http://localhost:3000, proxies /graphql etc. to BACKEND_URL
 - `BACKEND_URL` (default `http://localhost:8080`) — Rust backend, used at runtime by
   `src/proxy.ts` (per request) and by the
   server SDK.
-- `APP_URL` (optional) — public origin, sent as `Origin` on server-side
-  GraphQL calls so the backend CSRF check passes.
+- `APP_URL` (**required in production**) — the public origin (e.g.
+  `https://mail.example.com`), sent as `Origin` on server-side GraphQL calls
+  so the backend CSRF check passes. Server rendering fails fast without it;
+  in development it falls back to the request host. Client IP headers are not
+  forwarded to the backend.
 
 Checks: `bun run codegen && bun run lint && bunx tsc --noEmit && bun run build`.
 REST file endpoints (CSV exports, previews) are listed in `API_FILES.md`.
