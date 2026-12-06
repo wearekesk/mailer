@@ -7,7 +7,6 @@ fragment AccountMeFields on Me {
   language
   kind
   twoFactorEnabled
-  apiKey
   sendRate
   strictDelete
   ses {
@@ -38,9 +37,6 @@ mutation AccountChangePassword($input: ChangePasswordInput!) {
   changePassword(input: $input)
 }
 
-mutation AccountRegenerateApiKey {
-  regenerateApiKey
-}
 
 mutation AccountBeginTotpEnrollment {
   beginTotpEnrollment {

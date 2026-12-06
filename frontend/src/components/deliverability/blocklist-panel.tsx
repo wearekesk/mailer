@@ -1,5 +1,6 @@
 "use client"
 
+import { useAccess } from "@/components/shell/me-context"
 import * as React from "react"
 import {
   BanIcon,
@@ -198,6 +199,7 @@ function AddDialog({
 }
 
 export function BlocklistPanel({ kind, brandId }: { kind: BlocklistKind; brandId: string }) {
+  const access = useAccess()
   const copy = COPY[kind]
   const [search, setSearch] = React.useState("")
   const debounced = useDebounced(search.trim())
@@ -309,11 +311,13 @@ export function BlocklistPanel({ kind, brandId }: { kind: BlocklistKind; brandId
               <DownloadIcon data-icon="inline-start" />
               Export CSV
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setConfirmClear(true)} disabled={!total}>
-              <EraserIcon data-icon="inline-start" />
-              Clear all
-            </Button>
-            <Button size="sm" onClick={() => setAddOpen(true)}>
+            {access.writeDeliverability && (
+              <Button variant="outline" size="sm" onClick={() => setConfirmClear(true)} disabled={!total}>
+                <EraserIcon data-icon="inline-start" />
+                Clear all
+              </Button>
+            )}
+            <Button size="sm" onClick={() => setAddOpen(true)} disabled={!access.writeDeliverability}>
               <PlusIcon data-icon="inline-start" />
               Add {copy.nouns}
             </Button>

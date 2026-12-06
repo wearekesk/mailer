@@ -36,7 +36,7 @@ export function toBrandInput(
       username: brand.smtp.username,
     },
     allocatedQuota: brand.quota.allocated,
-    restrictions: { ...brand.restrictions },
+    sendMethod: brand.sendMethod,
     ...overrides,
   }
 }

@@ -5,7 +5,7 @@ import { brandHrefServer } from "@/lib/routes-server"
 
 export default async function HomePage() {
   const { me } = await (await serverSdk()).Me()
-  // Brand-scoped users land straight in their brand.
-  if (me?.brandScope) redirect(brandHrefServer(me.brandScope))
+  // Someone with access to exactly one brand lands straight in it.
+  if (me?.brandScope?.length === 1) redirect(brandHrefServer(me.brandScope[0]))
   redirect("/brands")
 }

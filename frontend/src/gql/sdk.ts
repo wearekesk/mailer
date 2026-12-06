@@ -9,6 +9,7 @@ export type Scalars = {
   Boolean: { input: boolean; output: boolean; }
   Int: { input: number; output: number; }
   Float: { input: number; output: number; }
+  ApiKeyId: { input: string; output: string; }
   AresEmailId: { input: string; output: string; }
   AutoresponderId: { input: string; output: string; }
   BlockedDomainId: { input: string; output: string; }
@@ -19,6 +20,7 @@ export type Scalars = {
   DateTime: { input: string; output: string; }
   ImportJobId: { input: string; output: string; }
   JSON: { input: unknown; output: unknown; }
+  LinkId: { input: string; output: string; }
   ListId: { input: string; output: string; }
   MediaAssetId: { input: string; output: string; }
   RuleId: { input: string; output: string; }
@@ -38,6 +40,59 @@ export type SchemaAddSubscriberInput = {
   gdprConsent?: InputMaybe<Scalars['Boolean']['input']>;
   name?: InputMaybe<Scalars['String']['input']>;
   notes?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaApiKey = {
+  __typename?: 'ApiKey';
+  /** Not revoked and not expired. */
+  active: Scalars['Boolean']['output'];
+  /** Null = every brand the creator can access. */
+  brandIds: Maybe<Array<Scalars['BrandId']['output']>>;
+  /** Null = every brand the creator can access. */
+  brands: Maybe<Array<SchemaBrand>>;
+  createdAt: Scalars['DateTime']['output'];
+  /** The user the key acts as; it never exceeds their own access. */
+  createdBy: Scalars['UserId']['output'];
+  expiresAt: Maybe<Scalars['DateTime']['output']>;
+  id: Scalars['ApiKeyId']['output'];
+  /** Updated at most once a minute. */
+  lastUsedAt: Maybe<Scalars['DateTime']['output']>;
+  name: Scalars['String']['output'];
+  /** First 8 characters of the key (`mlr_xxxx`), for recognising it. */
+  prefix: Scalars['String']['output'];
+  revokedAt: Maybe<Scalars['DateTime']['output']>;
+  scopes: Array<SchemaScope>;
+};
+
+export type SchemaApiKeyConnection = {
+  __typename?: 'ApiKeyConnection';
+  /** A list of edges. */
+  edges: Array<SchemaApiKeyEdge>;
+  /** A list of nodes. */
+  nodes: Array<SchemaApiKey>;
+  /** Information to aid in pagination. */
+  pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type SchemaApiKeyEdge = {
+  __typename?: 'ApiKeyEdge';
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: SchemaApiKey;
+};
+
+export type SchemaApiKeyInput = {
+  /** Null = every brand you can access (now and later). */
+  brandIds?: InputMaybe<Array<Scalars['BrandId']['input']>>;
+  /** Null = never expires. */
+  expiresAt?: InputMaybe<Scalars['DateTime']['input']>;
+  name: Scalars['String']['input'];
+  /** At least one; only scopes you hold yourself. */
+  scopes: Array<SchemaScope>;
 };
 
 export type SchemaAttachment = {
@@ -217,6 +272,10 @@ export type SchemaBlockedDomainEdge = {
   node: SchemaBlockedDomain;
 };
 
+export type SchemaBounceKind =
+  | 'HARD'
+  | 'SOFT';
+
 export type SchemaBrand = {
   __typename?: 'Brand';
   allowedAttachments: Maybe<Scalars['String']['output']>;
@@ -256,10 +315,17 @@ export type SchemaBrand = {
   queryString: Maybe<Scalars['String']['output']>;
   quota: SchemaBrandQuota;
   replyTo: Maybe<Scalars['String']['output']>;
-  restrictions: SchemaUserRestrictions;
   rules: SchemaRuleConnection;
   segments: SchemaSegmentConnection;
+  sendMethod: SchemaSendMethod;
+  /**
+   * SES configuration set used for event publishing (set by
+   * `setupSesEvents`).
+   */
+  sesConfigurationSet: Maybe<Scalars['String']['output']>;
   sesIdentityStatus: SchemaSesIdentityStatus;
+  /** Live status of the SES event publishing setup (calls AWS). */
+  sesSetupStatus: SchemaSesSetupStatus;
   smtp: SchemaSmtpSettings;
   stats: SchemaBrandStats;
   /** Emails subscribed to more than one list in this brand. */
@@ -431,7 +497,8 @@ export type SchemaBrandInput = {
   name: Scalars['String']['input'];
   queryString?: InputMaybe<Scalars['String']['input']>;
   replyTo?: InputMaybe<Scalars['String']['input']>;
-  restrictions?: InputMaybe<SchemaRestrictionsInput>;
+  /** Omit to keep the stored method (SMTP for new brands). */
+  sendMethod?: InputMaybe<SchemaSendMethod>;
   smtp?: InputMaybe<SchemaSmtpInput>;
   testEmailPrefix?: InputMaybe<Scalars['String']['input']>;
   trackClicks?: InputMaybe<Scalars['Boolean']['input']>;
@@ -591,25 +658,118 @@ export type SchemaCampaignProgress = {
 
 export type SchemaCampaignReport = {
   __typename?: 'CampaignReport';
+  bounceRate: Scalars['Float']['output'];
   bounced: Scalars['Int']['output'];
+  bouncedHard: Scalars['Int']['output'];
+  /** Recipients whose message bounced (attributed to this email). */
+  bouncedRecipients: SchemaDeliveryRecipientConnection;
+  bouncedSoft: Scalars['Int']['output'];
   bouncedSubscribers: SchemaRecipientActivityConnection;
+  clickRate: Scalars['Float']['output'];
+  clickToOpenRate: Scalars['Float']['output'];
+  /** Subscribers who clicked (optionally one link), by first click. */
+  clicked: SchemaRecipientEngagementConnection;
+  clients: Array<SchemaClientCount>;
   complained: Scalars['Int']['output'];
+  /** Recipients who complained about this email. */
+  complainedRecipients: SchemaDeliveryRecipientConnection;
   complainedSubscribers: SchemaRecipientActivityConnection;
+  complaintRate: Scalars['Float']['output'];
+  /** Delivered (SES delivery events when available, else sent − bounced). */
+  delivered: Scalars['Int']['output'];
+  /** Delivered recipients (SES delivery events; includes complainers). */
+  deliveredRecipients: SchemaDeliveryRecipientConnection;
+  deliveryRate: Scalars['Float']['output'];
+  /** Whether delivered/bounced/complained come from provider events. */
+  deliveryTracked: Scalars['Boolean']['output'];
+  devices: Array<SchemaDeviceCount>;
+  fromEmail: Maybe<Scalars['String']['output']>;
+  fromName: Maybe<Scalars['String']['output']>;
+  /**
+   * Attribution to show with location data (required by the DB-IP Lite
+   * license); null when no GeoIP database is loaded.
+   */
+  geoAttribution: Maybe<Scalars['String']['output']>;
+  /** Every tracked link with human click counts, most clicked first. */
+  links: SchemaReportLinkConnection;
+  /** Audience lists (the autoresponder's list for autoresponder emails). */
+  lists: Array<SchemaReportAudienceList>;
+  /** Clicks flagged as bots / link scanners. */
+  machineClicks: Scalars['Int']['output'];
+  /**
+   * Opens flagged as bots or Apple Mail Privacy Protection (excluded
+   * from every other open number).
+   */
+  machineOpens: Scalars['Int']['output'];
+  openRate: Scalars['Float']['output'];
+  /** Subscribers who opened, by first open. */
+  opened: SchemaRecipientEngagementConnection;
   recipients: Scalars['Int']['output'];
+  /** Rejected by the provider (SES Reject / Rendering Failure). */
+  rejected: Scalars['Int']['output'];
+  /** Campaign health score, 0–100 (see `scoreBreakdown`). */
+  score: Scalars['Int']['output'];
+  scoreBreakdown: Array<SchemaScoreFactor>;
+  segments: Array<SchemaReportAudienceSegment>;
+  /** Messages handed to the provider. */
+  sent: Scalars['Int']['output'];
+  /** Null for autoresponder emails (sent continuously). */
+  sentAt: Maybe<Scalars['DateTime']['output']>;
+  subject: Scalars['String']['output'];
   timeline: Array<SchemaTimelinePoint>;
+  title: Scalars['String']['output'];
   toSend: Scalars['Int']['output'];
+  /** Cities of human openers/clickers. */
+  topCities: Array<SchemaLocationCount>;
+  /**
+   * Countries of subscribers with a human open or click (from the client
+   * IP at the time of the event).
+   */
   topCountries: Array<SchemaCountryCount>;
   topLinks: Array<SchemaLinkClicks>;
+  /** Regions (state/province) of human openers/clickers. */
+  topRegions: Array<SchemaLocationCount>;
   totalClicks: Scalars['Int']['output'];
   totalOpens: Scalars['Int']['output'];
   uniqueClickers: Scalars['Int']['output'];
+  /** Unique human clickers (same as `uniqueClickers`). */
+  uniqueClicks: Scalars['Int']['output'];
   uniqueOpens: Scalars['Int']['output'];
+  /** Delivered − unique human opens. */
+  unopened: Scalars['Int']['output'];
+  unsubscribeRate: Scalars['Float']['output'];
   unsubscribed: Scalars['Int']['output'];
   unsubscribedSubscribers: SchemaRecipientActivityConnection;
 };
 
 
+export type SchemaCampaignReportBouncedRecipientsArgs = {
+  after: InputMaybe<Scalars['String']['input']>;
+  before: InputMaybe<Scalars['String']['input']>;
+  first: InputMaybe<Scalars['Int']['input']>;
+  last: InputMaybe<Scalars['Int']['input']>;
+};
+
+
 export type SchemaCampaignReportBouncedSubscribersArgs = {
+  after: InputMaybe<Scalars['String']['input']>;
+  before: InputMaybe<Scalars['String']['input']>;
+  first: InputMaybe<Scalars['Int']['input']>;
+  last: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaCampaignReportClickedArgs = {
+  after: InputMaybe<Scalars['String']['input']>;
+  before: InputMaybe<Scalars['String']['input']>;
+  first: InputMaybe<Scalars['Int']['input']>;
+  includeMachine?: Scalars['Boolean']['input'];
+  last: InputMaybe<Scalars['Int']['input']>;
+  linkId: InputMaybe<Scalars['LinkId']['input']>;
+};
+
+
+export type SchemaCampaignReportComplainedRecipientsArgs = {
   after: InputMaybe<Scalars['String']['input']>;
   before: InputMaybe<Scalars['String']['input']>;
   first: InputMaybe<Scalars['Int']['input']>;
@@ -625,8 +785,38 @@ export type SchemaCampaignReportComplainedSubscribersArgs = {
 };
 
 
+export type SchemaCampaignReportDeliveredRecipientsArgs = {
+  after: InputMaybe<Scalars['String']['input']>;
+  before: InputMaybe<Scalars['String']['input']>;
+  first: InputMaybe<Scalars['Int']['input']>;
+  last: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaCampaignReportLinksArgs = {
+  after: InputMaybe<Scalars['String']['input']>;
+  before: InputMaybe<Scalars['String']['input']>;
+  first: InputMaybe<Scalars['Int']['input']>;
+  last: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaCampaignReportOpenedArgs = {
+  after: InputMaybe<Scalars['String']['input']>;
+  before: InputMaybe<Scalars['String']['input']>;
+  first: InputMaybe<Scalars['Int']['input']>;
+  includeMachine?: Scalars['Boolean']['input'];
+  last: InputMaybe<Scalars['Int']['input']>;
+};
+
+
 export type SchemaCampaignReportTimelineArgs = {
   bucket?: InputMaybe<SchemaTimelineBucket>;
+};
+
+
+export type SchemaCampaignReportTopCitiesArgs = {
+  first?: InputMaybe<Scalars['Int']['input']>;
 };
 
 
@@ -636,6 +826,11 @@ export type SchemaCampaignReportTopCountriesArgs = {
 
 
 export type SchemaCampaignReportTopLinksArgs = {
+  first?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaCampaignReportTopRegionsArgs = {
   first?: InputMaybe<Scalars['Int']['input']>;
 };
 
@@ -680,6 +875,13 @@ export type SchemaCaptchaProvider =
 export type SchemaChangePasswordInput = {
   currentPassword: Scalars['String']['input'];
   newPassword: Scalars['String']['input'];
+};
+
+export type SchemaClientCount = {
+  __typename?: 'ClientCount';
+  count: Scalars['Int']['output'];
+  /** Mail client or browser (`Apple Mail`, `Gmail`, `Outlook`, `Chrome`, …). */
+  name: Scalars['String']['output'];
 };
 
 export type SchemaConditionComparison =
@@ -753,6 +955,7 @@ export type SchemaContentVersionEdge = {
 
 export type SchemaCountryCount = {
   __typename?: 'CountryCount';
+  /** Unique subscribers (human opens/clicks for reports). */
   count: Scalars['Int']['output'];
   /** ISO 3166-1 alpha-2, or `??` when unknown. */
   country: Scalars['String']['output'];
@@ -800,6 +1003,14 @@ export type SchemaCreateTemplateInput = {
   name: Scalars['String']['input'];
 };
 
+/** Result of `createApiKey`. */
+export type SchemaCreatedApiKey = {
+  __typename?: 'CreatedApiKey';
+  apiKey: SchemaApiKey;
+  /** The raw key (`mlr_…`). Shown only now; store it safely. */
+  key: Scalars['String']['output'];
+};
+
 export type SchemaCustomField = {
   __typename?: 'CustomField';
   name: Scalars['String']['output'];
@@ -839,6 +1050,53 @@ export type SchemaDelayUnit =
   | 'MINUTES'
   | 'MONTHS'
   | 'WEEKS';
+
+/** A recipient by delivery status (from SES events). */
+export type SchemaDeliveryRecipient = {
+  __typename?: 'DeliveryRecipient';
+  /** Time of the latest status change. */
+  at: Maybe<Scalars['DateTime']['output']>;
+  bounceType: Maybe<SchemaBounceKind>;
+  /** Provider diagnostic (SMTP response, bounce reason, feedback type). */
+  detail: Maybe<Scalars['String']['output']>;
+  email: Scalars['String']['output'];
+  name: Maybe<Scalars['String']['output']>;
+  subscriberId: Scalars['SubscriberId']['output'];
+};
+
+export type SchemaDeliveryRecipientConnection = {
+  __typename?: 'DeliveryRecipientConnection';
+  /** A list of edges. */
+  edges: Array<SchemaDeliveryRecipientEdge>;
+  /** A list of nodes. */
+  nodes: Array<SchemaDeliveryRecipient>;
+  /** Information to aid in pagination. */
+  pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type SchemaDeliveryRecipientEdge = {
+  __typename?: 'DeliveryRecipientEdge';
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: SchemaDeliveryRecipient;
+};
+
+export type SchemaDeviceCount = {
+  __typename?: 'DeviceCount';
+  /** Unique human openers/clickers seen on this device kind. */
+  count: Scalars['Int']['output'];
+  kind: SchemaDeviceKind;
+};
+
+export type SchemaDeviceKind =
+  | 'DESKTOP'
+  | 'MOBILE'
+  | 'TABLET'
+  | 'UNKNOWN';
 
 /** A display condition (Templatical `DisplayCondition`). */
 export type SchemaDisplayConditionDef = {
@@ -944,6 +1202,11 @@ export type SchemaList = {
   id: Scalars['ListId']['output'];
   /** Most recent import job for this list, if any (running or finished). */
   latestImport: Maybe<SchemaImportJob>;
+  /**
+   * Subscribers per country (`subscribers.country`, `??` when unknown),
+   * most common first.
+   */
+  locations: Array<SchemaCountryCount>;
   marketingPermission: Maybe<Scalars['String']['output']>;
   /** Merge tags available for this list (built-ins + custom fields). */
   mergeTags: Array<SchemaMergeTag>;
@@ -979,6 +1242,11 @@ export type SchemaListAutorespondersArgs = {
 
 export type SchemaListGrowthArgs = {
   days?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaListLocationsArgs = {
+  first?: InputMaybe<Scalars['Int']['input']>;
 };
 
 
@@ -1036,6 +1304,12 @@ export type SchemaListEmailSettings = {
   /** HTML body. */
   body: Maybe<Scalars['String']['output']>;
   enabled: Scalars['Boolean']['output'];
+  /**
+   * Confirmation email of a double opt-in list whose custom body has no
+   * `{{ links.confirm }}` / `[confirmation_link]` (subscribers can't
+   * confirm). Always false for the other list emails.
+   */
+  missingConfirmationLink: Scalars['Boolean']['output'];
   subject: Maybe<Scalars['String']['output']>;
 };
 
@@ -1053,6 +1327,13 @@ export type SchemaListEmbed = {
   iframe: Scalars['String']['output'];
   /** Public hosted subscribe page (Next.js /subscribe/[listToken]). */
   subscribeUrl: Scalars['String']['output'];
+};
+
+/** A region or city with its unique human openers/clickers. */
+export type SchemaLocationCount = {
+  __typename?: 'LocationCount';
+  count: Scalars['Int']['output'];
+  name: Scalars['String']['output'];
 };
 
 /**
@@ -1091,22 +1372,47 @@ export type SchemaLoginStatus =
 
 export type SchemaMe = {
   __typename?: 'Me';
-  /** Only for OWNER. Full key; the UI masks it until revealed. */
-  apiKey: Maybe<Scalars['String']['output']>;
-  /** Null for OWNER (all brands). For BRAND_USER, the only brand they may access. */
-  brandScope: Maybe<Scalars['BrandId']['output']>;
+  /**
+   * API keys you manage (the owner sees every key of the account).
+   * Browser session only.
+   */
+  apiKeys: SchemaApiKeyConnection;
+  /** Brands the caller may access; null = every brand of the account. */
+  brandScope: Maybe<Array<Scalars['BrandId']['output']>>;
   company: Maybe<Scalars['String']['output']>;
   email: Scalars['String']['output'];
   id: Scalars['UserId']['output'];
   kind: SchemaUserKind;
   language: Maybe<Scalars['String']['output']>;
   name: Maybe<Scalars['String']['output']>;
-  restrictions: SchemaUserRestrictions;
+  /**
+   * Effective scopes of this request (an API key's are narrowed to the
+   * key).
+   */
+  scopes: Array<SchemaScope>;
   sendRate: Maybe<Scalars['Int']['output']>;
   ses: Maybe<SchemaSesSettings>;
   strictDelete: Scalars['Boolean']['output'];
+  /** Team members of the account you can manage (needs `TEAM_READ`). */
+  teamMembers: SchemaTeamMemberConnection;
   timezone: Maybe<Scalars['String']['output']>;
   twoFactorEnabled: Scalars['Boolean']['output'];
+};
+
+
+export type SchemaMeApiKeysArgs = {
+  after: InputMaybe<Scalars['String']['input']>;
+  before: InputMaybe<Scalars['String']['input']>;
+  first: InputMaybe<Scalars['Int']['input']>;
+  last: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaMeTeamMembersArgs = {
+  after: InputMaybe<Scalars['String']['input']>;
+  before: InputMaybe<Scalars['String']['input']>;
+  first: InputMaybe<Scalars['Int']['input']>;
+  last: InputMaybe<Scalars['Int']['input']>;
 };
 
 export type SchemaMediaAsset = {
@@ -1187,6 +1493,8 @@ export type SchemaMutation = {
   confirmDataDeletion: Scalars['Boolean']['output'];
   confirmSubscription: SchemaConfirmResult;
   confirmTotp: SchemaMe;
+  /** Create an API key (browser session only). */
+  createApiKey: SchemaCreatedApiKey;
   createAutoresponder: SchemaAutoresponder;
   createAutoresponderEmail: SchemaAutoresponderEmail;
   createBrand: SchemaBrand;
@@ -1199,6 +1507,7 @@ export type SchemaMutation = {
   createList: SchemaList;
   createRule: SchemaRule;
   createSegment: SchemaSegment;
+  /** Add a team member with access to `brandIds` and `scopes`. */
   createTeamMember: SchemaTeamMember;
   createTemplate: SchemaTemplate;
   deleteAutoresponder: Scalars['Boolean']['output'];
@@ -1232,7 +1541,6 @@ export type SchemaMutation = {
   logout: Scalars['Boolean']['output'];
   /** Read an uploaded .html file for import. */
   readHtmlUpload: Scalars['String']['output'];
-  regenerateApiKey: Scalars['String']['output'];
   renameAutoresponder: SchemaAutoresponder;
   /** Sends a confirmation email; deletion happens after the link is clicked. */
   requestDataDeletion: Scalars['Boolean']['output'];
@@ -1248,6 +1556,8 @@ export type SchemaMutation = {
    */
   restoreContentVersion: SchemaContentVersion;
   resubscribeSubscriber: SchemaSubscriber;
+  /** Revoke a key; it stops working immediately (browser session only). */
+  revokeApiKey: SchemaApiKey;
   revokeOtherSessions: Scalars['Int']['output'];
   revokeSession: Scalars['Boolean']['output'];
   runHousekeeping: SchemaBulkResult;
@@ -1259,12 +1569,21 @@ export type SchemaMutation = {
   setAutoresponderEmailEnabled: SchemaAutoresponderEmail;
   setListHidden: SchemaList;
   setRuleEnabled: SchemaRule;
+  /**
+   * Create or update the brand's SES configuration set
+   * (`mailer-<brand>`), SNS topic, HTTPS subscription to
+   * `/webhooks/sns/events` and event destination (BOUNCE, COMPLAINT,
+   * DELIVERY, REJECT, RENDERING_FAILURE).
+   */
+  setupSesEvents: SchemaSesSetupStatus;
   startSubscriberImport: SchemaImportJob;
   stopCampaign: SchemaCampaign;
   subscribe: SchemaSubscribeResult;
   unscheduleCampaign: SchemaCampaign;
   unsubscribe: SchemaUnsubscribeResult;
   unsubscribeSubscriber: SchemaSubscriber;
+  /** Change a key's name, brands, scopes or expiry (browser session only). */
+  updateApiKey: SchemaApiKey;
   updateAutoresponderEmail: SchemaAutoresponderEmail;
   updateAutoresponderEmailContent: SchemaAutoresponderEmail;
   updateBrand: SchemaBrand;
@@ -1278,6 +1597,8 @@ export type SchemaMutation = {
   updateSegment: SchemaSegment;
   updateSesCredentials: SchemaMe;
   updateSubscriber: SchemaSubscriber;
+  /** Change a team member's name, brands and scopes. */
+  updateTeamMember: SchemaTeamMember;
   updateTemplate: SchemaTemplate;
   updateTemplateContent: SchemaTemplate;
   uploadAutoresponderAttachment: Array<SchemaAttachment>;
@@ -1357,6 +1678,11 @@ export type SchemaMutationConfirmTotpArgs = {
 };
 
 
+export type SchemaMutationCreateApiKeyArgs = {
+  input: SchemaApiKeyInput;
+};
+
+
 export type SchemaMutationCreateAutoresponderArgs = {
   input: SchemaCreateAutoresponderInput;
 };
@@ -1402,7 +1728,6 @@ export type SchemaMutationCreateSegmentArgs = {
 
 
 export type SchemaMutationCreateTeamMemberArgs = {
-  brandId: Scalars['BrandId']['input'];
   input: SchemaTeamMemberInput;
 };
 
@@ -1592,6 +1917,11 @@ export type SchemaMutationResubscribeSubscriberArgs = {
 };
 
 
+export type SchemaMutationRevokeApiKeyArgs = {
+  id: Scalars['ApiKeyId']['input'];
+};
+
+
 export type SchemaMutationRevokeSessionArgs = {
   id: Scalars['SessionId']['input'];
 };
@@ -1652,6 +1982,11 @@ export type SchemaMutationSetRuleEnabledArgs = {
 };
 
 
+export type SchemaMutationSetupSesEventsArgs = {
+  brandId: Scalars['BrandId']['input'];
+};
+
+
 export type SchemaMutationStartSubscriberImportArgs = {
   input: SchemaStartImportInput;
 };
@@ -1680,6 +2015,12 @@ export type SchemaMutationUnsubscribeArgs = {
 
 export type SchemaMutationUnsubscribeSubscriberArgs = {
   id: Scalars['SubscriberId']['input'];
+};
+
+
+export type SchemaMutationUpdateApiKeyArgs = {
+  id: Scalars['ApiKeyId']['input'];
+  input: SchemaApiKeyInput;
 };
 
 
@@ -1750,6 +2091,12 @@ export type SchemaMutationUpdateSesCredentialsArgs = {
 export type SchemaMutationUpdateSubscriberArgs = {
   id: Scalars['SubscriberId']['input'];
   input: SchemaUpdateSubscriberInput;
+};
+
+
+export type SchemaMutationUpdateTeamMemberArgs = {
+  id: Scalars['UserId']['input'];
+  input: SchemaUpdateTeamMemberInput;
 };
 
 
@@ -2058,6 +2405,39 @@ export type SchemaRecipientActivityEdge = {
   node: SchemaRecipientActivity;
 };
 
+/** A subscriber's opens or clicks on one email. */
+export type SchemaRecipientEngagement = {
+  __typename?: 'RecipientEngagement';
+  /** Number of events. */
+  count: Scalars['Int']['output'];
+  email: Scalars['String']['output'];
+  firstAt: Maybe<Scalars['DateTime']['output']>;
+  lastAt: Maybe<Scalars['DateTime']['output']>;
+  name: Maybe<Scalars['String']['output']>;
+  subscriberId: Scalars['SubscriberId']['output'];
+};
+
+export type SchemaRecipientEngagementConnection = {
+  __typename?: 'RecipientEngagementConnection';
+  /** A list of edges. */
+  edges: Array<SchemaRecipientEngagementEdge>;
+  /** A list of nodes. */
+  nodes: Array<SchemaRecipientEngagement>;
+  /** Information to aid in pagination. */
+  pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type SchemaRecipientEngagementEdge = {
+  __typename?: 'RecipientEngagementEdge';
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: SchemaRecipientEngagement;
+};
+
 export type SchemaRenderPreviewInput = {
   brandId: Scalars['BrandId']['input'];
   /** Templatical `TemplateContent`. */
@@ -2089,10 +2469,56 @@ export type SchemaRenderedPreview = {
   subscriberFound: Scalars['Boolean']['output'];
 };
 
-export type SchemaRestrictionsInput = {
-  campaignsOnly: Scalars['Boolean']['input'];
-  listsOnly: Scalars['Boolean']['input'];
-  templatesOnly: Scalars['Boolean']['input'];
+export type SchemaReportAudienceList = {
+  __typename?: 'ReportAudienceList';
+  id: Scalars['ListId']['output'];
+  name: Scalars['String']['output'];
+};
+
+export type SchemaReportAudienceSegment = {
+  __typename?: 'ReportAudienceSegment';
+  id: Scalars['SegmentId']['output'];
+  name: Scalars['String']['output'];
+};
+
+export type SchemaReportLink = {
+  __typename?: 'ReportLink';
+  /** Subscribers who clicked this link. */
+  clickers: SchemaRecipientEngagementConnection;
+  id: Scalars['LinkId']['output'];
+  totalClicks: Scalars['Int']['output'];
+  uniqueClicks: Scalars['Int']['output'];
+  url: Scalars['String']['output'];
+};
+
+
+export type SchemaReportLinkClickersArgs = {
+  after: InputMaybe<Scalars['String']['input']>;
+  before: InputMaybe<Scalars['String']['input']>;
+  first: InputMaybe<Scalars['Int']['input']>;
+  includeMachine?: Scalars['Boolean']['input'];
+  last: InputMaybe<Scalars['Int']['input']>;
+};
+
+export type SchemaReportLinkConnection = {
+  __typename?: 'ReportLinkConnection';
+  /** A list of edges. */
+  edges: Array<SchemaReportLinkEdge>;
+  /** A list of nodes. */
+  nodes: Array<SchemaReportLink>;
+  /** Information to aid in pagination. */
+  pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type SchemaReportLinkEdge = {
+  __typename?: 'ReportLinkEdge';
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: SchemaReportLink;
 };
 
 export type SchemaRule = {
@@ -2156,6 +2582,47 @@ export type SchemaScheduleCampaignInput = {
   sendAt: Scalars['DateTime']['input'];
   /** IANA timezone the user picked, kept for display. */
   timezone: Scalars['String']['input'];
+};
+
+/**
+ * A permission: an area with read or write access, or
+ * `CAMPAIGNS_SEND` (send / schedule / stop campaigns). Account
+ * owners hold every scope.
+ */
+export type SchemaScope =
+  | 'AUTORESPONDERS_READ'
+  | 'AUTORESPONDERS_WRITE'
+  | 'BRANDS_READ'
+  | 'BRANDS_WRITE'
+  | 'CAMPAIGNS_READ'
+  | 'CAMPAIGNS_SEND'
+  | 'CAMPAIGNS_WRITE'
+  | 'DELIVERABILITY_READ'
+  | 'DELIVERABILITY_WRITE'
+  | 'LISTS_READ'
+  | 'LISTS_WRITE'
+  | 'MEDIA_READ'
+  | 'MEDIA_WRITE'
+  | 'REPORTS_READ'
+  | 'REPORTS_WRITE'
+  | 'RULES_READ'
+  | 'RULES_WRITE'
+  | 'SEGMENTS_READ'
+  | 'SEGMENTS_WRITE'
+  | 'SUBSCRIBERS_READ'
+  | 'SUBSCRIBERS_WRITE'
+  | 'TEAM_READ'
+  | 'TEAM_WRITE'
+  | 'TEMPLATES_READ'
+  | 'TEMPLATES_WRITE';
+
+export type SchemaScoreFactor = {
+  __typename?: 'ScoreFactor';
+  /** Signed points this factor adds to (or removes from) the score. */
+  impact: Scalars['Float']['output'];
+  label: Scalars['String']['output'];
+  /** The underlying rate, 0..1. */
+  value: Scalars['Float']['output'];
 };
 
 export type SchemaSearchHit = {
@@ -2274,6 +2741,12 @@ export type SchemaSegmentGroupInput = {
   conditions: Array<SchemaSegmentConditionInput>;
 };
 
+/** How the brand's campaigns and autoresponders are sent. */
+export type SchemaSendMethod =
+  /** Amazon SES v2 API with the account's SES credentials. */
+  | 'SES_API'
+  | 'SMTP';
+
 export type SchemaSendTestEmailInput = {
   aresEmailId?: InputMaybe<Scalars['AresEmailId']['input']>;
   brandId: Scalars['BrandId']['input'];
@@ -2318,6 +2791,35 @@ export type SchemaSesSettings = {
   region: Maybe<Scalars['String']['output']>;
   /** Live quota from SES (null when not configured or unreachable). */
   sendQuota: Maybe<SchemaSesSendQuota>;
+};
+
+export type SchemaSesSetupState =
+  | 'ACTIVE'
+  /** AWS returned an error (see `error`). */
+  | 'ERROR'
+  /** Partially configured; run `setupSesEvents` again. */
+  | 'INCOMPLETE'
+  /** No Amazon SES credentials in account settings. */
+  | 'MISSING_CREDENTIALS'
+  | 'NOT_CONFIGURED'
+  /** Waiting for SNS to confirm the webhook subscription. */
+  | 'PENDING_CONFIRMATION';
+
+/** SES event publishing setup of a brand. */
+export type SchemaSesSetupStatus = {
+  __typename?: 'SesSetupStatus';
+  configurationSet: Maybe<Scalars['String']['output']>;
+  error: Maybe<Scalars['String']['output']>;
+  /**
+   * Published SES event types (BOUNCE, COMPLAINT, DELIVERY, REJECT,
+   * RENDERING_FAILURE).
+   */
+  eventTypes: Array<Scalars['String']['output']>;
+  state: SchemaSesSetupState;
+  subscriptionConfirmed: Scalars['Boolean']['output'];
+  topicArn: Maybe<Scalars['String']['output']>;
+  /** Endpoint SNS posts events to (`{APP_URL}/webhooks/sns/events`). */
+  webhookUrl: Scalars['String']['output'];
 };
 
 export type SchemaSession = {
@@ -2533,9 +3035,14 @@ export type SchemaSuppressionEdge = {
 
 export type SchemaTeamMember = {
   __typename?: 'TeamMember';
+  /** Null = every brand of the account. */
+  brandIds: Maybe<Array<Scalars['BrandId']['output']>>;
+  /** Null = every brand of the account (brands you can't see are omitted). */
+  brands: Maybe<Array<SchemaBrand>>;
   email: Scalars['String']['output'];
   id: Scalars['UserId']['output'];
   name: Maybe<Scalars['String']['output']>;
+  scopes: Array<SchemaScope>;
   twoFactorEnabled: Scalars['Boolean']['output'];
 };
 
@@ -2561,9 +3068,13 @@ export type SchemaTeamMemberEdge = {
 };
 
 export type SchemaTeamMemberInput = {
+  /** Null = every brand of the account (owners only). */
+  brandIds?: InputMaybe<Array<Scalars['BrandId']['input']>>;
   email: Scalars['String']['input'];
   name?: InputMaybe<Scalars['String']['input']>;
   password: Scalars['String']['input'];
+  /** Only scopes you hold yourself. */
+  scopes: Array<SchemaScope>;
 };
 
 export type SchemaTemplate = {
@@ -2705,6 +3216,14 @@ export type SchemaUpdateSubscriberInput = {
   notes?: InputMaybe<Scalars['String']['input']>;
 };
 
+export type SchemaUpdateTeamMemberInput = {
+  /** Null = every brand of the account (owners only). */
+  brandIds?: InputMaybe<Array<Scalars['BrandId']['input']>>;
+  /** Omit to keep the name. */
+  name?: InputMaybe<Scalars['String']['input']>;
+  scopes: Array<SchemaScope>;
+};
+
 export type SchemaUpdateTemplateInput = {
   fromEmail?: InputMaybe<Scalars['String']['input']>;
   fromName?: InputMaybe<Scalars['String']['input']>;
@@ -2713,17 +3232,10 @@ export type SchemaUpdateTemplateInput = {
 };
 
 export type SchemaUserKind =
-  /** Brand sub-user: scoped to one brand with optional restrictions. */
-  | 'BRAND_USER'
-  /** Main account owner: all brands, settings, team management. */
-  | 'OWNER';
-
-export type SchemaUserRestrictions = {
-  __typename?: 'UserRestrictions';
-  campaignsOnly: Scalars['Boolean']['output'];
-  listsOnly: Scalars['Boolean']['output'];
-  templatesOnly: Scalars['Boolean']['output'];
-};
+  /** Main account owner: every brand and scope. */
+  | 'OWNER'
+  /** Team member: the brands and scopes the owner granted. */
+  | 'TEAM_MEMBER';
 
 /** Internal type. DO NOT USE DIRECTLY. */
 type Exact<T extends { [key: string]: unknown }> = { [K in keyof T]: T[K] };
@@ -2735,6 +3247,16 @@ export type AddSubscriberInput = {
   gdprConsent?: boolean | null | undefined;
   name?: string | null | undefined;
   notes?: string | null | undefined;
+};
+
+export type ApiKeyInput = {
+  /** Null = every brand you can access (now and later). */
+  brandIds?: Array<string> | null | undefined;
+  /** Null = never expires. */
+  expiresAt?: string | null | undefined;
+  name: string;
+  /** At least one; only scopes you hold yourself. */
+  scopes: Array<Scope>;
 };
 
 export type AudienceInput = {
@@ -2788,7 +3310,8 @@ export type BrandInput = {
   name: string;
   queryString?: string | null | undefined;
   replyTo?: string | null | undefined;
-  restrictions?: RestrictionsInput | null | undefined;
+  /** Omit to keep the stored method (SMTP for new brands). */
+  sendMethod?: SendMethod | null | undefined;
   smtp?: SmtpInput | null | undefined;
   testEmailPrefix?: string | null | undefined;
   trackClicks?: boolean | null | undefined;
@@ -2985,12 +3508,6 @@ export type RenderPreviewInput = {
   subscriberId?: string | null | undefined;
 };
 
-export type RestrictionsInput = {
-  campaignsOnly: boolean;
-  listsOnly: boolean;
-  templatesOnly: boolean;
-};
-
 export type RuleAction =
   /** Send a notification email. */
   | 'NOTIFY'
@@ -3019,6 +3536,38 @@ export type ScheduleCampaignInput = {
   timezone: string;
 };
 
+/**
+ * A permission: an area with read or write access, or
+ * `CAMPAIGNS_SEND` (send / schedule / stop campaigns). Account
+ * owners hold every scope.
+ */
+export type Scope =
+  | 'AUTORESPONDERS_READ'
+  | 'AUTORESPONDERS_WRITE'
+  | 'BRANDS_READ'
+  | 'BRANDS_WRITE'
+  | 'CAMPAIGNS_READ'
+  | 'CAMPAIGNS_SEND'
+  | 'CAMPAIGNS_WRITE'
+  | 'DELIVERABILITY_READ'
+  | 'DELIVERABILITY_WRITE'
+  | 'LISTS_READ'
+  | 'LISTS_WRITE'
+  | 'MEDIA_READ'
+  | 'MEDIA_WRITE'
+  | 'REPORTS_READ'
+  | 'REPORTS_WRITE'
+  | 'RULES_READ'
+  | 'RULES_WRITE'
+  | 'SEGMENTS_READ'
+  | 'SEGMENTS_WRITE'
+  | 'SUBSCRIBERS_READ'
+  | 'SUBSCRIBERS_WRITE'
+  | 'TEAM_READ'
+  | 'TEAM_WRITE'
+  | 'TEMPLATES_READ'
+  | 'TEMPLATES_WRITE';
+
 export type SearchHitKind =
   | 'BRAND'
   | 'CAMPAIGN'
@@ -3041,6 +3590,12 @@ export type SegmentFieldKind =
 export type SegmentGroupInput = {
   conditions: Array<SegmentConditionInput>;
 };
+
+/** How the brand's campaigns and autoresponders are sent. */
+export type SendMethod =
+  /** Amazon SES v2 API with the account's SES credentials. */
+  | 'SES_API'
+  | 'SMTP';
 
 export type SendTestEmailInput = {
   aresEmailId?: string | null | undefined;
@@ -3071,6 +3626,18 @@ export type SesIdentityStatus =
   | 'PENDING'
   | 'SUCCESS'
   | 'TEMPORARY_FAILURE';
+
+export type SesSetupState =
+  | 'ACTIVE'
+  /** AWS returned an error (see `error`). */
+  | 'ERROR'
+  /** Partially configured; run `setupSesEvents` again. */
+  | 'INCOMPLETE'
+  /** No Amazon SES credentials in account settings. */
+  | 'MISSING_CREDENTIALS'
+  | 'NOT_CONFIGURED'
+  /** Waiting for SNS to confirm the webhook subscription. */
+  | 'PENDING_CONFIRMATION';
 
 export type SmtpInput = {
   host?: string | null | undefined;
@@ -3126,9 +3693,13 @@ export type SubscriberStatusFilter =
   | 'UNSUBSCRIBED';
 
 export type TeamMemberInput = {
+  /** Null = every brand of the account (owners only). */
+  brandIds?: Array<string> | null | undefined;
   email: string;
   name?: string | null | undefined;
   password: string;
+  /** Only scopes you hold yourself. */
+  scopes: Array<Scope>;
 };
 
 export type TimelineBucket =
@@ -3189,6 +3760,14 @@ export type UpdateSubscriberInput = {
   notes?: string | null | undefined;
 };
 
+export type UpdateTeamMemberInput = {
+  /** Null = every brand of the account (owners only). */
+  brandIds?: Array<string> | null | undefined;
+  /** Omit to keep the name. */
+  name?: string | null | undefined;
+  scopes: Array<Scope>;
+};
+
 export type UpdateTemplateInput = {
   fromEmail?: string | null | undefined;
   fromName?: string | null | undefined;
@@ -3197,24 +3776,92 @@ export type UpdateTemplateInput = {
 };
 
 export type UserKind =
-  /** Brand sub-user: scoped to one brand with optional restrictions. */
-  | 'BRAND_USER'
-  /** Main account owner: all brands, settings, team management. */
-  | 'OWNER';
+  /** Main account owner: every brand and scope. */
+  | 'OWNER'
+  /** Team member: the brands and scopes the owner granted. */
+  | 'TEAM_MEMBER';
 
-export type AccountMeFieldsFragment = { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, apiKey: string | null, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null };
+export type ApiKeyFieldsFragment = { id: string, name: string, prefix: string, brandIds: Array<string> | null, scopes: Array<Scope>, createdAt: string, expiresAt: string | null, lastUsedAt: string | null, revokedAt: string | null, active: boolean, brands: Array<{ id: string, name: string }> | null };
+
+export type TeamMemberFieldsFragment = { id: string, name: string | null, email: string, twoFactorEnabled: boolean, brandIds: Array<string> | null, scopes: Array<Scope>, brands: Array<{ id: string, name: string }> | null };
+
+export type AccessApiKeysQueryVariables = Exact<{
+  first?: number | null | undefined;
+  after?: string | null | undefined;
+  last?: number | null | undefined;
+  before?: string | null | undefined;
+}>;
+
+
+export type AccessApiKeysQuery = { me: { id: string, apiKeys: { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ id: string, name: string, prefix: string, brandIds: Array<string> | null, scopes: Array<Scope>, createdAt: string, expiresAt: string | null, lastUsedAt: string | null, revokedAt: string | null, active: boolean, brands: Array<{ id: string, name: string }> | null }> } } | null };
+
+export type AccessCreateApiKeyMutationVariables = Exact<{
+  input: ApiKeyInput;
+}>;
+
+
+export type AccessCreateApiKeyMutation = { createApiKey: { key: string, apiKey: { id: string, name: string, prefix: string, brandIds: Array<string> | null, scopes: Array<Scope>, createdAt: string, expiresAt: string | null, lastUsedAt: string | null, revokedAt: string | null, active: boolean, brands: Array<{ id: string, name: string }> | null } } };
+
+export type AccessUpdateApiKeyMutationVariables = Exact<{
+  id: string;
+  input: ApiKeyInput;
+}>;
+
+
+export type AccessUpdateApiKeyMutation = { updateApiKey: { id: string, name: string, prefix: string, brandIds: Array<string> | null, scopes: Array<Scope>, createdAt: string, expiresAt: string | null, lastUsedAt: string | null, revokedAt: string | null, active: boolean, brands: Array<{ id: string, name: string }> | null } };
+
+export type AccessRevokeApiKeyMutationVariables = Exact<{
+  id: string;
+}>;
+
+
+export type AccessRevokeApiKeyMutation = { revokeApiKey: { id: string, name: string, prefix: string, brandIds: Array<string> | null, scopes: Array<Scope>, createdAt: string, expiresAt: string | null, lastUsedAt: string | null, revokedAt: string | null, active: boolean, brands: Array<{ id: string, name: string }> | null } };
+
+export type AccessTeamMembersQueryVariables = Exact<{
+  first?: number | null | undefined;
+  after?: string | null | undefined;
+  last?: number | null | undefined;
+  before?: string | null | undefined;
+}>;
+
+
+export type AccessTeamMembersQuery = { me: { id: string, teamMembers: { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ id: string, name: string | null, email: string, twoFactorEnabled: boolean, brandIds: Array<string> | null, scopes: Array<Scope>, brands: Array<{ id: string, name: string }> | null }> } } | null };
+
+export type AccessCreateTeamMemberMutationVariables = Exact<{
+  input: TeamMemberInput;
+}>;
+
+
+export type AccessCreateTeamMemberMutation = { createTeamMember: { id: string, name: string | null, email: string, twoFactorEnabled: boolean, brandIds: Array<string> | null, scopes: Array<Scope>, brands: Array<{ id: string, name: string }> | null } };
+
+export type AccessUpdateTeamMemberMutationVariables = Exact<{
+  id: string;
+  input: UpdateTeamMemberInput;
+}>;
+
+
+export type AccessUpdateTeamMemberMutation = { updateTeamMember: { id: string, name: string | null, email: string, twoFactorEnabled: boolean, brandIds: Array<string> | null, scopes: Array<Scope>, brands: Array<{ id: string, name: string }> | null } };
+
+export type AccessDeleteTeamMemberMutationVariables = Exact<{
+  id: string;
+}>;
+
+
+export type AccessDeleteTeamMemberMutation = { deleteTeamMember: boolean };
+
+export type AccountMeFieldsFragment = { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null };
 
 export type AccountMeQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type AccountMeQuery = { me: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, apiKey: string | null, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } | null };
+export type AccountMeQuery = { me: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } | null };
 
 export type AccountUpdateProfileMutationVariables = Exact<{
   input: UpdateProfileInput;
 }>;
 
 
-export type AccountUpdateProfileMutation = { updateProfile: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, apiKey: string | null, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } };
+export type AccountUpdateProfileMutation = { updateProfile: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } };
 
 export type AccountChangePasswordMutationVariables = Exact<{
   input: ChangePasswordInput;
@@ -3222,11 +3869,6 @@ export type AccountChangePasswordMutationVariables = Exact<{
 
 
 export type AccountChangePasswordMutation = { changePassword: boolean };
-
-export type AccountRegenerateApiKeyMutationVariables = Exact<{ [key: string]: never; }>;
-
-
-export type AccountRegenerateApiKeyMutation = { regenerateApiKey: string };
 
 export type AccountBeginTotpEnrollmentMutationVariables = Exact<{ [key: string]: never; }>;
 
@@ -3238,14 +3880,14 @@ export type AccountConfirmTotpMutationVariables = Exact<{
 }>;
 
 
-export type AccountConfirmTotpMutation = { confirmTotp: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, apiKey: string | null, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } };
+export type AccountConfirmTotpMutation = { confirmTotp: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } };
 
 export type AccountDisableTotpMutationVariables = Exact<{
   code: string;
 }>;
 
 
-export type AccountDisableTotpMutation = { disableTotp: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, apiKey: string | null, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } };
+export type AccountDisableTotpMutation = { disableTotp: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } };
 
 export type AccountSessionsQueryVariables = Exact<{
   first?: number | null | undefined;
@@ -3272,7 +3914,7 @@ export type AccountUpdateSesCredentialsMutationVariables = Exact<{
 }>;
 
 
-export type AccountUpdateSesCredentialsMutation = { updateSesCredentials: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, apiKey: string | null, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } };
+export type AccountUpdateSesCredentialsMutation = { updateSesCredentials: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } };
 
 export type AccountResetSchedulerLockMutationVariables = Exact<{ [key: string]: never; }>;
 
@@ -3284,14 +3926,14 @@ export type LoginMutationVariables = Exact<{
 }>;
 
 
-export type LoginMutation = { login: { status: LoginStatus, me: { id: string, brandScope: string | null } | null } };
+export type LoginMutation = { login: { status: LoginStatus, me: { id: string, brandScope: Array<string> | null } | null } };
 
 export type VerifyTwoFactorMutationVariables = Exact<{
   code: string;
 }>;
 
 
-export type VerifyTwoFactorMutation = { verifyTwoFactor: { status: LoginStatus, me: { id: string, brandScope: string | null } | null } };
+export type VerifyTwoFactorMutation = { verifyTwoFactor: { status: LoginStatus, me: { id: string, brandScope: Array<string> | null } | null } };
 
 export type RequestPasswordResetMutationVariables = Exact<{
   email: string;
@@ -3476,14 +4118,14 @@ export type BrandsDeleteMutationVariables = Exact<{
 
 export type BrandsDeleteMutation = { deleteBrand: boolean };
 
-export type BrandSettingsFieldsFragment = { id: string, name: string, fromName: string | null, fromEmail: string | null, replyTo: string | null, logoUrl: string | null, queryString: string | null, trackOpens: boolean, trackClicks: boolean, defaultDoubleOptIn: boolean, hideListsFromPreferences: boolean, allowedAttachments: string | null, testEmailPrefix: string | null, gdprOnly: boolean, gdprOnlyAutoresponders: boolean, gdprOptions: boolean, captchaProvider: CaptchaProvider, captchaProviderSetting: CaptchaProvider, captchaSiteKey: string | null, captchaSecretSet: boolean, customDomain: string | null, customDomainProtocol: string | null, customDomainEnabled: boolean, sesIdentityStatus: SesIdentityStatus, smtp: { host: string | null, port: number | null, security: SmtpSecurity, username: string | null, passwordSet: boolean }, quota: { allocated: number | null, used: number, resetDay: number | null, nextResetAt: string | null }, restrictions: { campaignsOnly: boolean, templatesOnly: boolean, listsOnly: boolean } };
+export type BrandSettingsFieldsFragment = { id: string, name: string, fromName: string | null, fromEmail: string | null, replyTo: string | null, logoUrl: string | null, queryString: string | null, trackOpens: boolean, trackClicks: boolean, defaultDoubleOptIn: boolean, hideListsFromPreferences: boolean, allowedAttachments: string | null, testEmailPrefix: string | null, gdprOnly: boolean, gdprOnlyAutoresponders: boolean, gdprOptions: boolean, captchaProvider: CaptchaProvider, captchaProviderSetting: CaptchaProvider, captchaSiteKey: string | null, captchaSecretSet: boolean, customDomain: string | null, customDomainProtocol: string | null, customDomainEnabled: boolean, sesIdentityStatus: SesIdentityStatus, sendMethod: SendMethod, smtp: { host: string | null, port: number | null, security: SmtpSecurity, username: string | null, passwordSet: boolean }, quota: { allocated: number | null, used: number, resetDay: number | null, nextResetAt: string | null }, sesSetupStatus: { state: SesSetupState, configurationSet: string | null, topicArn: string | null, webhookUrl: string, eventTypes: Array<string>, subscriptionConfirmed: boolean, error: string | null } };
 
 export type BrandSettingsQueryVariables = Exact<{
   id: string;
 }>;
 
 
-export type BrandSettingsQuery = { brand: { id: string, name: string, fromName: string | null, fromEmail: string | null, replyTo: string | null, logoUrl: string | null, queryString: string | null, trackOpens: boolean, trackClicks: boolean, defaultDoubleOptIn: boolean, hideListsFromPreferences: boolean, allowedAttachments: string | null, testEmailPrefix: string | null, gdprOnly: boolean, gdprOnlyAutoresponders: boolean, gdprOptions: boolean, captchaProvider: CaptchaProvider, captchaProviderSetting: CaptchaProvider, captchaSiteKey: string | null, captchaSecretSet: boolean, customDomain: string | null, customDomainProtocol: string | null, customDomainEnabled: boolean, sesIdentityStatus: SesIdentityStatus, smtp: { host: string | null, port: number | null, security: SmtpSecurity, username: string | null, passwordSet: boolean }, quota: { allocated: number | null, used: number, resetDay: number | null, nextResetAt: string | null }, restrictions: { campaignsOnly: boolean, templatesOnly: boolean, listsOnly: boolean } } | null };
+export type BrandSettingsQuery = { brand: { id: string, name: string, fromName: string | null, fromEmail: string | null, replyTo: string | null, logoUrl: string | null, queryString: string | null, trackOpens: boolean, trackClicks: boolean, defaultDoubleOptIn: boolean, hideListsFromPreferences: boolean, allowedAttachments: string | null, testEmailPrefix: string | null, gdprOnly: boolean, gdprOnlyAutoresponders: boolean, gdprOptions: boolean, captchaProvider: CaptchaProvider, captchaProviderSetting: CaptchaProvider, captchaSiteKey: string | null, captchaSecretSet: boolean, customDomain: string | null, customDomainProtocol: string | null, customDomainEnabled: boolean, sesIdentityStatus: SesIdentityStatus, sendMethod: SendMethod, smtp: { host: string | null, port: number | null, security: SmtpSecurity, username: string | null, passwordSet: boolean }, quota: { allocated: number | null, used: number, resetDay: number | null, nextResetAt: string | null }, sesSetupStatus: { state: SesSetupState, configurationSet: string | null, topicArn: string | null, webhookUrl: string, eventTypes: Array<string>, subscriptionConfirmed: boolean, error: string | null } } | null };
 
 export type BrandSettingsUpdateMutationVariables = Exact<{
   id: string;
@@ -3491,7 +4133,7 @@ export type BrandSettingsUpdateMutationVariables = Exact<{
 }>;
 
 
-export type BrandSettingsUpdateMutation = { updateBrand: { id: string, name: string, fromName: string | null, fromEmail: string | null, replyTo: string | null, logoUrl: string | null, queryString: string | null, trackOpens: boolean, trackClicks: boolean, defaultDoubleOptIn: boolean, hideListsFromPreferences: boolean, allowedAttachments: string | null, testEmailPrefix: string | null, gdprOnly: boolean, gdprOnlyAutoresponders: boolean, gdprOptions: boolean, captchaProvider: CaptchaProvider, captchaProviderSetting: CaptchaProvider, captchaSiteKey: string | null, captchaSecretSet: boolean, customDomain: string | null, customDomainProtocol: string | null, customDomainEnabled: boolean, sesIdentityStatus: SesIdentityStatus, smtp: { host: string | null, port: number | null, security: SmtpSecurity, username: string | null, passwordSet: boolean }, quota: { allocated: number | null, used: number, resetDay: number | null, nextResetAt: string | null }, restrictions: { campaignsOnly: boolean, templatesOnly: boolean, listsOnly: boolean } } };
+export type BrandSettingsUpdateMutation = { updateBrand: { id: string, name: string, fromName: string | null, fromEmail: string | null, replyTo: string | null, logoUrl: string | null, queryString: string | null, trackOpens: boolean, trackClicks: boolean, defaultDoubleOptIn: boolean, hideListsFromPreferences: boolean, allowedAttachments: string | null, testEmailPrefix: string | null, gdprOnly: boolean, gdprOnlyAutoresponders: boolean, gdprOptions: boolean, captchaProvider: CaptchaProvider, captchaProviderSetting: CaptchaProvider, captchaSiteKey: string | null, captchaSecretSet: boolean, customDomain: string | null, customDomainProtocol: string | null, customDomainEnabled: boolean, sesIdentityStatus: SesIdentityStatus, sendMethod: SendMethod, smtp: { host: string | null, port: number | null, security: SmtpSecurity, username: string | null, passwordSet: boolean }, quota: { allocated: number | null, used: number, resetDay: number | null, nextResetAt: string | null }, sesSetupStatus: { state: SesSetupState, configurationSet: string | null, topicArn: string | null, webhookUrl: string, eventTypes: Array<string>, subscriptionConfirmed: boolean, error: string | null } } };
 
 export type BrandSettingsUploadLogoMutationVariables = Exact<{
   id: string;
@@ -3524,22 +4166,14 @@ export type BrandTeamQueryVariables = Exact<{
 }>;
 
 
-export type BrandTeamQuery = { brand: { id: string, team: { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ id: string, name: string | null, email: string, twoFactorEnabled: boolean }> } } | null };
+export type BrandTeamQuery = { brand: { id: string, team: { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ id: string, name: string | null, email: string, twoFactorEnabled: boolean, scopes: Array<Scope> }> } } | null };
 
-export type BrandTeamCreateMutationVariables = Exact<{
+export type BrandSetupSesEventsMutationVariables = Exact<{
   brandId: string;
-  input: TeamMemberInput;
 }>;
 
 
-export type BrandTeamCreateMutation = { createTeamMember: { id: string } };
-
-export type BrandTeamDeleteMutationVariables = Exact<{
-  id: string;
-}>;
-
-
-export type BrandTeamDeleteMutation = { deleteTeamMember: boolean };
+export type BrandSetupSesEventsMutation = { setupSesEvents: { state: SesSetupState, configurationSet: string | null, topicArn: string | null, webhookUrl: string, eventTypes: Array<string>, subscriptionConfirmed: boolean, error: string | null } };
 
 export type CampaignRowFieldsFragment = { id: string, title: string, subject: string, label: string | null, status: CampaignStatus, recipients: number, toSend: number, scheduledAt: string | null, sentAt: string | null, createdAt: string | null, timezone: string | null, stats: { recipients: number, openRate: number, clickRate: number, uniqueOpens: number, uniqueClicks: number } };
 
@@ -3759,7 +4393,7 @@ export type CampaignSaveAsTemplateMutation = { saveCampaignAsTemplate: { id: str
 export type MeQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type MeQuery = { me: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, kind: UserKind, brandScope: string | null, twoFactorEnabled: boolean, restrictions: { campaignsOnly: boolean, templatesOnly: boolean, listsOnly: boolean } } | null };
+export type MeQuery = { me: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, kind: UserKind, brandScope: Array<string> | null, twoFactorEnabled: boolean, scopes: Array<Scope> } | null };
 
 export type ShellBrandsQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -4390,6 +5024,38 @@ export type TemplatesUseInCampaignMutationVariables = Exact<{
 
 export type TemplatesUseInCampaignMutation = { createCampaign: { id: string } };
 
+export const ApiKeyFieldsFragmentDoc = `
+    fragment ApiKeyFields on ApiKey {
+  id
+  name
+  prefix
+  brandIds
+  brands {
+    id
+    name
+  }
+  scopes
+  createdAt
+  expiresAt
+  lastUsedAt
+  revokedAt
+  active
+}
+    `;
+export const TeamMemberFieldsFragmentDoc = `
+    fragment TeamMemberFields on TeamMember {
+  id
+  name
+  email
+  twoFactorEnabled
+  brandIds
+  brands {
+    id
+    name
+  }
+  scopes
+}
+    `;
 export const AccountMeFieldsFragmentDoc = `
     fragment AccountMeFields on Me {
   id
@@ -4400,7 +5066,6 @@ export const AccountMeFieldsFragmentDoc = `
   language
   kind
   twoFactorEnabled
-  apiKey
   sendRate
   strictDelete
   ses {
@@ -4483,10 +5148,15 @@ export const BrandSettingsFieldsFragmentDoc = `
     resetDay
     nextResetAt
   }
-  restrictions {
-    campaignsOnly
-    templatesOnly
-    listsOnly
+  sendMethod
+  sesSetupStatus {
+    state
+    configurationSet
+    topicArn
+    webhookUrl
+    eventTypes
+    subscriptionConfirmed
+    error
   }
 }
     `;
@@ -4745,6 +5415,180 @@ export const TemplateCardFieldsFragmentDoc = `
   updatedAt
 }
     `;
+export const AccessApiKeysDocument = `
+    query AccessApiKeys($first: Int, $after: String, $last: Int, $before: String) {
+  me {
+    id
+    apiKeys(first: $first, after: $after, last: $last, before: $before) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        hasPreviousPage
+        startCursor
+        endCursor
+      }
+      nodes {
+        ...ApiKeyFields
+      }
+    }
+  }
+}
+    fragment ApiKeyFields on ApiKey {
+  id
+  name
+  prefix
+  brandIds
+  brands {
+    id
+    name
+  }
+  scopes
+  createdAt
+  expiresAt
+  lastUsedAt
+  revokedAt
+  active
+}`;
+export const AccessCreateApiKeyDocument = `
+    mutation AccessCreateApiKey($input: ApiKeyInput!) {
+  createApiKey(input: $input) {
+    key
+    apiKey {
+      ...ApiKeyFields
+    }
+  }
+}
+    fragment ApiKeyFields on ApiKey {
+  id
+  name
+  prefix
+  brandIds
+  brands {
+    id
+    name
+  }
+  scopes
+  createdAt
+  expiresAt
+  lastUsedAt
+  revokedAt
+  active
+}`;
+export const AccessUpdateApiKeyDocument = `
+    mutation AccessUpdateApiKey($id: ApiKeyId!, $input: ApiKeyInput!) {
+  updateApiKey(id: $id, input: $input) {
+    ...ApiKeyFields
+  }
+}
+    fragment ApiKeyFields on ApiKey {
+  id
+  name
+  prefix
+  brandIds
+  brands {
+    id
+    name
+  }
+  scopes
+  createdAt
+  expiresAt
+  lastUsedAt
+  revokedAt
+  active
+}`;
+export const AccessRevokeApiKeyDocument = `
+    mutation AccessRevokeApiKey($id: ApiKeyId!) {
+  revokeApiKey(id: $id) {
+    ...ApiKeyFields
+  }
+}
+    fragment ApiKeyFields on ApiKey {
+  id
+  name
+  prefix
+  brandIds
+  brands {
+    id
+    name
+  }
+  scopes
+  createdAt
+  expiresAt
+  lastUsedAt
+  revokedAt
+  active
+}`;
+export const AccessTeamMembersDocument = `
+    query AccessTeamMembers($first: Int, $after: String, $last: Int, $before: String) {
+  me {
+    id
+    teamMembers(first: $first, after: $after, last: $last, before: $before) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        hasPreviousPage
+        startCursor
+        endCursor
+      }
+      nodes {
+        ...TeamMemberFields
+      }
+    }
+  }
+}
+    fragment TeamMemberFields on TeamMember {
+  id
+  name
+  email
+  twoFactorEnabled
+  brandIds
+  brands {
+    id
+    name
+  }
+  scopes
+}`;
+export const AccessCreateTeamMemberDocument = `
+    mutation AccessCreateTeamMember($input: TeamMemberInput!) {
+  createTeamMember(input: $input) {
+    ...TeamMemberFields
+  }
+}
+    fragment TeamMemberFields on TeamMember {
+  id
+  name
+  email
+  twoFactorEnabled
+  brandIds
+  brands {
+    id
+    name
+  }
+  scopes
+}`;
+export const AccessUpdateTeamMemberDocument = `
+    mutation AccessUpdateTeamMember($id: UserId!, $input: UpdateTeamMemberInput!) {
+  updateTeamMember(id: $id, input: $input) {
+    ...TeamMemberFields
+  }
+}
+    fragment TeamMemberFields on TeamMember {
+  id
+  name
+  email
+  twoFactorEnabled
+  brandIds
+  brands {
+    id
+    name
+  }
+  scopes
+}`;
+export const AccessDeleteTeamMemberDocument = `
+    mutation AccessDeleteTeamMember($id: UserId!) {
+  deleteTeamMember(id: $id)
+}
+    `;
 export const AccountMeDocument = `
     query AccountMe {
   me {
@@ -4760,7 +5604,6 @@ export const AccountMeDocument = `
   language
   kind
   twoFactorEnabled
-  apiKey
   sendRate
   strictDelete
   ses {
@@ -4789,7 +5632,6 @@ export const AccountUpdateProfileDocument = `
   language
   kind
   twoFactorEnabled
-  apiKey
   sendRate
   strictDelete
   ses {
@@ -4806,11 +5648,6 @@ export const AccountUpdateProfileDocument = `
 export const AccountChangePasswordDocument = `
     mutation AccountChangePassword($input: ChangePasswordInput!) {
   changePassword(input: $input)
-}
-    `;
-export const AccountRegenerateApiKeyDocument = `
-    mutation AccountRegenerateApiKey {
-  regenerateApiKey
 }
     `;
 export const AccountBeginTotpEnrollmentDocument = `
@@ -4837,7 +5674,6 @@ export const AccountConfirmTotpDocument = `
   language
   kind
   twoFactorEnabled
-  apiKey
   sendRate
   strictDelete
   ses {
@@ -4866,7 +5702,6 @@ export const AccountDisableTotpDocument = `
   language
   kind
   twoFactorEnabled
-  apiKey
   sendRate
   strictDelete
   ses {
@@ -4925,7 +5760,6 @@ export const AccountUpdateSesCredentialsDocument = `
   language
   kind
   twoFactorEnabled
-  apiKey
   sendRate
   strictDelete
   ses {
@@ -5359,10 +6193,15 @@ export const BrandSettingsDocument = `
     resetDay
     nextResetAt
   }
-  restrictions {
-    campaignsOnly
-    templatesOnly
-    listsOnly
+  sendMethod
+  sesSetupStatus {
+    state
+    configurationSet
+    topicArn
+    webhookUrl
+    eventTypes
+    subscriptionConfirmed
+    error
   }
 }`;
 export const BrandSettingsUpdateDocument = `
@@ -5409,10 +6248,15 @@ export const BrandSettingsUpdateDocument = `
     resetDay
     nextResetAt
   }
-  restrictions {
-    campaignsOnly
-    templatesOnly
-    listsOnly
+  sendMethod
+  sesSetupStatus {
+    state
+    configurationSet
+    topicArn
+    webhookUrl
+    eventTypes
+    subscriptionConfirmed
+    error
   }
 }`;
 export const BrandSettingsUploadLogoDocument = `
@@ -5453,21 +6297,23 @@ export const BrandTeamDocument = `
         name
         email
         twoFactorEnabled
+        scopes
       }
     }
   }
 }
     `;
-export const BrandTeamCreateDocument = `
-    mutation BrandTeamCreate($brandId: BrandId!, $input: TeamMemberInput!) {
-  createTeamMember(brandId: $brandId, input: $input) {
-    id
+export const BrandSetupSesEventsDocument = `
+    mutation BrandSetupSesEvents($brandId: BrandId!) {
+  setupSesEvents(brandId: $brandId) {
+    state
+    configurationSet
+    topicArn
+    webhookUrl
+    eventTypes
+    subscriptionConfirmed
+    error
   }
-}
-    `;
-export const BrandTeamDeleteDocument = `
-    mutation BrandTeamDelete($id: UserId!) {
-  deleteTeamMember(id: $id)
 }
     `;
 export const CampaignListDocument = `
@@ -5983,11 +6829,7 @@ export const MeDocument = `
     kind
     brandScope
     twoFactorEnabled
-    restrictions {
-      campaignsOnly
-      templatesOnly
-      listsOnly
-    }
+    scopes
   }
 }
     `;
@@ -7208,6 +8050,30 @@ const defaultWrapper: SdkFunctionWrapper = (action, _operationName, _operationTy
 
 export function getSdk(client: GraphQLClient, withWrapper: SdkFunctionWrapper = defaultWrapper) {
   return {
+    AccessApiKeys(variables?: AccessApiKeysQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<AccessApiKeysQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<AccessApiKeysQuery>({ document: AccessApiKeysDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'AccessApiKeys', 'query', variables);
+    },
+    AccessCreateApiKey(variables: AccessCreateApiKeyMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<AccessCreateApiKeyMutation> {
+      return withWrapper((wrappedRequestHeaders) => client.request<AccessCreateApiKeyMutation>({ document: AccessCreateApiKeyDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'AccessCreateApiKey', 'mutation', variables);
+    },
+    AccessUpdateApiKey(variables: AccessUpdateApiKeyMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<AccessUpdateApiKeyMutation> {
+      return withWrapper((wrappedRequestHeaders) => client.request<AccessUpdateApiKeyMutation>({ document: AccessUpdateApiKeyDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'AccessUpdateApiKey', 'mutation', variables);
+    },
+    AccessRevokeApiKey(variables: AccessRevokeApiKeyMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<AccessRevokeApiKeyMutation> {
+      return withWrapper((wrappedRequestHeaders) => client.request<AccessRevokeApiKeyMutation>({ document: AccessRevokeApiKeyDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'AccessRevokeApiKey', 'mutation', variables);
+    },
+    AccessTeamMembers(variables?: AccessTeamMembersQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<AccessTeamMembersQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<AccessTeamMembersQuery>({ document: AccessTeamMembersDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'AccessTeamMembers', 'query', variables);
+    },
+    AccessCreateTeamMember(variables: AccessCreateTeamMemberMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<AccessCreateTeamMemberMutation> {
+      return withWrapper((wrappedRequestHeaders) => client.request<AccessCreateTeamMemberMutation>({ document: AccessCreateTeamMemberDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'AccessCreateTeamMember', 'mutation', variables);
+    },
+    AccessUpdateTeamMember(variables: AccessUpdateTeamMemberMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<AccessUpdateTeamMemberMutation> {
+      return withWrapper((wrappedRequestHeaders) => client.request<AccessUpdateTeamMemberMutation>({ document: AccessUpdateTeamMemberDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'AccessUpdateTeamMember', 'mutation', variables);
+    },
+    AccessDeleteTeamMember(variables: AccessDeleteTeamMemberMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<AccessDeleteTeamMemberMutation> {
+      return withWrapper((wrappedRequestHeaders) => client.request<AccessDeleteTeamMemberMutation>({ document: AccessDeleteTeamMemberDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'AccessDeleteTeamMember', 'mutation', variables);
+    },
     AccountMe(variables?: AccountMeQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<AccountMeQuery> {
       return withWrapper((wrappedRequestHeaders) => client.request<AccountMeQuery>({ document: AccountMeDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'AccountMe', 'query', variables);
     },
@@ -7216,9 +8082,6 @@ export function getSdk(client: GraphQLClient, withWrapper: SdkFunctionWrapper = 
     },
     AccountChangePassword(variables: AccountChangePasswordMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<AccountChangePasswordMutation> {
       return withWrapper((wrappedRequestHeaders) => client.request<AccountChangePasswordMutation>({ document: AccountChangePasswordDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'AccountChangePassword', 'mutation', variables);
-    },
-    AccountRegenerateApiKey(variables?: AccountRegenerateApiKeyMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<AccountRegenerateApiKeyMutation> {
-      return withWrapper((wrappedRequestHeaders) => client.request<AccountRegenerateApiKeyMutation>({ document: AccountRegenerateApiKeyDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'AccountRegenerateApiKey', 'mutation', variables);
     },
     AccountBeginTotpEnrollment(variables?: AccountBeginTotpEnrollmentMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<AccountBeginTotpEnrollmentMutation> {
       return withWrapper((wrappedRequestHeaders) => client.request<AccountBeginTotpEnrollmentMutation>({ document: AccountBeginTotpEnrollmentDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'AccountBeginTotpEnrollment', 'mutation', variables);
@@ -7340,11 +8203,8 @@ export function getSdk(client: GraphQLClient, withWrapper: SdkFunctionWrapper = 
     BrandTeam(variables: BrandTeamQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<BrandTeamQuery> {
       return withWrapper((wrappedRequestHeaders) => client.request<BrandTeamQuery>({ document: BrandTeamDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'BrandTeam', 'query', variables);
     },
-    BrandTeamCreate(variables: BrandTeamCreateMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<BrandTeamCreateMutation> {
-      return withWrapper((wrappedRequestHeaders) => client.request<BrandTeamCreateMutation>({ document: BrandTeamCreateDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'BrandTeamCreate', 'mutation', variables);
-    },
-    BrandTeamDelete(variables: BrandTeamDeleteMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<BrandTeamDeleteMutation> {
-      return withWrapper((wrappedRequestHeaders) => client.request<BrandTeamDeleteMutation>({ document: BrandTeamDeleteDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'BrandTeamDelete', 'mutation', variables);
+    BrandSetupSesEvents(variables: BrandSetupSesEventsMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<BrandSetupSesEventsMutation> {
+      return withWrapper((wrappedRequestHeaders) => client.request<BrandSetupSesEventsMutation>({ document: BrandSetupSesEventsDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'BrandSetupSesEvents', 'mutation', variables);
     },
     CampaignList(variables: CampaignListQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<CampaignListQuery> {
       return withWrapper((wrappedRequestHeaders) => client.request<CampaignListQuery>({ document: CampaignListDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'CampaignList', 'query', variables);

@@ -19,7 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { formatNumber } from "@/lib/format"
 import { useSdkMutation, useSdkQuery } from "@/lib/graphql/hooks"
-import { MultiSelect, type MultiSelectOption } from "./multi-select"
+import { MultiSelect, type MultiSelectOption } from "@/components/multi-select"
 import { audienceFromCampaign, type Audience, type EditableCampaign } from "./types"
 import { useDebouncedValue } from "./use-debounced"
 

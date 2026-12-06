@@ -8,11 +8,7 @@ query Me {
     kind
     brandScope
     twoFactorEnabled
-    restrictions {
-      campaignsOnly
-      templatesOnly
-      listsOnly
-    }
+    scopes
   }
 }
 

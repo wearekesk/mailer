@@ -159,7 +159,7 @@ function BrandCard({ brand, canManage }: { brand: BrandCardData; canManage: bool
 
 export function BrandsOverview({ openNew }: { openNew: boolean }) {
   const access = useAccess()
-  const [newOpen, setNewOpen] = React.useState(openNew && access.isOwner)
+  const [newOpen, setNewOpen] = React.useState(openNew && access.createBrands)
   const [search, setSearch] = React.useState("")
   const { data, isPending } = useSdkQuery("BrandsOverview", undefined)
   const brands = data?.brands.nodes ?? []
@@ -189,7 +189,7 @@ export function BrandsOverview({ openNew }: { openNew: boolean }) {
                 </InputGroupAddon>
               </InputGroup>
             )}
-            {access.isOwner && (
+            {access.createBrands && (
               <Button onClick={() => setNewOpen(true)}>
                 <PlusIcon data-icon="inline-start" />
                 New brand
@@ -215,7 +215,7 @@ export function BrandsOverview({ openNew }: { openNew: boolean }) {
               Brands hold your sender identity. Add one to start building lists and sending campaigns.
             </EmptyDescription>
           </EmptyHeader>
-          {access.isOwner && (
+          {access.createBrands && (
             <EmptyContent>
               <Button onClick={() => setNewOpen(true)}>
                 <PlusIcon data-icon="inline-start" />
@@ -227,11 +227,11 @@ export function BrandsOverview({ openNew }: { openNew: boolean }) {
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {filtered.map((brand) => (
-            <BrandCard key={brand.id} brand={brand} canManage={access.isOwner} />
+            <BrandCard key={brand.id} brand={brand} canManage={access.createBrands} />
           ))}
         </div>
       )}
-      {access.isOwner && <NewBrandDialog open={newOpen} onOpenChange={setNewOpen} />}
+      {access.createBrands && <NewBrandDialog open={newOpen} onOpenChange={setNewOpen} />}
     </PageBody>
   )
 }

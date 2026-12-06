@@ -2,7 +2,7 @@
 
 import * as React from "react"
 
-import type { MeQuery } from "@/gql/sdk"
+import type { MeQuery, SchemaScope } from "@/gql/sdk"
 
 export type CurrentUser = NonNullable<MeQuery["me"]>
 
@@ -18,18 +18,35 @@ export function useMe(): CurrentUser {
   return me
 }
 
-/** Which product areas the current user may see. */
+/**
+ * What the current user may see and do, from `Me.scopes`. UI gating only:
+ * the server enforces every scope.
+ */
 export function useAccess() {
   const me = useMe()
-  const { campaignsOnly, templatesOnly, listsOnly } = me.restrictions
-  const restricted = campaignsOnly || templatesOnly || listsOnly
-  return {
-    isOwner: me.kind === "OWNER",
-    campaigns: !restricted || campaignsOnly,
-    templates: !restricted || templatesOnly || campaignsOnly,
-    lists: !restricted || listsOnly,
-    automation: !restricted,
-    deliverability: !restricted,
-    settings: me.kind === "OWNER",
-  }
+  return React.useMemo(() => {
+    const scopes = new Set<SchemaScope>(me.scopes)
+    const can = (scope: SchemaScope) => scopes.has(scope)
+    return {
+      can,
+      scopes: me.scopes,
+      isOwner: me.kind === "OWNER",
+      campaigns: can("CAMPAIGNS_READ"),
+      templates: can("TEMPLATES_READ"),
+      lists: can("LISTS_READ"),
+      automation: can("RULES_READ") || can("AUTORESPONDERS_READ"),
+      deliverability: can("DELIVERABILITY_READ"),
+      settings: can("BRANDS_WRITE"),
+      team: can("TEAM_READ"),
+      // Actions
+      createBrands: can("BRANDS_WRITE") && me.brandScope == null,
+      writeCampaigns: can("CAMPAIGNS_WRITE"),
+      sendCampaigns: can("CAMPAIGNS_SEND"),
+      writeLists: can("LISTS_WRITE"),
+      writeSubscribers: can("SUBSCRIBERS_WRITE"),
+      writeTemplates: can("TEMPLATES_WRITE"),
+      writeRules: can("RULES_WRITE"),
+      writeDeliverability: can("DELIVERABILITY_WRITE"),
+    }
+  }, [me.kind, me.scopes, me.brandScope])
 }

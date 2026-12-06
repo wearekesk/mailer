@@ -63,10 +63,10 @@ export function BrandDashboard({ brandId }: { brandId: string }) {
   const delta = dash?.subscriberDelta ?? 0
 
   const quickActions = [
-    access.campaigns && { label: "New campaign", icon: SendIcon, href: brandHref(brandId, "campaigns/new") },
-    access.lists && { label: "New list", icon: ListPlusIcon, href: brandHref(brandId, "lists?new=1") },
-    access.lists && { label: "Import subscribers", icon: UploadIcon, href: brandHref(brandId, "lists") },
-    access.templates && { label: "New template", icon: FileTextIcon, href: brandHref(brandId, "templates/new") },
+    access.writeCampaigns && { label: "New campaign", icon: SendIcon, href: brandHref(brandId, "campaigns/new") },
+    access.writeLists && { label: "New list", icon: ListPlusIcon, href: brandHref(brandId, "lists?new=1") },
+    access.writeSubscribers && { label: "Import subscribers", icon: UploadIcon, href: brandHref(brandId, "lists") },
+    access.writeTemplates && { label: "New template", icon: FileTextIcon, href: brandHref(brandId, "templates/new") },
   ].filter(Boolean) as { label: string; icon: typeof SendIcon; href: string }[]
 
   return (
@@ -76,7 +76,7 @@ export function BrandDashboard({ brandId }: { brandId: string }) {
         title={brand?.name ?? <Skeleton className="h-8 w-48" />}
         description="How your audience and campaigns are doing."
         actions={
-          access.campaigns && (
+          access.writeCampaigns && (
             <Button render={<Link href={brandHref(brandId, "campaigns/new")} />} nativeButton={false}>
               <SendIcon data-icon="inline-start" />
               New campaign
@@ -175,7 +175,7 @@ export function BrandDashboard({ brandId }: { brandId: string }) {
                   <EmptyTitle>No campaigns yet</EmptyTitle>
                   <EmptyDescription>Write your first email and send it to a list.</EmptyDescription>
                 </EmptyHeader>
-                {access.campaigns && (
+                {access.writeCampaigns && (
                   <EmptyContent>
                     <Button render={<Link href={brandHref(brandId, "campaigns/new")} />} nativeButton={false}>
                       New campaign

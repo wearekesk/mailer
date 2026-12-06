@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { useAccess } from "@/components/shell/me-context"
 import { useRouter } from "next/navigation"
 import {
   CopyIcon,
@@ -110,6 +111,7 @@ function RowActions({
 }
 
 export function CampaignList({ brandId }: { brandId: string }) {
+  const access = useAccess()
   const router = useRouter()
   const [tab, setTab] = React.useState("all")
   const [search, setSearch] = React.useState("")
@@ -226,10 +228,12 @@ export function CampaignList({ brandId }: { brandId: string }) {
               <DownloadIcon data-icon="inline-start" />
               Export CSV
             </Button>
-            <Button render={<Link href={brandHref(brandId, "campaigns/new")} />} nativeButton={false}>
-              <PlusIcon data-icon="inline-start" />
-              New campaign
-            </Button>
+            {access.writeCampaigns && (
+              <Button render={<Link href={brandHref(brandId, "campaigns/new")} />} nativeButton={false}>
+                <PlusIcon data-icon="inline-start" />
+                New campaign
+              </Button>
+            )}
           </>
         }
       />

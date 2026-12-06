@@ -36,10 +36,15 @@ fragment BrandSettingsFields on Brand {
     resetDay
     nextResetAt
   }
-  restrictions {
-    campaignsOnly
-    templatesOnly
-    listsOnly
+  sendMethod
+  sesSetupStatus {
+    state
+    configurationSet
+    topicArn
+    webhookUrl
+    eventTypes
+    subscriptionConfirmed
+    error
   }
 }
 
@@ -89,17 +94,20 @@ query BrandTeam($id: BrandId!, $first: Int, $after: String, $last: Int, $before:
         name
         email
         twoFactorEnabled
+        scopes
       }
     }
   }
 }
 
-mutation BrandTeamCreate($brandId: BrandId!, $input: TeamMemberInput!) {
-  createTeamMember(brandId: $brandId, input: $input) {
-    id
+mutation BrandSetupSesEvents($brandId: BrandId!) {
+  setupSesEvents(brandId: $brandId) {
+    state
+    configurationSet
+    topicArn
+    webhookUrl
+    eventTypes
+    subscriptionConfirmed
+    error
   }
-}
-
-mutation BrandTeamDelete($id: UserId!) {
-  deleteTeamMember(id: $id)
 }

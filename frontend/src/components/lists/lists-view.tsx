@@ -1,5 +1,6 @@
 "use client"
 
+import { useAccess } from "@/components/shell/me-context"
 import * as React from "react"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
@@ -92,6 +93,7 @@ function RowActions({ brandId, list }: { brandId: string; list: ListRow }) {
 }
 
 export function ListsView({ brandId }: { brandId: string }) {
+  const access = useAccess()
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -185,10 +187,12 @@ export function ListsView({ brandId }: { brandId: string }) {
         title="Lists"
         description="Audiences you send to. Open a list to manage subscribers, imports, segments and automations."
         actions={
-          <Button onClick={() => setCreateOpen(true)}>
-            <PlusIcon data-icon="inline-start" />
-            New list
-          </Button>
+          access.writeLists && (
+            <Button onClick={() => setCreateOpen(true)}>
+              <PlusIcon data-icon="inline-start" />
+              New list
+            </Button>
+          )
         }
       />
       {noLists ? (
@@ -200,12 +204,14 @@ export function ListsView({ brandId }: { brandId: string }) {
             <EmptyTitle>No lists yet</EmptyTitle>
             <EmptyDescription>Create your first list, then import subscribers or add a signup form.</EmptyDescription>
           </EmptyHeader>
-          <EmptyContent>
-            <Button onClick={() => setCreateOpen(true)}>
-              <PlusIcon data-icon="inline-start" />
-              New list
-            </Button>
-          </EmptyContent>
+          {access.writeLists && (
+            <EmptyContent>
+              <Button onClick={() => setCreateOpen(true)}>
+                <PlusIcon data-icon="inline-start" />
+                New list
+              </Button>
+            </EmptyContent>
+          )}
         </Empty>
       ) : (
         <div className="flex flex-col gap-4">

@@ -1,0 +1,102 @@
+fragment ApiKeyFields on ApiKey {
+  id
+  name
+  prefix
+  brandIds
+  brands {
+    id
+    name
+  }
+  scopes
+  createdAt
+  expiresAt
+  lastUsedAt
+  revokedAt
+  active
+}
+
+fragment TeamMemberFields on TeamMember {
+  id
+  name
+  email
+  twoFactorEnabled
+  brandIds
+  brands {
+    id
+    name
+  }
+  scopes
+}
+
+query AccessApiKeys($first: Int, $after: String, $last: Int, $before: String) {
+  me {
+    id
+    apiKeys(first: $first, after: $after, last: $last, before: $before) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        hasPreviousPage
+        startCursor
+        endCursor
+      }
+      nodes {
+        ...ApiKeyFields
+      }
+    }
+  }
+}
+
+mutation AccessCreateApiKey($input: ApiKeyInput!) {
+  createApiKey(input: $input) {
+    key
+    apiKey {
+      ...ApiKeyFields
+    }
+  }
+}
+
+mutation AccessUpdateApiKey($id: ApiKeyId!, $input: ApiKeyInput!) {
+  updateApiKey(id: $id, input: $input) {
+    ...ApiKeyFields
+  }
+}
+
+mutation AccessRevokeApiKey($id: ApiKeyId!) {
+  revokeApiKey(id: $id) {
+    ...ApiKeyFields
+  }
+}
+
+query AccessTeamMembers($first: Int, $after: String, $last: Int, $before: String) {
+  me {
+    id
+    teamMembers(first: $first, after: $after, last: $last, before: $before) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        hasPreviousPage
+        startCursor
+        endCursor
+      }
+      nodes {
+        ...TeamMemberFields
+      }
+    }
+  }
+}
+
+mutation AccessCreateTeamMember($input: TeamMemberInput!) {
+  createTeamMember(input: $input) {
+    ...TeamMemberFields
+  }
+}
+
+mutation AccessUpdateTeamMember($id: UserId!, $input: UpdateTeamMemberInput!) {
+  updateTeamMember(id: $id, input: $input) {
+    ...TeamMemberFields
+  }
+}
+
+mutation AccessDeleteTeamMember($id: UserId!) {
+  deleteTeamMember(id: $id)
+}

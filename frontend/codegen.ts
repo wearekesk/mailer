@@ -18,6 +18,8 @@ const idScalars = [
   "ImportJobId",
   "MediaAssetId",
   "ContentVersionId",
+  "ApiKeyId",
+  "LinkId",
 ] as const
 
 /**

@@ -15,6 +15,7 @@ import {
   WorkflowIcon,
 } from "lucide-react"
 
+import { useAccess } from "@/components/shell/me-context"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { columnHelper, DataTable, type DataTableColumn } from "@/components/data-table/data-table"
 import { PageBody, PageHeader } from "@/components/page-header"
@@ -72,6 +73,7 @@ function RuleEnabledSwitch({ rule }: { rule: Rule }) {
 }
 
 export function AutomationView({ brandId }: { brandId: string }) {
+  const access = useAccess()
   const { data, isPending } = useSdkQuery("AutomationOverview", { brandId })
   const [editing, setEditing] = React.useState<Rule | null>(null)
   const [dialogOpen, setDialogOpen] = React.useState(false)
@@ -179,10 +181,12 @@ export function AutomationView({ brandId }: { brandId: string }) {
         title="Automation"
         description="Rules react to subscriber and campaign events. Autoresponders send email sequences."
         actions={
-          <Button onClick={openNew}>
-            <PlusIcon data-icon="inline-start" />
-            New rule
-          </Button>
+          access.writeRules && (
+            <Button onClick={openNew}>
+              <PlusIcon data-icon="inline-start" />
+              New rule
+            </Button>
+          )
         }
       />
 
@@ -210,12 +214,14 @@ export function AutomationView({ brandId }: { brandId: string }) {
                     Get an email when someone subscribes, or push events to your CRM with a webhook.
                   </EmptyDescription>
                 </EmptyHeader>
-                <EmptyContent>
-                  <Button variant="outline" onClick={openNew}>
-                    <PlusIcon data-icon="inline-start" />
-                    Create a rule
-                  </Button>
-                </EmptyContent>
+                {access.writeRules && (
+                  <EmptyContent>
+                    <Button variant="outline" onClick={openNew}>
+                      <PlusIcon data-icon="inline-start" />
+                      Create a rule
+                    </Button>
+                  </EmptyContent>
+                )}
               </Empty>
             }
           />

@@ -1,5 +1,6 @@
 "use client"
 
+import { useAccess } from "@/components/shell/me-context"
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import {
@@ -213,6 +214,7 @@ function ScheduleCard({
   brandId: string
   ready: boolean
 }) {
+  const access = useAccess()
   const router = useRouter()
   const initialTz = campaign.timezone || browserTimeZone()
   const initial = campaign.scheduledAt ? utcToZoned(campaign.scheduledAt, initialTz) : undefined
@@ -319,7 +321,7 @@ function ScheduleCard({
         )}
         <Button
           variant="outline"
-          disabled={!ready || !sendAt || inPast || schedule.isPending}
+          disabled={!access.sendCampaigns || !ready || !sendAt || inPast || schedule.isPending}
           onClick={() =>
             sendAt &&
             timeZone &&
@@ -331,7 +333,7 @@ function ScheduleCard({
         </Button>
         <ConfirmDialog
           trigger={
-            <Button disabled={!ready}>
+            <Button disabled={!ready || !access.sendCampaigns}>
               <SendIcon data-icon="inline-start" />
               Send now
             </Button>

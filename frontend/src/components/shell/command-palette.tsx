@@ -142,13 +142,13 @@ export function CommandPalette() {
     : [{ label: "All brands", icon: BuildingIcon, href: "/brands" }]
 
   const actions: Action[] = [
-    ...(brandId && access.campaigns
+    ...(brandId && access.writeCampaigns
       ? [{ label: "New campaign", icon: PlusIcon, href: brandHref(brandId, "campaigns/new") }]
       : []),
-    ...(brandId && access.lists
+    ...(brandId && access.writeLists
       ? [{ label: "New list", icon: PlusIcon, href: brandHref(brandId, "lists?new=1") }]
       : []),
-    ...(brandId && access.templates
+    ...(brandId && access.writeTemplates
       ? [{ label: "New template", icon: FileTextIcon, href: brandHref(brandId, "templates/new") }]
       : []),
     { label: "Account settings", icon: UserCogIcon, href: "/account" },

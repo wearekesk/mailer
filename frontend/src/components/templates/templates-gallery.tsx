@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { useAccess } from "@/components/shell/me-context"
 import { useRouter } from "next/navigation"
 import {
   CopyIcon,
@@ -66,6 +67,7 @@ function TemplateThumbnail({ src, title }: { src: string; title: string }) {
 }
 
 export function TemplatesGallery({ brandId }: { brandId: string }) {
+  const access = useAccess()
   const router = useRouter()
   const [search, setSearch] = React.useState("")
   const debounced = useDebouncedValue(search.trim())
@@ -122,7 +124,7 @@ export function TemplatesGallery({ brandId }: { brandId: string }) {
       <PageHeader
         title="Templates"
         description="Reusable email designs. Start a campaign from any template."
-        actions={<NewTemplateDialog brandId={brandId} />}
+        actions={access.writeTemplates && <NewTemplateDialog brandId={brandId} />}
       />
       <InputGroup className="max-w-sm">
         <InputGroupInput
@@ -155,7 +157,7 @@ export function TemplatesGallery({ brandId }: { brandId: string }) {
                 : "Design an email once and reuse it for every campaign."}
             </EmptyDescription>
           </EmptyHeader>
-          {!debounced && (
+          {!debounced && access.writeTemplates && (
             <EmptyContent>
               <NewTemplateDialog brandId={brandId} />
             </EmptyContent>
