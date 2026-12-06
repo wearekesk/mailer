@@ -475,7 +475,10 @@ export type SchemaBrandEdge = {
 };
 
 export type SchemaBrandInput = {
-  /** Null = unlimited. */
+  /**
+   * Monthly quota. Omit to keep the stored value (unlimited for new
+   * brands); null or -1 = unlimited. Changing it needs the account owner.
+   */
   allocatedQuota?: InputMaybe<Scalars['Int']['input']>;
   allowedAttachments?: InputMaybe<Scalars['String']['input']>;
   /** Signup captcha provider; omit to keep the current one. */
@@ -497,7 +500,10 @@ export type SchemaBrandInput = {
   name: Scalars['String']['input'];
   queryString?: InputMaybe<Scalars['String']['input']>;
   replyTo?: InputMaybe<Scalars['String']['input']>;
-  /** Omit to keep the stored method (SMTP for new brands). */
+  /**
+   * Omit to keep the stored method (SMTP for new brands). Changing it
+   * needs the account owner.
+   */
   sendMethod?: InputMaybe<SchemaSendMethod>;
   smtp?: InputMaybe<SchemaSmtpInput>;
   testEmailPrefix?: InputMaybe<Scalars['String']['input']>;
@@ -3195,6 +3201,11 @@ export type SchemaUpdateListInput = {
 
 export type SchemaUpdateProfileInput = {
   company?: InputMaybe<Scalars['String']['input']>;
+  /**
+   * Required when `email` changes (VALIDATION on `currentPassword`
+   * otherwise).
+   */
+  currentPassword?: InputMaybe<Scalars['String']['input']>;
   email: Scalars['String']['input'];
   language?: InputMaybe<Scalars['String']['input']>;
   name?: InputMaybe<Scalars['String']['input']>;
@@ -3292,7 +3303,10 @@ export type BounceKind =
   | 'SOFT';
 
 export type BrandInput = {
-  /** Null = unlimited. */
+  /**
+   * Monthly quota. Omit to keep the stored value (unlimited for new
+   * brands); null or -1 = unlimited. Changing it needs the account owner.
+   */
   allocatedQuota?: number | null | undefined;
   allowedAttachments?: string | null | undefined;
   /** Signup captcha provider; omit to keep the current one. */
@@ -3314,7 +3328,10 @@ export type BrandInput = {
   name: string;
   queryString?: string | null | undefined;
   replyTo?: string | null | undefined;
-  /** Omit to keep the stored method (SMTP for new brands). */
+  /**
+   * Omit to keep the stored method (SMTP for new brands). Changing it
+   * needs the account owner.
+   */
   sendMethod?: SendMethod | null | undefined;
   smtp?: SmtpInput | null | undefined;
   testEmailPrefix?: string | null | undefined;
@@ -3749,6 +3766,11 @@ export type UpdateListInput = {
 
 export type UpdateProfileInput = {
   company?: string | null | undefined;
+  /**
+   * Required when `email` changes (VALIDATION on `currentPassword`
+   * otherwise).
+   */
+  currentPassword?: string | null | undefined;
   email: string;
   language?: string | null | undefined;
   name?: string | null | undefined;

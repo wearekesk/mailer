@@ -77,7 +77,7 @@ export function ProfileCard({ me }: { me: AccountMeFieldsFragment }) {
         timezone: values.timezone || null,
         sendRate: values.sendRate ? Number(values.sendRate) : null,
         strictDelete: values.strictDelete,
-        ...(emailChanged ? { currentPassword: values.currentPassword } : {}),
+        currentPassword: emailChanged ? values.currentPassword : undefined,
       },
     })
     form.reset({ ...values, currentPassword: "" })
