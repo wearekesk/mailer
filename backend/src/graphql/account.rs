@@ -269,6 +269,9 @@ pub struct UpdateProfileInput {
     pub language: Option<String>,
     pub send_rate: Option<i32>,
     pub strict_delete: Option<bool>,
+    /// Required when `email` changes (VALIDATION on `currentPassword`
+    /// otherwise).
+    pub current_password: Option<String>,
 }
 
 #[derive(InputObject)]
@@ -444,6 +447,13 @@ impl AccountMutation {
 
     async fn update_profile(&self, ctx: &Context<'_>, input: UpdateProfileInput) -> Result<Me> {
         let a = actor(ctx)?;
+        if input
+            .current_password
+            .as_deref()
+            .is_some_and(|p| !p.is_empty())
+        {
+            rate_limit::check(Bucket::Login, &rate_key(ctx, &a.user_id.to_string()))?;
+        }
         account::update_profile(
             db(ctx),
             a,
@@ -455,6 +465,7 @@ impl AccountMutation {
                 language: input.language,
                 send_rate: input.send_rate,
                 strict_delete: input.strict_delete,
+                current_password: input.current_password,
             },
         )
         .await?;

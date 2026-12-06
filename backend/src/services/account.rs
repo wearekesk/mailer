@@ -23,6 +23,12 @@ fn not_system(actor: &Actor) -> AppResult<()> {
     }
 }
 
+/// Account-security self-service: browser sessions only (never an API key).
+async fn me_session<C: ConnectionTrait>(db: &C, actor: &Actor) -> AppResult<login::Model> {
+    actor.require_session()?;
+    me(db, actor).await
+}
+
 pub async fn me<C: ConnectionTrait>(db: &C, actor: &Actor) -> AppResult<login::Model> {
     not_system(actor)?;
     auth::find_user(db, actor.user_id)
@@ -39,6 +45,8 @@ pub struct ProfileInput {
     pub language: Option<String>,
     pub send_rate: Option<i32>,
     pub strict_delete: Option<bool>,
+    /// Required when `email` differs from the stored login email.
+    pub current_password: Option<String>,
 }
 
 fn normalize_email(email: &str) -> AppResult<String> {
@@ -54,19 +62,35 @@ pub async fn update_profile<C: ConnectionTrait>(
     actor: &Actor,
     input: ProfileInput,
 ) -> AppResult<login::Model> {
-    let user = me(db, actor).await?;
+    let user = me_session(db, actor).await?;
     let email = normalize_email(&input.email)?;
-    if Some(email.as_str()) != user.username.as_deref()
-        && login::Entity::find()
+    let email_changed = Some(email.as_str()) != user.username.as_deref();
+    if email_changed {
+        // The login email is a credential (password resets go there).
+        let current = input.current_password.as_deref().unwrap_or("");
+        if current.is_empty() {
+            return Err(AppError::validation(
+                "currentPassword",
+                "Enter your current password to change your email",
+            ));
+        }
+        if !verify_password(current, user.password.as_deref().unwrap_or("")) {
+            return Err(AppError::validation(
+                "currentPassword",
+                "Current password is incorrect",
+            ));
+        }
+        if login::Entity::find()
             .filter(login::Column::Username.eq(&email))
             .one(db)
             .await?
             .is_some()
-    {
-        return Err(AppError::validation(
-            "email",
-            "That email is already in use",
-        ));
+        {
+            return Err(AppError::validation(
+                "email",
+                "That email is already in use",
+            ));
+        }
     }
     if let Some(tz) = input.timezone.as_deref()
         && !tz.is_empty()
@@ -104,7 +128,7 @@ pub async fn change_password<C: ConnectionTrait>(
     current: &str,
     new: &str,
 ) -> AppResult<()> {
-    let user = me(db, actor).await?;
+    let user = me_session(db, actor).await?;
     if !verify_password(current, user.password.as_deref().unwrap_or("")) {
         return Err(AppError::validation(
             "currentPassword",
@@ -143,7 +167,7 @@ pub struct TotpEnrollment {
 /// Store a fresh (not yet enabled) TOTP secret and return enrolment data.
 /// Refused while 2FA is already enabled.
 pub async fn begin_totp<C: ConnectionTrait>(db: &C, actor: &Actor) -> AppResult<TotpEnrollment> {
-    let user = me(db, actor).await?;
+    let user = me_session(db, actor).await?;
     if auth::two_factor_enabled(&user) {
         return Err(AppError::Conflict(
             "Two-factor authentication is already enabled".into(),
@@ -170,7 +194,7 @@ pub async fn confirm_totp<C: ConnectionTrait>(
     actor: &Actor,
     code: &str,
 ) -> AppResult<login::Model> {
-    let user = me(db, actor).await?;
+    let user = me_session(db, actor).await?;
     let secret = user.auth_key.clone().unwrap_or_default();
     if secret.is_empty() {
         return Err(AppError::Conflict(
@@ -191,7 +215,7 @@ pub async fn disable_totp<C: ConnectionTrait>(
     actor: &Actor,
     code: &str,
 ) -> AppResult<login::Model> {
-    let user = me(db, actor).await?;
+    let user = me_session(db, actor).await?;
     if !auth::two_factor_enabled(&user) {
         return Ok(user);
     }
@@ -295,12 +319,12 @@ pub async fn revoke_session<C: ConnectionTrait>(
     actor: &Actor,
     session_id: &str,
 ) -> AppResult<bool> {
-    not_system(actor)?;
+    actor.require_session()?;
     sessions::revoke(db, actor.user_id, session_id).await
 }
 
 pub async fn revoke_other_sessions<C: ConnectionTrait>(db: &C, actor: &Actor) -> AppResult<u64> {
-    not_system(actor)?;
+    actor.require_session()?;
     sessions::revoke_all(db, actor.user_id, current_session(actor)).await
 }
 
@@ -319,8 +343,9 @@ pub async fn update_ses_credentials<C: ConnectionTrait>(
     actor: &Actor,
     input: SesCredentials,
 ) -> AppResult<login::Model> {
+    actor.require_session()?;
     actor.require_main_user()?;
-    let user = me(db, actor).await?;
+    let user = me_session(db, actor).await?;
     let mut active: login::ActiveModel = user.into();
     active.s3_key = Set(input.access_key.filter(|s| !s.trim().is_empty()));
     if let Some(secret) = input.secret_key.filter(|s| !s.trim().is_empty()) {
@@ -581,5 +606,124 @@ mod team_tests {
             ActorKind::ApiKey,
         );
         assert!(can_manage(&owner, &member(None, &[Scope::TeamWrite])));
+    }
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+    use crate::auth::{BrandScope, ScopeSet};
+    use sea_orm::DatabaseConnection;
+
+    fn owner(kind: ActorKind) -> Actor {
+        Actor {
+            user_id: 1,
+            owner_id: 1,
+            kind,
+            scope: BrandScope::Owned,
+            scopes: ScopeSet::all(),
+            account_owner: true,
+        }
+    }
+
+    /// Every account-security mutation refuses an API key before touching
+    /// the database (even a full-scope owner key).
+    #[tokio::test]
+    async fn api_keys_cannot_change_account_security() {
+        let db = DatabaseConnection::default();
+        let key = owner(ActorKind::ApiKey);
+        let forbidden = |r: AppResult<()>| assert!(matches!(r, Err(AppError::Forbidden)));
+        forbidden(
+            update_profile(
+                &db,
+                &key,
+                ProfileInput {
+                    email: "evil@example.com".into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .map(drop),
+        );
+        forbidden(change_password(&db, &key, "a", "b").await);
+        forbidden(begin_totp(&db, &key).await.map(drop));
+        forbidden(confirm_totp(&db, &key, "000000").await.map(drop));
+        forbidden(disable_totp(&db, &key, "000000").await.map(drop));
+        forbidden(revoke_session(&db, &key, "x").await.map(drop));
+        forbidden(revoke_other_sessions(&db, &key).await.map(drop));
+        forbidden(
+            update_ses_credentials(&db, &key, SesCredentials::default())
+                .await
+                .map(drop),
+        );
+        forbidden(owner(ActorKind::System).require_session());
+    }
+
+    /// Changing the login email needs the current password. Needs
+    /// `MAILER_TEST_DATABASE_URL`; skipped otherwise.
+    #[tokio::test]
+    async fn db_email_change_requires_current_password() {
+        use sea_orm_migration::MigratorTrait;
+        let Ok(url) = std::env::var("MAILER_TEST_DATABASE_URL") else {
+            eprintln!("MAILER_TEST_DATABASE_URL unset; skipping");
+            return;
+        };
+        let db = sea_orm::Database::connect(&url).await.unwrap();
+        crate::database::migrations::Migrator::up(&db, None)
+            .await
+            .unwrap();
+        let n = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
+        let email = format!("acct-{n}@example.com");
+        let user = login::ActiveModel {
+            username: Set(Some(email.clone())),
+            password: Set(Some(hash_password("correct horse battery").unwrap())),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let actor = Actor {
+            user_id: user.id,
+            ..owner(ActorKind::Session {
+                session_id: "s".into(),
+            })
+        };
+        let input = |email: &str, pw: Option<&str>| ProfileInput {
+            name: Some("New name".into()),
+            email: email.into(),
+            current_password: pw.map(str::to_string),
+            ..Default::default()
+        };
+        let field_err = |r: AppResult<login::Model>| match r {
+            Err(AppError::Validation { field, .. }) => field,
+            other => panic!("expected validation error, got {other:?}"),
+        };
+        let new_email = format!("acct-{n}-new@example.com");
+        // Same email: no password needed.
+        let u = update_profile(&db, &actor, input(&email, None))
+            .await
+            .unwrap();
+        assert_eq!(u.name.as_deref(), Some("New name"));
+        // New email: missing or wrong password is refused.
+        assert_eq!(
+            field_err(update_profile(&db, &actor, input(&new_email, None)).await),
+            "currentPassword"
+        );
+        assert_eq!(
+            field_err(update_profile(&db, &actor, input(&new_email, Some("nope"))).await),
+            "currentPassword"
+        );
+        let u = update_profile(
+            &db,
+            &actor,
+            input(&new_email, Some("correct horse battery")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(u.username.as_deref(), Some(new_email.as_str()));
+        login::Entity::delete_by_id(user.id)
+            .exec(&db)
+            .await
+            .unwrap();
     }
 }

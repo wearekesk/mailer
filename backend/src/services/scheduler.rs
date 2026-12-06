@@ -204,6 +204,7 @@ async fn release_lock(db: &DatabaseConnection) -> AppResult<()> {
 
 /// Force-release a stuck lock (main users only).
 pub async fn reset_lock(db: &DatabaseConnection, actor: &Actor) -> AppResult<()> {
+    actor.require_session()?;
     actor.require_main_user()?;
     release_lock(db).await?;
     wake();

@@ -151,6 +151,17 @@ impl Actor {
         scopes.iter().try_for_each(|s| self.require(*s))
     }
 
+    /// `Err(Forbidden)` unless the caller is a browser session. Credential
+    /// and account-security changes (password, email, 2FA, sessions, API
+    /// keys, SES credentials) never accept an API key: a leaked key must not
+    /// be able to take the account over.
+    pub fn require_session(&self) -> AppResult<()> {
+        match self.kind {
+            ActorKind::Session { .. } => Ok(()),
+            _ => Err(AppError::Forbidden),
+        }
+    }
+
     /// Account-level operations (main user with all brands).
     pub fn require_main_user(&self) -> AppResult<()> {
         if self.is_main_user() {

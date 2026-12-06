@@ -97,13 +97,6 @@ pub struct KeyInput {
     pub expires_at: Option<i64>,
 }
 
-fn require_session(actor: &Actor) -> AppResult<()> {
-    match actor.kind {
-        ActorKind::Session { .. } => Ok(()),
-        _ => Err(AppError::Forbidden),
-    }
-}
-
 /// Validate `input` against the caller's own access.
 async fn validated<C: ConnectionTrait>(
     db: &C,
@@ -178,7 +171,7 @@ pub async fn list<C: ConnectionTrait>(
     actor: &Actor,
     page: PageRequest,
 ) -> AppResult<Page<api_keys::Model>> {
-    require_session(actor)?;
+    actor.require_session()?;
     pagination::fetch(db, visible(actor).order_by_desc(api_keys::Column::Id), page).await
 }
 
@@ -188,7 +181,7 @@ pub async fn create<C: ConnectionTrait>(
     actor: &Actor,
     input: KeyInput,
 ) -> AppResult<(String, api_keys::Model)> {
-    require_session(actor)?;
+    actor.require_session()?;
     let (name, brands, scopes, expires_at) = validated(db, actor, input).await?;
     let raw = generate();
     let row = api_keys::ActiveModel {
@@ -214,7 +207,7 @@ pub async fn update<C: ConnectionTrait>(
     id: i32,
     input: KeyInput,
 ) -> AppResult<api_keys::Model> {
-    require_session(actor)?;
+    actor.require_session()?;
     let row = load(db, actor, id).await?;
     if row.revoked_at.is_some() {
         return Err(AppError::Conflict("The key was revoked".into()));
@@ -234,7 +227,7 @@ pub async fn revoke<C: ConnectionTrait>(
     actor: &Actor,
     id: i32,
 ) -> AppResult<api_keys::Model> {
-    require_session(actor)?;
+    actor.require_session()?;
     let row = load(db, actor, id).await?;
     if row.revoked_at.is_some() {
         return Ok(row);
@@ -330,7 +323,10 @@ mod tests {
             db.query_one(&ins(
                 "login",
                 &["username", "api_key"],
-                vec!["owner@example.com".into(), "legacyownerkey000000000000".into()],
+                vec![
+                    "owner@example.com".into(),
+                    "legacyownerkey000000000000".into(),
+                ],
             ))
             .await
             .unwrap(),
@@ -345,9 +341,13 @@ mod tests {
             .unwrap(),
         );
         let b2 = id_of(
-            db.query_one(&ins("apps", &["user_id", "app_name"], vec![owner.into(), "B2".into()]))
-                .await
-                .unwrap(),
+            db.query_one(&ins(
+                "apps",
+                &["user_id", "app_name"],
+                vec![owner.into(), "B2".into()],
+            ))
+            .await
+            .unwrap(),
         );
         let member = id_of(
             db.query_one(&ins(
@@ -367,7 +367,11 @@ mod tests {
         Migrator::up(&db, None).await.unwrap();
 
         // Flags → scopes, pin → brand list.
-        let m = login::Entity::find_by_id(member).one(&db).await.unwrap().unwrap();
+        let m = login::Entity::find_by_id(member)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(m.team_brand_ids, Some(serde_json::json!([b1])));
         assert_eq!(
             ScopeSet::from_json(m.team_scopes.as_ref()),
@@ -375,9 +379,15 @@ mod tests {
         );
 
         // Legacy keys still work, narrowed to their user.
-        let o = actor_for_key(&db, "legacyownerkey000000000000").await.unwrap().unwrap();
+        let o = actor_for_key(&db, "legacyownerkey000000000000")
+            .await
+            .unwrap()
+            .unwrap();
         assert!(o.is_main_user() && o.can(Scope::TeamWrite));
-        let mk = actor_for_key(&db, "legacymemberkey00000000000").await.unwrap().unwrap();
+        let mk = actor_for_key(&db, "legacymemberkey00000000000")
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(mk.scope, BrandScope::Some(vec![b1]));
         assert!(mk.can(Scope::CampaignsWrite) && !mk.can(Scope::ListsRead));
         let stored = api_keys::Entity::find()
@@ -411,7 +421,11 @@ mod tests {
         assert_eq!(visible, vec![b1]);
 
         // New keys: session only, within the creator's access.
-        let owner_row = login::Entity::find_by_id(owner).one(&db).await.unwrap().unwrap();
+        let owner_row = login::Entity::find_by_id(owner)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         let session = Actor::from_user(
             &owner_row,
             ActorKind::Session {
@@ -435,7 +449,9 @@ mod tests {
         assert_eq!(row.key_hash, hash_key(&raw));
         let k = actor_for_key(&db, &raw).await.unwrap().unwrap();
         assert_eq!(k.scope, BrandScope::Some(vec![b2]));
-        lists::list_for_brand(&db, &k, b2, true, None, p).await.unwrap();
+        lists::list_for_brand(&db, &k, b2, true, None, p)
+            .await
+            .unwrap();
         assert!(matches!(
             lists::create(&db, &k, b2, "Nope", None).await,
             Err(AppError::Forbidden)
@@ -455,7 +471,12 @@ mod tests {
             Err(AppError::Validation { .. })
         ));
         assert!(matches!(
-            create(&db, &member_session, input(Some(vec![b2]), vec![Scope::CampaignsRead])).await,
+            create(
+                &db,
+                &member_session,
+                input(Some(vec![b2]), vec![Scope::CampaignsRead])
+            )
+            .await,
             Err(AppError::NotFound(_))
         ));
 
@@ -470,7 +491,12 @@ mod tests {
         assert!(actor_for_key(&db, &raw).await.unwrap().is_some());
         revoke(&db, &session, row.id).await.unwrap();
         assert!(actor_for_key(&db, &raw).await.unwrap().is_none());
-        assert!(actor_for_key(&db, "mlr_unknown000000000000000").await.unwrap().is_none());
+        assert!(
+            actor_for_key(&db, "mlr_unknown000000000000000")
+                .await
+                .unwrap()
+                .is_none()
+        );
         // A member can't see or revoke the owner's key.
         assert!(matches!(
             revoke(&db, &member_session, row.id).await,
