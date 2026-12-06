@@ -1,3 +1,4 @@
+pub mod body_limit;
 pub mod files;
 pub mod public;
 pub mod tracking;
@@ -70,6 +71,8 @@ pub fn build(state: AppState) -> impl poem::Endpoint {
         // CookieJar extractor (used by the session/auth modules) panics at
         // runtime without this middleware — see poem's request.rs:432.
         .with(CookieJarManager::new())
+        // 413 for bodies over the per-path limit (see `body_limit`).
+        .with(body_limit::BodyLimit)
         // Convert any handler panic into a 500 response instead of dropping
         // the connection, so a single bad page doesn't take down the server.
         .with(CatchPanic::new())
