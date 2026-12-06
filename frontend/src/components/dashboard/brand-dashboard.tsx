@@ -45,7 +45,7 @@ import {
 import { Progress } from "@/components/ui/progress"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { SchemaCampaignStatus } from "@/gql/sdk"
-import { formatDateTime, formatNumber, formatPercent, formatRelative, ratio } from "@/lib/format"
+import { formatDateTime, formatNumber, formatPercent, formatRelative, ratio, formatCount } from "@/lib/format"
 import { useSdkQuery } from "@/lib/graphql/hooks"
 import { brandHref } from "@/lib/routes"
 import { ActivityChart } from "./activity-chart"
@@ -97,7 +97,7 @@ export function BrandDashboard({ brandId }: { brandId: string }) {
           loading={isPending}
           label="Campaigns sent"
           value={formatNumber(dash?.campaignsSent)}
-          hint={`${formatNumber(dash?.recipients)} recipients`}
+          hint={`${formatCount(dash?.recipients, "recipient", "recipients")}`}
         />
         <KpiCard
           loading={isPending}
@@ -214,8 +214,8 @@ export function BrandDashboard({ brandId }: { brandId: string }) {
               <CardHeader>
                 <CardTitle>Lists</CardTitle>
                 <CardDescription>
-                  {formatNumber(brand?.lists.totalCount)} lists · {formatNumber(brand?.stats.subscriberCount)}{" "}
-                  subscribers
+                  {formatCount(brand?.lists.totalCount, "list", "lists")} ·{" "}
+                  {formatCount(brand?.stats.subscriberCount, "subscriber", "subscribers")}
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-4">

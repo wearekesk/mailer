@@ -34,7 +34,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import type { ListsIndexQuery } from "@/gql/sdk"
 import { files } from "@/lib/files"
-import { formatNumber } from "@/lib/format"
+import { formatNumber, formatCount } from "@/lib/format"
 import { useSdkMutation, useSdkQuery } from "@/lib/graphql/hooks"
 import { brandHref } from "@/lib/routes"
 import { CreateListDialog } from "./create-list-dialog"
@@ -84,7 +84,7 @@ function RowActions({ brandId, list }: { brandId: string; list: ListRow }) {
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
         title={`Delete “${list.name}”?`}
-        description={`This permanently deletes the list and its ${formatNumber(list.counts.total)} subscribers, segments and autoresponders.`}
+        description={`This permanently deletes the list and its ${formatCount(list.counts.total, "subscriber", "subscribers")}, segments and autoresponders.`}
         confirmLabel="Delete list"
         onConfirm={() => remove.mutateAsync({ id: list.id })}
       />

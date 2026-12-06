@@ -47,7 +47,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { files } from "@/lib/files"
-import { formatDate, formatNumber } from "@/lib/format"
+import { formatDate, formatNumber, formatCount } from "@/lib/format"
 import { useSdkMutation, useSdkQuery } from "@/lib/graphql/hooks"
 
 export type BlocklistKind = "suppression" | "domain"
@@ -237,7 +237,7 @@ export function BlocklistPanel({ kind, brandId }: { kind: BlocklistKind; brandId
   })
   const clearSuppressions = useSdkMutation("DeliverabilityClearSuppressions", {
     invalidate: [...invalidate],
-    successMessage: (d) => `${formatNumber(d.clearSuppressions.affected)} addresses removed`,
+    successMessage: (d) => `${formatCount(d.clearSuppressions.affected, "address", "addresses")} removed`,
   })
   const clearDomains = useSdkMutation("DeliverabilityClearBlockedDomains", {
     invalidate: [...invalidate],

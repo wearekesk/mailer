@@ -42,7 +42,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import type { SchemaTimelineBucket } from "@/gql/sdk"
 import { files } from "@/lib/files"
-import { formatDateTime, formatNumber, formatPercent, ratio } from "@/lib/format"
+import { formatDateTime, formatNumber, formatPercent, ratio, formatCount } from "@/lib/format"
 import { useSdkMutation, useSdkQuery } from "@/lib/graphql/hooks"
 import { brandHref } from "@/lib/routes"
 import { ProgressCard } from "./progress-card"
@@ -157,7 +157,7 @@ export function CampaignReport({ brandId, campaignId }: { brandId: string; campa
         title={r.subject || campaign.subject}
         description={
           sentAt
-            ? `${campaign.title} · Sent ${formatDateTime(sentAt)} to ${formatNumber(r.sent || r.recipients)} subscribers`
+            ? `${campaign.title} · Sent ${formatDateTime(sentAt)} to ${formatCount(r.sent || r.recipients, "subscriber", "subscribers")}`
             : campaign.status === "SCHEDULED"
               ? `${campaign.title} · Scheduled for ${formatDateTime(campaign.scheduledAt)}`
               : campaign.title
@@ -258,13 +258,13 @@ export function CampaignReport({ brandId, campaignId }: { brandId: string; campa
           <KpiCard
             label="Opened"
             value={formatPercent(r.openRate)}
-            footer={`${formatNumber(r.uniqueOpens)} people`}
+            footer={`${formatCount(r.uniqueOpens, "person", "people")}`}
             hint={`${formatNumber(r.totalOpens)} total opens`}
           />
           <KpiCard
             label="Clicked"
             value={formatPercent(r.clickRate)}
-            footer={`${formatNumber(r.uniqueClicks)} people`}
+            footer={`${formatCount(r.uniqueClicks, "person", "people")}`}
             hint={`${formatNumber(r.totalClicks)} total clicks`}
           />
           <KpiCard
@@ -282,18 +282,18 @@ export function CampaignReport({ brandId, campaignId }: { brandId: string; campa
           <KpiCard
             label="Unsubscribed"
             value={formatPercent(r.unsubscribeRate)}
-            footer={`${formatNumber(r.unsubscribed)} people`}
+            footer={`${formatCount(r.unsubscribed, "person", "people")}`}
           />
           <KpiCard
             label="Bounced"
             value={formatPercent(r.bounceRate)}
-            footer={`${formatNumber(r.bounced)} addresses`}
+            footer={`${formatCount(r.bounced, "address", "addresses")}`}
             hint={`${formatNumber(r.bouncedHard)} hard · ${formatNumber(r.bouncedSoft)} soft${r.rejected ? ` · ${formatNumber(r.rejected)} rejected` : ""}`}
           />
           <KpiCard
             label="Marked as spam"
             value={formatPercent(r.complaintRate)}
-            footer={`${formatNumber(r.complained)} complaints`}
+            footer={`${formatCount(r.complained, "complaint", "complaints")}`}
           />
           <KpiCard label="Unopened" value={formatNumber(r.unopened)} footer={formatPercent(ratio(r.unopened, base))} />
         </div>

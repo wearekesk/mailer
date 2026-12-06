@@ -13,7 +13,7 @@ import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { files } from "@/lib/files"
-import { formatNumber, formatPercent, ratio } from "@/lib/format"
+import { formatNumber, formatPercent, ratio, formatCount } from "@/lib/format"
 import { useSdkQuery } from "@/lib/graphql/hooks"
 import { brandHref } from "@/lib/routes"
 import { AutorespondersTab } from "./autoresponders-tab"
@@ -71,7 +71,7 @@ export function ListDetailView({ brandId, listId }: { brandId: string; listId: s
             <span className="flex flex-wrap items-center gap-1.5">
               <Badge variant="outline">{list.doubleOptIn ? "Double opt-in" : "Single opt-in"}</Badge>
               {list.hidden && <Badge variant="secondary">Hidden from preferences</Badge>}
-              <span>{formatNumber(counts?.total)} contacts in total</span>
+              <span>{formatCount(counts?.total, "contact", "contacts")} in total</span>
             </span>
           )
         }

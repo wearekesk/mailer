@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { formatNumber } from "@/lib/format"
+import { formatNumber, formatCount } from "@/lib/format"
 import { useSdkMutation, useSdkQuery } from "@/lib/graphql/hooks"
 import { MultiSelect, type MultiSelectOption } from "@/components/multi-select"
 import { audienceFromCampaign, type Audience, type EditableCampaign } from "./types"
@@ -101,7 +101,7 @@ export function AudienceStep({
           <CardAction>
             <Badge variant={hasTargets ? "secondary" : "outline"} className="tabular-nums">
               {size.isFetching ? <Spinner /> : <UsersIcon />}
-              {hasTargets ? `${formatNumber(size.data?.audienceSize ?? 0)} recipients` : "No recipients"}
+              {hasTargets ? `${formatCount(size.data?.audienceSize ?? 0, "recipient", "recipients")}` : "No recipients"}
             </Badge>
           </CardAction>
         </CardHeader>

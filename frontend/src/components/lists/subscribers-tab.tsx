@@ -22,7 +22,7 @@ import type {
   SubscriberRowFieldsFragment,
 } from "@/gql/sdk"
 import { files } from "@/lib/files"
-import { formatDate, formatNumber } from "@/lib/format"
+import { formatDate, formatNumber, formatCount } from "@/lib/format"
 import { useSdkMutation, useSdkQuery } from "@/lib/graphql/hooks"
 import { AddSubscriberDialog } from "./add-subscriber-dialog"
 import { SOURCE_LABEL } from "./subscriber-labels"
@@ -85,7 +85,7 @@ export function SubscribersTab({
 
   const bulkMutation = useSdkMutation("SubscribersBulk", {
     invalidate: ["SubscribersPage", "ListDetail", "ListsIndex"],
-    successMessage: (d) => `${formatNumber(d.bulkSubscribers.affected)} subscribers updated`,
+    successMessage: (d) => `${formatCount(d.bulkSubscribers.affected, "subscriber", "subscribers")} updated`,
     onSuccess: () => setSelection({}),
   })
 
@@ -247,7 +247,7 @@ export function SubscribersTab({
       <ConfirmDialog
         open={bulk !== null}
         onOpenChange={(open) => !open && setBulk(null)}
-        title={bulk ? `${BULK_COPY[bulk].title} ${formatNumber(selectedIds.length)} subscribers?` : ""}
+        title={bulk ? `${BULK_COPY[bulk].title} ${formatCount(selectedIds.length, "subscriber", "subscribers")}?` : ""}
         description={
           bulk === "DELETE"
             ? "Deleted subscribers and their history are removed permanently."

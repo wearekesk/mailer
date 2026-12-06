@@ -23,7 +23,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import type { SchemaConditionComparison, SchemaSegmentFieldKind, SegmentsDetailQuery } from "@/gql/sdk"
 import { files } from "@/lib/files"
-import { formatNumber } from "@/lib/format"
+import { formatCount } from "@/lib/format"
 import { useSdkMutation, useSdkQuery } from "@/lib/graphql/hooks"
 
 export const COMPARISON_LABEL: Record<SchemaConditionComparison, string> = {
@@ -284,7 +284,7 @@ function Builder({ segment, onDone }: { segment: SegmentDetail; onDone: () => vo
           nativeButton={false}
         >
           <DownloadIcon data-icon="inline-start" />
-          {formatNumber(segment.subscriberCount)} members
+          {formatCount(segment.subscriberCount, "member", "members")}
         </Button>
         <Button onClick={save} disabled={!complete || update.isPending}>
           {update.isPending && <Spinner data-icon="inline-start" />}

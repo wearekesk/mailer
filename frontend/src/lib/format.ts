@@ -66,3 +66,11 @@ export function initials(name: string | null | undefined, fallback = "?"): strin
     .map((p) => p[0]?.toUpperCase())
     .join("")
 }
+
+const pluralRules = new Intl.PluralRules()
+
+/** "1 recipient", "2 recipients", "1 person", "3 people". */
+export function formatCount(value: number | null | undefined, one: string, other: string = `${one}s`): string {
+  const n = value ?? 0
+  return `${numberFormat.format(n)} ${pluralRules.select(n) === "one" ? one : other}`
+}

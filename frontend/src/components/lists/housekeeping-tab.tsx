@@ -15,7 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
 import type { SchemaHousekeepingAction } from "@/gql/sdk"
-import { formatNumber } from "@/lib/format"
+import { formatCount } from "@/lib/format"
 import { useSdkMutation, useSdkQuery } from "@/lib/graphql/hooks"
 
 const ACTIONS: {
@@ -68,7 +68,7 @@ function ActionCard({ listId, item }: { listId: string; item: (typeof ACTIONS)[n
     invalidate: ["ListDetail", "SubscribersPage", "ListsIndex", "ListsConflicts"],
     onSuccess: (d) =>
       toast.add({
-        title: `${formatNumber(d.runHousekeeping.affected)} contacts removed`,
+        title: `${formatCount(d.runHousekeeping.affected, "contact", "contacts")} removed`,
         type: "success",
       }),
   })

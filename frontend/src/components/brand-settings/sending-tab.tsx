@@ -38,7 +38,7 @@ import type {
   SchemaSesSetupState,
   SchemaSmtpSecurity,
 } from "@/gql/sdk"
-import { formatDate, formatNumber, ratio } from "@/lib/format"
+import { formatDate, formatNumber, ratio, formatCount } from "@/lib/format"
 import { GraphQLRequestError } from "@/lib/graphql/errors"
 import { useSdkMutation } from "@/lib/graphql/hooks"
 import { nullable, toBrandInput } from "./brand-input"
@@ -407,8 +407,8 @@ export function SendingTab({ brand }: { brand: BrandSettingsFieldsFragment }) {
             <CardTitle>Quota usage</CardTitle>
             <CardDescription>
               {quota.allocated != null
-                ? `${formatNumber(quota.used)} of ${formatNumber(quota.allocated)} emails`
-                : `${formatNumber(quota.used)} emails sent · unlimited`}
+                ? `${formatNumber(quota.used)} of ${formatCount(quota.allocated, "email", "emails")}`
+                : `${formatCount(quota.used, "email", "emails")} sent · unlimited`}
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-2">
