@@ -84,7 +84,7 @@ function initialContent(templateJson: unknown, legacyHtml?: string | null): Temp
  * (`block-preview-canvas`) renders wrapper/section children with the editable
  * block components, so idle outlines, lint badges and the hero hint leak into
  * a preview the docs describe as chrome-free. Scoped to that preview only.
- * Remove once fixed upstream.
+ * Remove once fixed upstream: https://github.com/templatical/sdk/issues/1432
  */
 const PREVIEW_CHROME_FIX = `
 [data-testid="block-preview-canvas"] .tpl-block { outline: none !important; box-shadow: none !important; }
