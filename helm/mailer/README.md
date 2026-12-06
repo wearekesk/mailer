@@ -37,7 +37,7 @@ Edit `gateway.listeners` to set the hostname and the TLS secret.
 - `SECRET_KEY`
 - `MAILER_ADMIN_EMAIL`
 - `MAILER_ADMIN_PASSWORD`
-- optionally `WEBHOOK_SECRET`
+- optionally `WEBHOOK_SECRET` (required to enable the SendGrid, Mailjet and Elastic Email webhooks; they answer 404 without it)
 
 ## Scaling notes
 The chart defaults to `replicaCount: 1` with the `Recreate` strategy, for three reasons:

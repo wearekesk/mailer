@@ -120,7 +120,7 @@ See [`.env.example`](.env.example) for every variable. The essentials:
 | `APP_URL` | Public origin, used for links in emails and the CSRF/Origin check |
 | `FRONTEND_URL` | Extra allowed browser origin (optional) |
 | `UPLOADS_DIR` | Logos, media and attachments (`/app/uploads` in Docker) |
-| `WEBHOOK_SECRET` | Optional shared secret for SendGrid, Mailjet and Elastic Email webhooks |
+| `WEBHOOK_SECRET` | Shared secret for the SendGrid, Mailjet and Elastic Email webhooks (`?token=…`, `X-Webhook-Token` header or HTTP Basic password). Without it those endpoints are disabled (404). |
 | `APP_ENV=dev` | Local development: enables GraphiQL and allows the example `SECRET_KEY` |
 | `BACKEND_URL` (frontend) | Where the Next.js proxy forwards backend paths. Read at runtime. |
 

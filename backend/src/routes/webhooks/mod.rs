@@ -15,10 +15,11 @@
 //!   `SubscriptionConfirmation` messages are confirmed only after both
 //!   checks, and only by GET-ting an `https://sns.<region>.amazonaws.com`
 //!   `SubscribeURL`.
-//! - **SendGrid / Mailjet / Elastic Email**: when `WEBHOOK_SECRET` is set,
+//! - **SendGrid / Mailjet / Elastic Email**: fail closed. Without
+//!   `WEBHOOK_SECRET` these endpoints answer 404 and do nothing. With it,
 //!   requests must carry it as `?token=…`, an `X-Webhook-Token` header, or
-//!   the password of HTTP Basic auth (compared in constant time). Without
-//!   the variable these endpoints stay open, as before.
+//!   the password of HTTP Basic auth (compared in constant time), or get a
+//!   401.
 
 pub mod sns;
 
@@ -87,13 +88,31 @@ fn presented_tokens(req: &Request) -> Vec<String> {
     out
 }
 
-/// `true` when no secret is configured, or one presented token matches.
-pub fn authorized(expected: Option<&str>, presented: &[String]) -> bool {
+/// Whether a provider webhook request may proceed.
+#[derive(Debug, PartialEq, Eq)]
+pub enum WebhookAuth {
+    Ok,
+    /// No `WEBHOOK_SECRET` configured: the endpoint is disabled (404).
+    Disabled,
+    /// Missing or wrong token (401).
+    Denied,
+}
+
+/// Fail closed: no secret configured disables the endpoint; otherwise one
+/// presented token must match.
+pub fn authorized(expected: Option<&str>, presented: &[String]) -> WebhookAuth {
     match expected {
-        None => true,
-        Some(secret) => presented
-            .iter()
-            .fold(false, |acc, t| acc | secret_matches(secret, t)),
+        None => WebhookAuth::Disabled,
+        Some(secret) => {
+            if presented
+                .iter()
+                .fold(false, |acc, t| acc | secret_matches(secret, t))
+            {
+                WebhookAuth::Ok
+            } else {
+                WebhookAuth::Denied
+            }
+        }
     }
 }
 
@@ -104,12 +123,19 @@ fn configured_secret() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn check_secret(req: &Request, provider: &str) -> bool {
-    let ok = authorized(configured_secret().as_deref(), &presented_tokens(req));
-    if !ok {
-        tracing::warn!(provider, "webhook rejected: missing or wrong token");
+/// `Err(status)` unless the request carries the configured secret.
+fn check_secret(req: &Request, provider: &str) -> Result<(), StatusCode> {
+    match authorized(configured_secret().as_deref(), &presented_tokens(req)) {
+        WebhookAuth::Ok => Ok(()),
+        WebhookAuth::Disabled => {
+            tracing::warn!(provider, "webhook ignored: set WEBHOOK_SECRET to enable it");
+            Err(StatusCode::NOT_FOUND)
+        }
+        WebhookAuth::Denied => {
+            tracing::warn!(provider, "webhook rejected: missing or wrong token");
+            Err(StatusCode::UNAUTHORIZED)
+        }
     }
-    ok
 }
 
 // ── AWS SNS ──────────────────────────────────────────────────────────────────
@@ -356,8 +382,8 @@ pub async fn elasticemail(
     Query(q): Query<ElasticEmailQuery>,
     Data(state): Data<&AppState>,
 ) -> StatusCode {
-    if !check_secret(req, "elasticemail") {
-        return StatusCode::UNAUTHORIZED;
+    if let Err(status) = check_secret(req, "elasticemail") {
+        return status;
     }
     let problem_email = q.to.as_deref().unwrap_or("");
     if !subscribers::is_valid_email(problem_email) {
@@ -411,8 +437,8 @@ pub async fn mailjet(
     Json(events): Json<Vec<MailjetEvent>>,
     Data(state): Data<&AppState>,
 ) -> StatusCode {
-    if !check_secret(req, "mailjet") {
-        return StatusCode::UNAUTHORIZED;
+    if let Err(status) = check_secret(req, "mailjet") {
+        return status;
     }
     for evt in events {
         let Some(email) = evt.email.as_deref() else {
@@ -466,8 +492,8 @@ pub async fn sendgrid(
     Json(events): Json<Vec<SendGridEvent>>,
     Data(state): Data<&AppState>,
 ) -> impl IntoResponse {
-    if !check_secret(req, "sendgrid") {
-        return StatusCode::UNAUTHORIZED;
+    if let Err(status) = check_secret(req, "sendgrid") {
+        return status;
     }
     for evt in events {
         let Some(email) = evt.email.as_deref() else {
@@ -543,11 +569,18 @@ mod tests {
     }
 
     #[test]
-    fn secret_is_optional_but_enforced_when_set() {
-        assert!(authorized(None, &[]));
-        assert!(authorized(Some("k"), &["x".into(), "k".into()]));
-        assert!(!authorized(Some("k"), &["x".into()]));
-        assert!(!authorized(Some("k"), &[]));
+    fn webhooks_fail_closed() {
+        assert_eq!(authorized(None, &[]), WebhookAuth::Disabled);
+        assert_eq!(
+            authorized(None, &["anything".into()]),
+            WebhookAuth::Disabled
+        );
+        assert_eq!(
+            authorized(Some("k"), &["x".into(), "k".into()]),
+            WebhookAuth::Ok
+        );
+        assert_eq!(authorized(Some("k"), &["x".into()]), WebhookAuth::Denied);
+        assert_eq!(authorized(Some("k"), &[]), WebhookAuth::Denied);
     }
 
     const CONFIRMATION_V2: &str =

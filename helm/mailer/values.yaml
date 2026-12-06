@@ -65,6 +65,8 @@ secrets:
   secretKey: ""              # >= 32 chars; changing it invalidates all ids/links
   adminEmail: "admin@mailer.local"
   adminPassword: ""
+  # Enables the SendGrid/Mailjet/Elastic Email webhooks (they answer 404
+  # without it). Pass it as ?token=…, X-Webhook-Token or HTTP Basic password.
   webhookSecret: ""
   maxmindLicenseKey: ""
 
