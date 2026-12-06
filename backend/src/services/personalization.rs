@@ -39,6 +39,9 @@ pub struct Context {
     pub subscriber_id: i32,
     pub list_id: i32,
     pub campaign_id: i32,
+    /// Set when rendering an autoresponder email (`campaign_id` is then 0):
+    /// its tracked links belong to the autoresponder email.
+    pub ares_email_id: Option<i32>,
     pub email: String,
     pub name: String,
     /// Decoded custom-field values keyed by case-insensitive field name.
@@ -119,6 +122,11 @@ impl Context {
 
     pub fn with_campaign(mut self, subject: impl Into<String>, title: impl Into<String>) -> Self {
         self.campaign = Some((subject.into(), title.into()));
+        self
+    }
+
+    pub fn with_ares_email(mut self, id: i32) -> Self {
+        self.ares_email_id = Some(id);
         self
     }
 
@@ -1169,8 +1177,12 @@ pub async fn rewrite_links_for_send(
         if !is_trackable(url) || own.iter().any(|o| o == url) {
             continue;
         }
+        let owner = match ctx.ares_email_id {
+            Some(id) => links::Column::AresEmailsId.eq(id),
+            None => links::Column::CampaignId.eq(ctx.campaign_id),
+        };
         let existing = links::Entity::find()
-            .filter(links::Column::CampaignId.eq(ctx.campaign_id))
+            .filter(owner)
             .filter(links::Column::Link.eq(url))
             .one(db)
             .await?;
@@ -1178,7 +1190,8 @@ pub async fn rewrite_links_for_send(
             Some(l) => l.id,
             None => {
                 let active = links::ActiveModel {
-                    campaign_id: Set(Some(ctx.campaign_id)),
+                    campaign_id: Set(ctx.ares_email_id.is_none().then_some(ctx.campaign_id)),
+                    ares_emails_id: Set(ctx.ares_email_id),
                     link: Set(Some(url.clone())),
                     ..Default::default()
                 };

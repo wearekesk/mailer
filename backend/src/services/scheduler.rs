@@ -784,6 +784,7 @@ async fn send_autoresponder(
             continue;
         };
         let ctx = Context::build(&sub, list.id, 0, &cf, &config.app_url)
+            .with_ares_email(email.id)
             .with_brand(brand_name.clone())
             .with_list(list.name.clone().unwrap_or_default())
             .with_campaign(subject.clone(), ar.name.clone().unwrap_or_default())

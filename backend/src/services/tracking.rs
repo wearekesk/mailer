@@ -44,6 +44,15 @@ struct EventMeta {
 }
 
 /// Record a click and return the destination URL.
+/// Whether `link` belongs to the email identified by the click token's
+/// campaign id.
+pub fn link_matches(link: &links::Model, campaign_id: i32) -> bool {
+    match link.ares_emails_id {
+        Some(_) => campaign_id == 0,
+        None => link.campaign_id == Some(campaign_id),
+    }
+}
+
 pub async fn record_click(
     db: &DatabaseConnection,
     link_id: i32,
@@ -55,6 +64,13 @@ pub async fn record_click(
         .one(db)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("link {link_id}")))?;
+    // The link must belong to the email in the token: a campaign's own link,
+    // or an autoresponder email's (whose tokens carry campaign 0). Mixing
+    // tokens must not credit clicks to another campaign or redirect through
+    // its links.
+    if !link_matches(&link, campaign_id) {
+        return Err(AppError::NotFound(format!("link {link_id}")));
+    }
 
     let ares_emails_id = link.ares_emails_id;
     let redirect_to = link.link.clone().unwrap_or_default();
@@ -232,4 +248,30 @@ async fn has_human_open(
         .count(db)
         .await?
         > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(campaign: Option<i32>, ares: Option<i32>) -> links::Model {
+        links::Model {
+            id: 1,
+            campaign_id: campaign,
+            ares_emails_id: ares,
+            link: Some("https://example.com".into()),
+        }
+    }
+
+    #[test]
+    fn clicks_only_count_for_the_links_own_email() {
+        assert!(link_matches(&link(Some(7), None), 7));
+        assert!(!link_matches(&link(Some(7), None), 8));
+        assert!(!link_matches(&link(None, None), 7));
+        // Autoresponder links: tokens carry campaign 0.
+        assert!(link_matches(&link(None, Some(3)), 0));
+        assert!(!link_matches(&link(None, Some(3)), 7));
+        // Legacy autoresponder links stored under campaign 0.
+        assert!(link_matches(&link(Some(0), None), 0));
+    }
 }
