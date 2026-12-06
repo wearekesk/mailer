@@ -3,7 +3,9 @@ import type { BrandInput, BrandSettingsFieldsFragment } from "@/gql/sdk"
 /**
  * `updateBrand` replaces the whole brand config, so every tab starts from
  * the loaded brand and overrides only its own fields. Secrets (SMTP password,
- * captcha secret) are omitted so the stored values are kept.
+ * captcha secret) are omitted so the stored values are kept, as are the
+ * owner-only `allocatedQuota` and `sendMethod`: tabs add them only when the
+ * user actually changed them (omitted = keep).
  */
 export function toBrandInput(
   brand: BrandSettingsFieldsFragment,
@@ -35,8 +37,6 @@ export function toBrandInput(
       security: brand.smtp.security,
       username: brand.smtp.username,
     },
-    allocatedQuota: brand.quota.allocated,
-    sendMethod: brand.sendMethod,
     ...overrides,
   }
 }

@@ -6,6 +6,7 @@ import { Controller, useForm, useWatch } from "react-hook-form"
 import { z } from "zod"
 
 import { CopyButton } from "@/components/copy-button"
+import { useAccess } from "@/components/shell/me-context"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -183,6 +184,8 @@ function SesEventsCard({ brand }: { brand: BrandSettingsFieldsFragment }) {
 }
 
 export function SendingTab({ brand }: { brand: BrandSettingsFieldsFragment }) {
+  // Quota and send method can only be changed by the account owner.
+  const isOwner = useAccess().isOwner
   const form = useForm<Values>({
     resolver: zodResolver(schema),
     values: {
@@ -209,11 +212,16 @@ export function SendingTab({ brand }: { brand: BrandSettingsFieldsFragment }) {
     successMessage: (d) => `SES identity: ${SES_LABEL[d.verifySesIdentity as SchemaSesIdentityStatus].label}`,
   })
 
-  const onSubmit = form.handleSubmit((v) =>
+  const onSubmit = form.handleSubmit((v) => {
+    const dirty = form.formState.dirtyFields
     update.mutate({
       id: brand.id,
       input: toBrandInput(brand, {
-        sendMethod: v.sendMethod,
+        // Owner-only fields: send only when changed (omitted = keep the stored value).
+        ...(isOwner && dirty.sendMethod ? { sendMethod: v.sendMethod } : {}),
+        ...(isOwner && dirty.allocatedQuota
+          ? { allocatedQuota: v.allocatedQuota ? Number(v.allocatedQuota) : null }
+          : {}),
         smtp: {
           host: nullable(v.host),
           port: v.port ? Number(v.port) : null,
@@ -221,10 +229,9 @@ export function SendingTab({ brand }: { brand: BrandSettingsFieldsFragment }) {
           username: nullable(v.username),
           ...(v.password ? { password: v.password } : {}),
         },
-        allocatedQuota: v.allocatedQuota ? Number(v.allocatedQuota) : null,
       }),
     })
-  )
+  })
 
   const ses = SES_LABEL[brand.sesIdentityStatus as SchemaSesIdentityStatus]
   const quota = brand.quota
@@ -244,7 +251,12 @@ export function SendingTab({ brand }: { brand: BrandSettingsFieldsFragment }) {
               render={({ field, fieldState }) => (
                 <Field data-invalid={fieldState.invalid || undefined}>
                   <FieldLabel htmlFor="send-method">Send with</FieldLabel>
-                  <Select items={SEND_METHODS} value={field.value} onValueChange={(v) => v && field.onChange(v)}>
+                  <Select
+                    items={SEND_METHODS}
+                    value={field.value}
+                    disabled={!isOwner}
+                    onValueChange={(v) => v && field.onChange(v)}
+                  >
                     <SelectTrigger id="send-method" className="w-full md:w-72" aria-invalid={fieldState.invalid || undefined}>
                       <SelectValue />
                     </SelectTrigger>
@@ -259,6 +271,7 @@ export function SendingTab({ brand }: { brand: BrandSettingsFieldsFragment }) {
                     </SelectContent>
                   </Select>
                   <FieldDescription>
+                    {!isOwner && "Only the account owner can change this. "}
                     {field.value === "SES_API"
                       ? "Sends through the Amazon SES API with the AWS credentials from Account → Amazon SES."
                       : "Sends through your own SMTP server below."}
@@ -351,10 +364,13 @@ export function SendingTab({ brand }: { brand: BrandSettingsFieldsFragment }) {
                       id="brand-quota"
                       inputMode="numeric"
                       placeholder="Unlimited"
+                      readOnly={!isOwner}
                       aria-invalid={fieldState.invalid}
                       {...field}
                     />
-                    <FieldDescription>Leave blank for unlimited.</FieldDescription>
+                    <FieldDescription>
+                      {isOwner ? "Leave blank for unlimited." : "Set by the account owner."}
+                    </FieldDescription>
                     <FieldError errors={[fieldState.error]} />
                   </Field>
                 )}
