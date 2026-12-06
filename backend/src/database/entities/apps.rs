@@ -49,6 +49,10 @@ pub struct Model {
     pub links_tracking: Option<i16>,
     pub opt_in: Option<i16>,
     pub hide_lists: Option<i16>,
+    /// `smtp` (default) or `ses` (SES v2 `SendEmail` API).
+    pub send_method: String,
+    /// SES configuration set used for event publishing (`mailer-<brand>`).
+    pub ses_configuration_set: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
