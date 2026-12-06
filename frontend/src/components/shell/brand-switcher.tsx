@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { usePathname, useRouter } from "next/navigation"
+import { usePathname } from "next/navigation"
 import { CheckIcon, ChevronsUpDownIcon, LayoutGridIcon, PlusIcon } from "lucide-react"
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -26,10 +26,11 @@ import { initials } from "@/lib/format"
 import { useSdkQuery } from "@/lib/graphql/hooks"
 import { brandHref, useBrandId } from "@/lib/routes"
 import { useAccess } from "./me-context"
+import { useGuardedRouter } from "./navigation-guard"
 
 export function BrandSwitcher() {
   const { isMobile } = useSidebar()
-  const router = useRouter()
+  const router = useGuardedRouter()
   const pathname = usePathname()
   const brandId = useBrandId()
   const access = useAccess()

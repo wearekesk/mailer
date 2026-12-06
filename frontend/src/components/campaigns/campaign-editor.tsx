@@ -4,6 +4,8 @@ import * as React from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { ArrowLeftIcon, ArrowRightIcon, CheckIcon } from "lucide-react"
 
+import { useGuardedRouter } from "@/components/shell/navigation-guard"
+
 import { SetBreadcrumbs } from "@/components/shell/breadcrumbs"
 import { CampaignStatusBadge } from "@/components/status-badge"
 import { Badge } from "@/components/ui/badge"
@@ -44,6 +46,8 @@ function stepDone(step: Step, c: EditableCampaign) {
 
 export function CampaignEditor({ brandId, campaignId }: { brandId: string; campaignId: string }) {
   const router = useRouter()
+  // Step changes unmount the editor: save (or confirm) first.
+  const guarded = useGuardedRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const raw = searchParams.get("step")
@@ -61,9 +65,9 @@ export function CampaignEditor({ brandId, campaignId }: { brandId: string; campa
     (next: string) => {
       const params = new URLSearchParams(searchParams.toString())
       params.set("step", next)
-      router.replace(`${pathname}?${params.toString()}`, { scroll: true })
+      guarded.replace(`${pathname}?${params.toString()}`, { scroll: true })
     },
-    [pathname, router, searchParams]
+    [guarded, pathname, searchParams]
   )
   const index = STEPS.findIndex((s) => s.value === step)
   const nextStep = STEPS[index + 1]?.value

@@ -6,6 +6,7 @@ import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { AppSidebar } from "./app-sidebar"
 import { BreadcrumbsProvider } from "./breadcrumbs"
 import { MeProvider, type CurrentUser } from "./me-context"
+import { NavigationGuardProvider } from "./navigation-guard"
 import { SiteHeader } from "./site-header"
 
 export function AppShell({
@@ -19,6 +20,7 @@ export function AppShell({
 }) {
   return (
     <MeProvider me={me}>
+      <NavigationGuardProvider>
       <BreadcrumbsProvider>
         <SidebarProvider defaultOpen={defaultOpen}>
           <AppSidebar />
@@ -32,6 +34,7 @@ export function AppShell({
           </SidebarInset>
         </SidebarProvider>
       </BreadcrumbsProvider>
+      </NavigationGuardProvider>
     </MeProvider>
   )
 }

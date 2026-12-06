@@ -1,7 +1,6 @@
 "use client"
 
 import * as React from "react"
-import { useRouter } from "next/navigation"
 import { useTheme } from "next-themes"
 import {
   BuildingIcon,
@@ -41,6 +40,7 @@ import type { SearchHitKind } from "@/gql/sdk"
 import { useSdkQuery } from "@/lib/graphql/hooks"
 import { brandHref, useBrandId } from "@/lib/routes"
 import { useAccess } from "./me-context"
+import { useGuardedRouter } from "./navigation-guard"
 
 const KIND_ICON: Record<SearchHitKind, LucideIcon> = {
   BRAND: BuildingIcon,
@@ -96,7 +96,7 @@ export function CommandPalette() {
   const [open, setOpen] = React.useState(false)
   const [query, setQuery] = React.useState("")
   const debounced = useDebounced(query.trim())
-  const router = useRouter()
+  const router = useGuardedRouter()
   const brandId = useBrandId()
   const access = useAccess()
   const { setTheme, resolvedTheme } = useTheme()
