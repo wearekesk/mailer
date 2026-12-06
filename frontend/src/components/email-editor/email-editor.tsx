@@ -407,14 +407,20 @@ export const EmailEditor = React.forwardRef<EmailEditorHandle, EmailEditorProps>
       instance = ed
       editorRef.current = ed
       blank = ed.getContent()
-      await ed.load(initial.documentId)
       patchPreviewChrome(container)
-    })()
+      await ed.load(initial.documentId)
+    })().catch((error: unknown) => {
+      // init()/load() failures would otherwise be unhandled and leave a blank editor.
+      if (!cancelled) latest.current.onError?.(error instanceof Error ? error : new Error(String(error)))
+    })
 
     return () => {
       cancelled = true
       instance?.unmount()
       editorRef.current = null
+      // A preview waiting on the "Preview as…" picker must not hang after unmount.
+      pickerResolve.current?.(undefined)
+      pickerResolve.current = null
     }
   }, [initial, compile, askForRecipient])
 
