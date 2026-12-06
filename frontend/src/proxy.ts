@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server"
 
 export const SESSION_COOKIE = "mailer_session"
+/** Request header carrying the requested path to Server Components. */
+export const PATH_HEADER = "x-mailer-path"
 
 /** Path prefixes served by the Rust backend. */
 const BACKEND_PREFIXES = [
@@ -69,7 +71,10 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(login)
   }
 
-  return NextResponse.next()
+  // Let the (app) layout send an expired session back here after login.
+  const headers = new Headers(request.headers)
+  headers.set(PATH_HEADER, `${pathname}${search}`)
+  return NextResponse.next({ request: { headers } })
 }
 
 export const config = {
