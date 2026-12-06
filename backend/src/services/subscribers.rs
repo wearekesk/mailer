@@ -554,14 +554,13 @@ fn status_label(s: SubscriptionStatus) -> &'static str {
 
 /// CSV of `rows` with the list's custom fields as extra columns.
 pub fn rows_to_csv(rows: &[subscribers::Model], fields: &[CustomField]) -> AppResult<Vec<u8>> {
-    let mut w = csv::Writer::from_writer(Vec::new());
+    let mut w = crate::utils::csv::SafeWriter::new();
     let mut header: Vec<String> = ["email", "name", "status", "country", "joined", "gdpr"]
         .into_iter()
         .map(String::from)
         .collect();
     header.extend(fields.iter().map(|f| f.name.clone()));
-    w.write_record(&header)
-        .map_err(|e| AppError::Internal(e.to_string()))?;
+    w.record(&header)?;
     for s in rows {
         let joined = s
             .join_date
@@ -570,31 +569,22 @@ pub fn rows_to_csv(rows: &[subscribers::Model], fields: &[CustomField]) -> AppRe
             .map(|d| d.format("%Y-%m-%d %H:%M:%S").to_string())
             .unwrap_or_default();
         let mut rec = vec![
-            csv_safe(s.email.as_deref().unwrap_or("")),
-            csv_safe(s.name.as_deref().unwrap_or("")),
+            s.email.clone().unwrap_or_default(),
+            s.name.clone().unwrap_or_default(),
             status_label(status_of(s)).to_string(),
-            csv_safe(s.country.as_deref().unwrap_or("")),
+            s.country.clone().unwrap_or_default(),
             joined,
             (s.gdpr.unwrap_or(0) == 1).to_string(),
         ];
         for (_, v) in custom_values(s, fields) {
-            rec.push(csv_safe(v.as_deref().unwrap_or("")));
+            rec.push(v.unwrap_or_default());
         }
-        w.write_record(&rec)
-            .map_err(|e| AppError::Internal(e.to_string()))?;
+        w.record(&rec)?;
     }
-    w.into_inner()
-        .map_err(|e| AppError::Internal(e.to_string()))
+    w.finish()
 }
 
-/// Neutralise spreadsheet formula injection (`=`, `+`, `-`, `@` prefixes).
-pub fn csv_safe(v: &str) -> String {
-    if v.starts_with(['=', '+', '-', '@', '\t', '\r']) {
-        format!("'{v}")
-    } else {
-        v.to_string()
-    }
-}
+pub use crate::utils::csv::csv_safe;
 
 /// Every subscriber of a list as CSV.
 pub async fn export_csv<C: ConnectionTrait>(
@@ -1011,15 +1001,12 @@ pub async fn skipped_csv<C: ConnectionTrait>(
 ) -> AppResult<Vec<u8>> {
     import_job(db, actor, job_id).await?;
     let job = import_progress::get(job_id).ok_or_else(|| AppError::not_found("import job"))?;
-    let mut w = csv::Writer::from_writer(Vec::new());
-    w.write_record(["email", "reason"])
-        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let mut w = crate::utils::csv::SafeWriter::new();
+    w.record(["email", "reason"])?;
     for r in job.skipped_rows() {
-        w.write_record([csv_safe(&r.email), r.reason])
-            .map_err(|e| AppError::Internal(e.to_string()))?;
+        w.record([r.email.as_str(), r.reason.as_ref()])?;
     }
-    w.into_inner()
-        .map_err(|e| AppError::Internal(e.to_string()))
+    w.finish()
 }
 
 // ═════════════════════════════════════════════════════════════════════════════

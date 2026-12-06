@@ -1059,9 +1059,8 @@ pub async fn csv<C: ConnectionTrait>(
 ) -> AppResult<Vec<u8>> {
     let r = report(db, actor, source).await?;
     let rates = r.rates();
-    let mut w = csv::Writer::from_writer(Vec::new());
-    let io = |e: csv::Error| AppError::Internal(e.to_string());
-    w.write_record(["metric", "value"]).map_err(io)?;
+    let mut w = crate::utils::csv::SafeWriter::new();
+    w.record(["metric", "value"])?;
     for (k, v) in [
         ("recipients", r.recipients),
         ("to_send", r.to_send),
@@ -1080,7 +1079,7 @@ pub async fn csv<C: ConnectionTrait>(
         ("complained", r.complained),
         ("score", r.score().value as i64),
     ] {
-        w.write_record([k, &v.to_string()]).map_err(io)?;
+        w.record([k, &v.to_string()])?;
     }
     for (k, v) in [
         ("delivery_rate", rates.delivery_rate),
@@ -1091,21 +1090,19 @@ pub async fn csv<C: ConnectionTrait>(
         ("complaint_rate", rates.complaint_rate),
         ("unsubscribe_rate", rates.unsubscribe_rate),
     ] {
-        w.write_record([k, &format!("{v:.4}")]).map_err(io)?;
+        w.record([k, &format!("{v:.4}")])?;
     }
-    w.write_record(["", ""]).map_err(io)?;
-    w.write_record(["link", "clicks"]).map_err(io)?;
+    w.record(["", ""])?;
+    w.record(["link", "clicks"])?;
     for l in &r.links {
-        w.write_record([l.url.as_str(), &l.clicks.to_string()])
-            .map_err(io)?;
+        w.record([l.url.as_str(), &l.clicks.to_string()])?;
     }
-    w.write_record(["", ""]).map_err(io)?;
-    w.write_record(["country", "opens"]).map_err(io)?;
+    w.record(["", ""])?;
+    w.record(["country", "opens"])?;
     for (c, n) in &r.countries {
-        w.write_record([c.as_str(), &n.to_string()]).map_err(io)?;
+        w.record([c.as_str(), &n.to_string()])?;
     }
-    w.into_inner()
-        .map_err(|e| AppError::Internal(e.to_string()))
+    w.finish()
 }
 
 #[cfg(test)]

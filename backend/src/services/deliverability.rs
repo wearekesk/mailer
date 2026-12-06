@@ -147,15 +147,12 @@ pub fn parse_csv(
 }
 
 fn csv_bytes(header: [&str; 3], rows: impl Iterator<Item = [String; 3]>) -> AppResult<Vec<u8>> {
-    let mut w = csv::Writer::from_writer(Vec::new());
-    w.write_record(header)
-        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let mut w = crate::utils::csv::SafeWriter::new();
+    w.record(header)?;
     for r in rows {
-        w.write_record(&r)
-            .map_err(|e| AppError::Internal(e.to_string()))?;
+        w.record(&r)?;
     }
-    w.into_inner()
-        .map_err(|e| AppError::Internal(e.to_string()))
+    w.finish()
 }
 
 fn date(ts: Option<i64>) -> String {

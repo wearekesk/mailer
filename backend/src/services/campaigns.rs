@@ -1680,9 +1680,8 @@ pub async fn export_brand_csv<C: ConnectionTrait>(
         .order_by_desc(Col::Id)
         .all(db)
         .await?;
-    let mut w = csv::Writer::from_writer(Vec::new());
-    let io = |e: csv::Error| AppError::Internal(e.to_string());
-    w.write_record([
+    let mut w = crate::utils::csv::SafeWriter::new();
+    w.record([
         "title",
         "subject",
         "status",
@@ -1690,11 +1689,10 @@ pub async fn export_brand_csv<C: ConnectionTrait>(
         "recipients",
         "unique_opens",
         "unique_clicks",
-    ])
-    .map_err(io)?;
+    ])?;
     for c in rows {
         let s = crate::services::reports::quick_stats(db, &c).await?;
-        w.write_record([
+        w.record([
             c.title.clone().unwrap_or_default(),
             c.subject.clone().unwrap_or_default(),
             format!("{:?}", status_of(&c)).to_uppercase(),
@@ -1702,11 +1700,9 @@ pub async fn export_brand_csv<C: ConnectionTrait>(
             c.recipients.unwrap_or(0).to_string(),
             s.unique_opens.to_string(),
             s.unique_clicks.to_string(),
-        ])
-        .map_err(io)?;
+        ])?;
     }
-    w.into_inner()
-        .map_err(|e| AppError::Internal(e.to_string()))
+    w.finish()
 }
 
 #[cfg(test)]
