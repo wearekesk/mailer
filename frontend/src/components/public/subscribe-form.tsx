@@ -1,5 +1,6 @@
 "use client"
 
+import { safeRedirectUrl } from "./safe-redirect"
 import { CaptchaWidget, type CaptchaHandle } from "./captcha-widget"
 import * as React from "react"
 import { Controller, useForm } from "react-hook-form"
@@ -160,8 +161,9 @@ export function SubscribeForm({
           })),
         },
       })
-      if (subscribe.redirectUrl) {
-        window.location.assign(subscribe.redirectUrl)
+      const redirect = safeRedirectUrl(subscribe.redirectUrl)
+      if (redirect) {
+        window.location.assign(redirect)
         return
       }
       setOutcome(subscribe.outcome)

@@ -1,5 +1,6 @@
 "use client"
 
+import { safeRedirectUrl } from "./safe-redirect"
 import * as React from "react"
 import { CircleCheckIcon, RotateCcwIcon } from "lucide-react"
 
@@ -27,8 +28,9 @@ export function ConfirmSubscription({ listToken, subscriberToken }: { listToken:
     setError(null)
     try {
       const { confirmSubscription } = await sdk().PublicConfirmSubscription({ listToken, subscriberToken })
-      if (confirmSubscription.ok && confirmSubscription.redirectUrl) {
-        window.location.assign(confirmSubscription.redirectUrl)
+      const redirect = safeRedirectUrl(confirmSubscription.redirectUrl)
+      if (confirmSubscription.ok && redirect) {
+        window.location.assign(redirect)
         return
       }
       setResult(confirmSubscription)

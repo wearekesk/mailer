@@ -1,5 +1,6 @@
 "use client"
 
+import { safeRedirectUrl } from "./safe-redirect"
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -25,8 +26,9 @@ export function UnsubscribeConfirm({
     setError(null)
     try {
       const { unsubscribe } = await sdk().PublicUnsubscribe({ listToken, subscriberToken })
-      if (unsubscribe.redirectUrl) {
-        window.location.assign(unsubscribe.redirectUrl)
+      const redirect = safeRedirectUrl(unsubscribe.redirectUrl)
+      if (redirect) {
+        window.location.assign(redirect)
         return
       }
       router.replace(
