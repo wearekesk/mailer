@@ -156,11 +156,14 @@ daily into `GEOIP_DIR` (default `./data`, `/app/data` in Docker):
 Bot and Apple Mail Privacy Protection traffic is never geolocated.
 `IP_STORAGE` controls how much of each client IP is stored (subscribers,
 sessions): `truncate` (default; IPv4 /24, IPv6 /48), `full` or `none`.
-`X-Forwarded-For` is trusted only from `TRUSTED_PROXIES` (default: loopback
-only). List only proxies that **append** the real client address (a load
-balancer or the Gateway's pod CIDR in Kubernetes), never the Next.js frontend:
-it forwards a client-supplied `X-Forwarded-For` unchanged. In docker-compose,
-Next.js is the edge, so the backend uses the peer address. Login attempts are
+`X-Forwarded-For` is trusted only from `TRUSTED_PROXIES` (backend default:
+loopback only). List only proxies that **append** the real client address,
+never the Next.js frontend: it forwards a client-supplied `X-Forwarded-For`
+unchanged. In docker-compose, Next.js is the edge, so the backend uses the peer
+address. The Helm chart trusts loopback and private ranges by default (its
+ClusterIP Service is only reached through the Gateway, which appends the client
+IP); narrow `config.trustedProxies` to the Gateway's pod CIDR if you ever expose
+the Service directly. Login attempts are
 also limited per account (email) and 2FA attempts per user, regardless of IP.
 
 ---

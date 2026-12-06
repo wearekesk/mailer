@@ -42,15 +42,17 @@ config:
     maxmindAccountId: ""
   # What to store of client IPs: full | truncate (IPv4 /24, IPv6 /48) | none.
   ipStorage: "truncate"
-  # Peers whose X-Forwarded-For is trusted (comma-separated CIDRs).
-  # Default: loopback only. Next.js reaches the backend over 127.0.0.1 in
-  # the same Pod and forwards the header the Gateway built. Paths in
-  # httpRoute.backendPathPrefixes (/graphql, tracking /t /o, webhooks…) go
-  # straight from the Gateway to the backend: add the Gateway data plane's
-  # pod CIDR here (e.g. "127.0.0.0/8,::1/128,10.42.0.0/16") so those
-  # requests see the real client IP. Only list proxies that APPEND the
-  # client address to X-Forwarded-For; anything else lets clients spoof it.
-  trustedProxies: "127.0.0.0/8,::1/128"
+  # Peers whose X-Forwarded-For is trusted (comma-separated CIDRs). Only
+  # proxies that APPEND the client address may be listed. The chart's
+  # Service is ClusterIP and only reached through the Gateway (which appends
+  # the client IP; backend paths go straight from it to the backend) and
+  # through Next.js over 127.0.0.1 in the same Pod, so loopback + private
+  # ranges (RFC 1918, CGNAT, ULA) are trusted by default.
+  # If the Service is ever exposed directly (NodePort, LoadBalancer, a public
+  # port-forward), narrow this to the Gateway data plane's pod CIDR, e.g.
+  # "127.0.0.0/8,::1/128,10.42.0.0/16"; otherwise clients can spoof their IP.
+  # (The backend binary itself defaults to loopback only.)
+  trustedProxies: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7"
   # Extra SNS topic ARNs accepted by /webhooks/sns/* (comma-separated), for
   # bounce/complaint topics set up by hand. Topics created by a brand's
   # "Set up SES events" are allowed automatically.
