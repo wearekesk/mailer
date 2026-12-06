@@ -112,6 +112,28 @@ docker compose up -d
 
 ---
 
+## IP Geolocation & Privacy
+
+Opens, clicks and sign-ups are geolocated (country, region, city) from the
+client IP with a MaxMind-format database that Mailer downloads and refreshes
+daily into `GEOIP_DIR` (default `./data`, `/app/data` in Docker):
+
+- **Default:** [DB-IP IP to City Lite](https://db-ip.com/db/download/ip-to-city-lite),
+  no account needed. It is licensed under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), which requires
+  attribution: reports show "IP geolocation by DB-IP (https://db-ip.com)".
+- **MaxMind GeoLite2-City:** set `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY`.
+- `GEOIP_AUTO_UPDATE=false` disables downloads; `GEOIP_DB` points at a fixed
+  `.mmdb` (City or Country edition).
+
+Bot and Apple Mail Privacy Protection traffic is never geolocated.
+`IP_STORAGE` controls what is stored of client IPs (subscribers, sessions):
+`truncate` (default; IPv4 /24, IPv6 /48), `full` or `none`.
+`X-Forwarded-For` is trusted only from `TRUSTED_PROXIES` (default loopback
+and private ranges).
+
+---
+
 ## Model Context Protocol (MCP) Integration
 
 Mailer implements the Model Context Protocol to allow AI coding assistants and automation workflows (e.g. Claude Desktop, Cursor, Gemini CLI) to manage email operations programmatically.

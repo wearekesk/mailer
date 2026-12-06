@@ -58,8 +58,30 @@ spec:
               value: {{ .Values.config.rustLog | quote }}
             - name: UPLOADS_DIR
               value: /app/uploads
+            - name: GEOIP_DIR
+              value: /app/data
+            {{- with .Values.config.geoip.db }}
             - name: GEOIP_DB
-              value: /app/data/GeoLite2-Country.mmdb
+              value: {{ . | quote }}
+            {{- end }}
+            - name: GEOIP_AUTO_UPDATE
+              value: {{ .Values.config.geoip.autoUpdate | quote }}
+            {{- with .Values.config.geoip.maxmindAccountId }}
+            - name: MAXMIND_ACCOUNT_ID
+              value: {{ . | quote }}
+            {{- end }}
+            - name: MAXMIND_LICENSE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "mailer.secretName" . }}
+                  key: MAXMIND_LICENSE_KEY
+                  optional: true
+            - name: IP_STORAGE
+              value: {{ .Values.config.ipStorage | quote }}
+            {{- with .Values.config.trustedProxies }}
+            - name: TRUSTED_PROXIES
+              value: {{ . | quote }}
+            {{- end }}
             {{- range $k := list "DATABASE_URL" "SECRET_KEY" "MAILER_ADMIN_EMAIL" "MAILER_ADMIN_PASSWORD" }}
             - name: {{ $k }}
               valueFrom:

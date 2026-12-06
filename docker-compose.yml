@@ -35,6 +35,14 @@ services:
       MAILER_ADMIN_EMAIL: "admin@mailer.local"
       MAILER_ADMIN_PASSWORD: "ChangeMe!2026"
       UPLOADS_DIR: "/app/uploads"
+      # GeoIP: DB-IP City Lite downloaded daily into the data volume
+      # (set MAXMIND_ACCOUNT_ID/MAXMIND_LICENSE_KEY for GeoLite2-City).
+      GEOIP_DIR: "/app/data"
+      GEOIP_AUTO_UPDATE: "true"
+      # full | truncate (IPv4 /24, IPv6 /48) | none
+      IP_STORAGE: "truncate"
+      # X-Forwarded-For is trusted from these peers (the frontend container).
+      TRUSTED_PROXIES: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
       # Demo brands created on first start send to the Mailpit service.
       SEED_SMTP_HOST: "mailpit"
       RUST_LOG: "info,sqlx=warn,sea_orm=warn"

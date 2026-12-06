@@ -30,12 +30,12 @@ COPY --from=builder /build/target/release/mailer /usr/local/bin/mailer
 
 ENV BIND_ADDR=0.0.0.0:8080 \
     UPLOADS_DIR=/app/uploads \
-    GEOIP_DB=/app/data/GeoLite2-Country.mmdb \
+    GEOIP_DIR=/app/data \
     RUST_LOG=info,sqlx=warn,sea_orm=warn
 
 USER 10001:10001
 EXPOSE 8080
-# Brand logos, media and attachments; optional GeoLite2 database.
+# Brand logos, media and attachments; the auto-updated GeoIP database.
 VOLUME ["/app/uploads", "/app/data"]
 
 HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=5 \

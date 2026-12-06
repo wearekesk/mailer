@@ -29,6 +29,22 @@ config:
   rustLog: "info,sqlx=warn,sea_orm=warn"
   # "dev" enables GraphiQL on GET /graphql.
   appEnv: "production"
+  # IP geolocation of subscribers, opens and clicks. The database is
+  # downloaded daily into /app/data: enable persistence.data so it survives
+  # restarts (otherwise it is re-downloaded on every start).
+  geoip:
+    autoUpdate: true
+    # Optional fixed .mmdb path (City or Country edition); overrides the
+    # managed /app/data/geoip.mmdb.
+    db: ""
+    # MaxMind GeoLite2-City instead of DB-IP Lite (license key goes in
+    # secrets.maxmindLicenseKey).
+    maxmindAccountId: ""
+  # What to store of client IPs: full | truncate (IPv4 /24, IPv6 /48) | none.
+  ipStorage: "truncate"
+  # Peers whose X-Forwarded-For is trusted (comma-separated CIDRs). Empty =
+  # loopback + private ranges (the frontend container and the gateway).
+  trustedProxies: ""
 
 # Secrets: either let the chart create them or reference an existing Secret
 # with keys DATABASE_URL, SECRET_KEY, MAILER_ADMIN_EMAIL, MAILER_ADMIN_PASSWORD
@@ -40,6 +56,7 @@ secrets:
   adminEmail: "admin@mailer.local"
   adminPassword: ""
   webhookSecret: ""
+  maxmindLicenseKey: ""
 
 # ── Containers ───────────────────────────────────────────────────────────────
 backend:
@@ -63,9 +80,9 @@ persistence:
     storageClass: ""
     accessModes: [ReadWriteOnce]
     size: 5Gi
-  # Optional GeoLite2-Country.mmdb at /app/data for country-by-IP.
+  # GeoIP database (auto-updated). Enable so updates persist.
   data:
-    enabled: false
+    enabled: true
     existingClaim: ""
     storageClass: ""
     accessModes: [ReadWriteOnce]
