@@ -4,21 +4,20 @@
 //!
 //! Sources:
 //! - **Opens / clicks** come from `tracking_events` (timestamped and
-//!   classified), counting human traffic only by default: events flagged
-//!   `is_bot` or `is_mpp` (see `services::user_agent`) are reported as
-//!   `machine_opens` / `machine_clicks`. Emails sent before event tracking
-//!   existed fall back to the legacy CSVs (`campaigns.opens`,
-//!   `links.clicks`), which never contain machine traffic.
+//!   classified), counting human traffic only: events flagged `is_bot` or
+//!   `is_mpp` (see `services::user_agent`) are reported as
+//!   `machine_opens` / `machine_clicks`.
+//! - **Countries / regions / cities / devices / clients** count unique
+//!   subscribers with a human open or click, by the event's attributes.
 //! - **Delivered / bounced / complained** are attributed from the
 //!   `deliveries` rows (`services::deliveries`). Without any provider events
 //!   (SMTP without SES event publishing) they fall back to the subscriber
 //!   flags under Sendy's convention (`last_campaign` / `last_ares` points at
 //!   the email that caused the change).
-//! - **Countries** come from the opens CSV (`sid:country`).
 //!
 //! Every query is a grouped aggregate; nothing loops over recipients.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use sea_orm::sea_query::{Alias, Expr, ExprTrait};
 use sea_orm::{
@@ -88,8 +87,14 @@ pub struct ReportSummary {
     pub delivery: DeliveryCounts,
     /// Sorted by clicks, descending.
     pub links: Vec<LinkClicks>,
-    /// `(ISO country or "??", opens)`, sorted descending.
+    /// `(ISO country or "??", unique human openers/clickers)`, descending.
     pub countries: Vec<(String, i64)>,
+    /// `(region name, unique human openers/clickers)`, descending; known
+    /// regions only.
+    pub regions: Vec<(String, i64)>,
+    /// `(city name, unique human openers/clickers)`, descending; known
+    /// cities only.
+    pub cities: Vec<(String, i64)>,
     /// Unique human openers/clickers per device kind, descending.
     pub devices: Vec<(DeviceKind, i64)>,
     /// Unique human openers/clickers per client, descending.
@@ -339,58 +344,26 @@ pub async fn authorize<C: ConnectionTrait>(
 
 // ── Pure helpers ────────────────────────────────────────────────────────────
 
-/// `(unique opens, total opens, countries)` from an opens CSV.
-pub fn summarize_opens(raw: &str) -> (i64, i64, Vec<(String, i64)>) {
-    let mut unique: HashSet<i32> = HashSet::new();
-    let mut total = 0i64;
-    let mut by_country: HashMap<String, i64> = HashMap::new();
-    for entry in raw.split(',').filter(|e| !e.is_empty()) {
-        let mut parts = entry.splitn(2, ':');
-        let Some(sid) = parts.next().and_then(|s| s.trim().parse::<i32>().ok()) else {
-            continue;
-        };
-        let country = parts
-            .next()
-            .map(|c| c.trim().to_ascii_uppercase())
-            .filter(|c| c.len() == 2)
-            .unwrap_or_else(|| "??".to_string());
-        unique.insert(sid);
-        total += 1;
-        *by_country.entry(country).or_insert(0) += 1;
-    }
-    let mut countries: Vec<(String, i64)> = by_country.into_iter().collect();
-    countries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    (unique.len() as i64, total, countries)
-}
+/// Link row: `(id, url)`.
+pub type LinkRow = (i32, Option<String>);
 
-/// Legacy link row: `(id, url, clicks CSV)`.
-pub type LinkRow = (i32, Option<String>, Option<String>);
-
-/// `(per-link stats sorted desc, unique clickers, total clicks)` from the
-/// legacy CSVs (links without clicks included, with zero counts).
-pub fn summarize_clicks(rows: &[LinkRow]) -> (Vec<LinkClicks>, i64, i64) {
-    let mut all: HashSet<i32> = HashSet::new();
-    let mut total = 0i64;
-    let mut out = Vec::new();
-    for (id, url, csv) in rows {
-        let ids: Vec<i32> = csv
-            .as_deref()
-            .unwrap_or("")
-            .split(',')
-            .filter_map(|s| s.trim().parse::<i32>().ok())
-            .collect();
-        let unique: HashSet<i32> = ids.iter().copied().collect();
-        all.extend(&unique);
-        total += ids.len() as i64;
-        out.push(LinkClicks {
-            link_id: *id,
-            url: url.clone().unwrap_or_default(),
-            clicks: ids.len() as i64,
-            unique_clicks: unique.len() as i64,
-        });
-    }
-    sort_links(&mut out);
-    (out, all.len() as i64, total)
+/// Every link of the email with its human `(clicks, unique clickers)`,
+/// most clicked first (links without clicks included).
+pub fn build_links(rows: &[LinkRow], per_link: &HashMap<i32, (i64, i64)>) -> Vec<LinkClicks> {
+    let mut links: Vec<LinkClicks> = rows
+        .iter()
+        .map(|(id, url)| {
+            let (n, u) = per_link.get(id).copied().unwrap_or((0, 0));
+            LinkClicks {
+                link_id: *id,
+                url: url.clone().unwrap_or_default(),
+                clicks: n,
+                unique_clicks: u,
+            }
+        })
+        .collect();
+    sort_links(&mut links);
+    links
 }
 
 fn sort_links(links: &mut [LinkClicks]) {
@@ -520,7 +493,6 @@ async fn link_rows<C: ConnectionTrait>(db: &C, source: ReportSource) -> AppResul
         .select_only()
         .column(links::Column::Id)
         .column(links::Column::Link)
-        .column(links::Column::Clicks)
         .filter(link_filter(source))
         .order_by_asc(links::Column::Id)
         .into_tuple()
@@ -589,7 +561,8 @@ async fn link_click_groups<C: ConnectionTrait>(
         .collect())
 }
 
-/// Unique human openers/clickers per value of `col` (device or client).
+/// Unique human openers/clickers per value of `col` (device, client,
+/// country, region, city).
 async fn breakdown<C: ConnectionTrait>(
     db: &C,
     source: ReportSource,
@@ -662,11 +635,30 @@ impl NameColumns for seg::Column {
     }
 }
 
-/// Header facts, recipients, to-send and the opens CSV of a source.
+/// Known values of a geo breakdown (`None` collapses into `??` for
+/// countries and is dropped for regions/cities).
+fn named(rows: Vec<(Option<String>, i64)>, unknown: Option<&str>) -> Vec<(String, i64)> {
+    let mut m: BTreeMap<String, i64> = BTreeMap::new();
+    for (v, n) in rows {
+        let key = match v.filter(|s| !s.is_empty()) {
+            Some(s) => s,
+            None => match unknown {
+                Some(u) => u.to_string(),
+                None => continue,
+            },
+        };
+        *m.entry(key).or_insert(0) += n;
+    }
+    let mut v: Vec<(String, i64)> = m.into_iter().collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    v
+}
+
+/// Header facts, recipients and to-send of a source.
 async fn header<C: ConnectionTrait>(
     db: &C,
     source: ReportSource,
-) -> AppResult<(ReportHeader, i64, i64, String)> {
+) -> AppResult<(ReportHeader, i64, i64)> {
     match source {
         ReportSource::Campaign(id) => {
             let c = campaigns::Entity::find_by_id(id)
@@ -687,7 +679,6 @@ async fn header<C: ConnectionTrait>(
                 h,
                 c.recipients.unwrap_or(0) as i64,
                 c.to_send.unwrap_or(0) as i64,
-                c.opens.unwrap_or_default(),
             ))
         }
         ReportSource::AresEmail(id) => {
@@ -714,7 +705,7 @@ async fn header<C: ConnectionTrait>(
                 segments: names::<seg::Entity, _>(db, &segs).await?,
             };
             let r = e.recipients.unwrap_or(0) as i64;
-            Ok((h, r, r, e.opens.unwrap_or_default()))
+            Ok((h, r, r))
         }
     }
 }
@@ -724,40 +715,13 @@ pub(crate) async fn summarize<C: ConnectionTrait>(
     db: &C,
     source: ReportSource,
 ) -> AppResult<ReportSummary> {
-    let (header, recipients, to_send, opens_csv) = header(db, source).await?;
-    let (csv_unique_opens, csv_total_opens, countries) = summarize_opens(&opens_csv);
-    let link_rows = link_rows(db, source).await?;
-
+    let (header, recipients, to_send) = header(db, source).await?;
     let groups = event_groups(db, source).await?;
     let (opens, clicks) = fold_event_groups(&groups);
-    let (unique_opens, total_opens, unique_clickers, total_clicks, link_stats) =
-        if groups.is_empty() {
-            // Sent before event tracking: legacy CSVs.
-            let (links, uc, tc) = summarize_clicks(&link_rows);
-            (csv_unique_opens, csv_total_opens, uc, tc, links)
-        } else {
-            let per_link = link_click_groups(db, source).await?;
-            let mut links: Vec<LinkClicks> = link_rows
-                .iter()
-                .map(|(id, url, _)| {
-                    let (n, u) = per_link.get(id).copied().unwrap_or((0, 0));
-                    LinkClicks {
-                        link_id: *id,
-                        url: url.clone().unwrap_or_default(),
-                        clicks: n,
-                        unique_clicks: u,
-                    }
-                })
-                .collect();
-            sort_links(&mut links);
-            (
-                opens.human_unique,
-                opens.human_total,
-                clicks.human_unique,
-                clicks.human_total,
-                links,
-            )
-        };
+    let links = build_links(
+        &link_rows(db, source).await?,
+        &link_click_groups(db, source).await?,
+    );
 
     let delivery = deliveries::counts(db, source).await?;
     let (bounced_hard, bounced_soft, complained) = if delivery.has_events() {
@@ -774,8 +738,12 @@ pub(crate) async fn summarize<C: ConnectionTrait>(
         )
     };
 
-    let devices = device_counts(breakdown(db, source, tracking_events::Column::Device).await?);
-    let clients = breakdown(db, source, tracking_events::Column::Client)
+    use tracking_events::Column as T;
+    let devices = device_counts(breakdown(db, source, T::Device).await?);
+    let countries = named(breakdown(db, source, T::Country).await?, Some("??"));
+    let regions = named(breakdown(db, source, T::Region).await?, None);
+    let cities = named(breakdown(db, source, T::City).await?, None);
+    let clients = breakdown(db, source, T::Client)
         .await?
         .into_iter()
         .map(|(c, n)| (c.unwrap_or_else(|| "Unknown".into()), n))
@@ -785,10 +753,10 @@ pub(crate) async fn summarize<C: ConnectionTrait>(
         header,
         recipients,
         to_send,
-        unique_opens,
-        total_opens,
-        unique_clickers,
-        total_clicks,
+        unique_opens: opens.human_unique,
+        total_opens: opens.human_total,
+        unique_clickers: clicks.human_unique,
+        total_clicks: clicks.human_total,
         machine_opens: opens.machine_total,
         machine_clicks: clicks.machine_total,
         unsubscribed: count_kind(db, source, RecipientKind::Unsubscribed).await?,
@@ -796,8 +764,10 @@ pub(crate) async fn summarize<C: ConnectionTrait>(
         bounced_soft,
         complained,
         delivery,
-        links: link_stats,
+        links,
         countries,
+        regions,
+        cities,
         devices,
         clients,
     })
@@ -1015,8 +985,7 @@ pub(crate) async fn quick_stats<C: ConnectionTrait>(
     c: &campaigns::Model,
 ) -> AppResult<QuickStats> {
     let source = ReportSource::Campaign(c.id);
-    let (unique_opens, _, _) = summarize_opens(c.opens.as_deref().unwrap_or(""));
-    let (_, unique_clicks, _) = summarize_clicks(&link_rows(db, source).await?);
+    let (opens, clicks) = fold_event_groups(&event_groups(db, source).await?);
     let delivery = deliveries::counts(db, source).await?;
     let (bounced, complained) = if delivery.has_events() {
         (delivery.bounced(), delivery.complained)
@@ -1027,12 +996,46 @@ pub(crate) async fn quick_stats<C: ConnectionTrait>(
         )
     };
     Ok(QuickStats {
-        unique_opens,
-        unique_clicks,
+        unique_opens: opens.human_unique,
+        unique_clicks: clicks.human_unique,
         unsubscribed: count_kind(db, source, RecipientKind::Unsubscribed).await?,
         bounced,
         complained,
     })
+}
+
+/// Unique human `(openers, clickers)` per campaign, one grouped query.
+pub(crate) async fn unique_engagers<C: ConnectionTrait>(
+    db: &C,
+    campaign_ids: &[i32],
+) -> AppResult<HashMap<i32, (i64, i64)>> {
+    use tracking_events::Column as T;
+    if campaign_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(Option<i32>, i16, i64)> = tracking_events::Entity::find()
+        .select_only()
+        .column(T::CampaignId)
+        .column(T::Kind)
+        .column_as(Expr::col(T::SubscriberId).count_distinct(), "u")
+        .filter(T::CampaignId.is_in(campaign_ids.iter().copied()))
+        .filter(human())
+        .group_by(T::CampaignId)
+        .group_by(T::Kind)
+        .into_tuple()
+        .all(db)
+        .await?;
+    let mut out: HashMap<i32, (i64, i64)> = HashMap::new();
+    for (cid, kind, n) in rows {
+        let Some(cid) = cid else { continue };
+        let e = out.entry(cid).or_insert((0, 0));
+        if kind == tracking_events::KIND_OPEN {
+            e.0 += n;
+        } else if kind == tracking_events::KIND_CLICK {
+            e.1 += n;
+        }
+    }
+    Ok(out)
 }
 
 /// Authorized campaign stats (GraphQL `Campaign.stats`).
@@ -1107,26 +1110,17 @@ pub async fn csv<C: ConnectionTrait>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
-    fn opens_summary() {
-        let (u, t, c) = summarize_opens("1:us,2:GB,1:US,3:,x:US,4:XYZ");
-        assert_eq!((u, t), (4, 5));
-        assert!(c.contains(&("US".to_string(), 2)));
-        assert_eq!(c.last(), Some(&("GB".to_string(), 1)));
-        assert!(c.contains(&("??".to_string(), 2)));
-        assert_eq!(summarize_opens(""), (0, 0, vec![]));
-    }
-
-    #[test]
-    fn clicks_summary() {
+    fn links_include_unclicked() {
         let rows = vec![
-            (1, Some("https://a".into()), Some("1,2,1".into())),
-            (2, Some("https://b".into()), Some("".into())),
-            (3, Some("https://c".into()), Some("3".into())),
+            (1, Some("https://a".into())),
+            (2, Some("https://b".into())),
+            (3, Some("https://c".into())),
         ];
-        let (links, unique, total) = summarize_clicks(&rows);
-        assert_eq!((unique, total), (3, 4));
+        let per = HashMap::from([(1, (3, 2)), (3, (1, 1))]);
+        let links = build_links(&rows, &per);
         assert_eq!(links.len(), 3);
         assert_eq!(
             links[0],
@@ -1137,6 +1131,86 @@ mod tests {
                 unique_clicks: 2
             }
         );
+        assert_eq!(links[2].clicks, 0);
+    }
+
+    #[test]
+    fn geo_breakdowns() {
+        let rows = vec![
+            (Some("US".into()), 4),
+            (None, 2),
+            (Some("".into()), 1),
+            (Some("GB".into()), 4),
+        ];
+        assert_eq!(
+            named(rows.clone(), Some("??")),
+            vec![("GB".into(), 4), ("US".into(), 4), ("??".into(), 3)]
+        );
+        assert_eq!(named(rows, None), vec![("GB".into(), 4), ("US".into(), 4)]);
+    }
+
+    /// The pre-migration report parsed the strings directly; the backfill
+    /// turns each entry into one human event. Unique/total numbers and
+    /// countries derived from the events must match the old parse.
+    #[test]
+    fn backfilled_numbers_match_legacy_parse() {
+        use crate::services::legacy_csv::{parse_clicks, parse_opens};
+        let opens = "1:us,2:GB,1:US,3:,x:US,4:XYZ";
+        let clicks = [(10, "1,2,1"), (11, ""), (12, "3")];
+
+        // Old algorithm (as it was in this module).
+        let old_unique: HashSet<i32> = [1, 2, 3, 4].into();
+        let (old_unique_opens, old_total_opens) = (old_unique.len() as i64, 5i64);
+        let (old_unique_clickers, old_total_clicks) = (3i64, 4i64);
+
+        // Events as backfilled: (kind, subscriber, link, country).
+        let mut events: Vec<(i16, i32, Option<i32>, Option<String>)> = parse_opens(opens)
+            .into_iter()
+            .map(|(sid, c)| (tracking_events::KIND_OPEN, sid, None, c))
+            .collect();
+        for (link, raw) in clicks {
+            events.extend(
+                parse_clicks(raw)
+                    .into_iter()
+                    .map(|sid| (tracking_events::KIND_CLICK, sid, Some(link), None)),
+            );
+        }
+        let group = |kind: i16| {
+            let of: Vec<_> = events.iter().filter(|e| e.0 == kind).collect();
+            let uniq: HashSet<i32> = of.iter().map(|e| e.1).collect();
+            (kind, false, false, of.len() as i64, uniq.len() as i64)
+        };
+        let (o, c) = fold_event_groups(&[
+            group(tracking_events::KIND_OPEN),
+            group(tracking_events::KIND_CLICK),
+        ]);
+        assert_eq!(
+            (o.human_unique, o.human_total),
+            (old_unique_opens, old_total_opens)
+        );
+        assert_eq!(
+            (c.human_unique, c.human_total),
+            (old_unique_clickers, old_total_clicks)
+        );
+        // Per link, as `link_click_groups` aggregates.
+        let mut per: HashMap<i32, (i64, i64)> = HashMap::new();
+        for link in [10, 12] {
+            let of: Vec<_> = events.iter().filter(|e| e.2 == Some(link)).collect();
+            let uniq: HashSet<i32> = of.iter().map(|e| e.1).collect();
+            per.insert(link, (of.len() as i64, uniq.len() as i64));
+        }
+        let links = build_links(&[(10, None), (11, None), (12, None)], &per);
+        assert_eq!(
+            (links[0].link_id, links[0].clicks, links[0].unique_clicks),
+            (10, 3, 2)
+        );
+        // Countries: the US subscriber (1) and GB (2) keep their country.
+        let us: HashSet<i32> = events
+            .iter()
+            .filter(|e| e.3.as_deref() == Some("US"))
+            .map(|e| e.1)
+            .collect();
+        assert_eq!(us, [1].into());
     }
 
     #[test]

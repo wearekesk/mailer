@@ -24,6 +24,11 @@ pub struct Model {
     pub is_bot: bool,
     /// Apple Mail Privacy Protection proxy fetch.
     pub is_mpp: bool,
+    /// ISO 3166-1 alpha-2 of the client IP (human events only).
+    pub country: Option<String>,
+    /// Subdivision (state / region) name.
+    pub region: Option<String>,
+    pub city: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

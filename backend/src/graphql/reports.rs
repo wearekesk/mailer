@@ -23,7 +23,25 @@ pub struct LinkClicks {
 pub struct CountryCount {
     /// ISO 3166-1 alpha-2, or `??` when unknown.
     pub country: String,
+    /// Unique subscribers (human opens/clicks for reports).
     pub count: i32,
+}
+
+/// A region or city with its unique human openers/clickers.
+#[derive(SimpleObject)]
+pub struct LocationCount {
+    pub name: String,
+    pub count: i32,
+}
+
+fn locations(rows: &[(String, i64)], first: Option<i32>, default: i32) -> Vec<LocationCount> {
+    rows.iter()
+        .take(first.unwrap_or(default).clamp(0, 500) as usize)
+        .map(|(name, n)| LocationCount {
+            name: name.clone(),
+            count: clamp(*n),
+        })
+        .collect()
 }
 
 #[derive(SimpleObject)]
@@ -142,6 +160,8 @@ impl CampaignReport {
             .collect()
     }
 
+    /// Countries of subscribers with a human open or click (from the client
+    /// IP at the time of the event).
     async fn top_countries(
         &self,
         #[graphql(default = 10)] first: Option<i32>,
@@ -155,6 +175,22 @@ impl CampaignReport {
                 count: clamp(*n),
             })
             .collect()
+    }
+
+    /// Regions (state/province) of human openers/clickers.
+    async fn top_regions(&self, #[graphql(default = 10)] first: Option<i32>) -> Vec<LocationCount> {
+        locations(&self.summary.regions, first, 10)
+    }
+
+    /// Cities of human openers/clickers.
+    async fn top_cities(&self, #[graphql(default = 10)] first: Option<i32>) -> Vec<LocationCount> {
+        locations(&self.summary.cities, first, 10)
+    }
+
+    /// Attribution to show with location data (required by the DB-IP Lite
+    /// license); null when no GeoIP database is loaded.
+    async fn geo_attribution(&self) -> Option<&'static str> {
+        crate::services::geo::attribution()
     }
 
     async fn timeline(

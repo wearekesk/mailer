@@ -1,6 +1,9 @@
-//! Timestamped open/click events. The legacy CSV columns
-//! (`campaigns.opens`, `links.clicks`) carry no time information, so the
-//! report timeline is built from this table.
+//! Timestamped open/click events: the single source of open/click data
+//! (the legacy Sendy CSV columns are backfilled into it and dropped by
+//! `m20261208_000060_retire_legacy_csv`). Each event carries the
+//! User-Agent classification (`device`, `client`), the machine-traffic
+//! flags (`is_bot`, `is_mpp`) and the geolocation of the client IP
+//! (`country`, `region`, `city`; never for machine traffic).
 //!
 //! `ares_email_sends` records which subscriber received which autoresponder
 //! email (the legacy `subscribers.last_ares` high-water mark breaks when a
@@ -21,6 +24,13 @@ enum TrackingEvents {
     LinkId,
     Kind,
     CreatedAt,
+    Device,
+    Client,
+    IsBot,
+    IsMpp,
+    Country,
+    Region,
+    City,
 }
 
 #[derive(DeriveIden)]
@@ -65,6 +75,29 @@ impl MigrationTrait for Migration {
                             .big_integer()
                             .not_null(),
                     )
+                    // desktop | mobile | tablet | unknown
+                    .col(ColumnDef::new(TrackingEvents::Device).string_len(16).null())
+                    .col(ColumnDef::new(TrackingEvents::Client).string_len(64).null())
+                    .col(
+                        ColumnDef::new(TrackingEvents::IsBot)
+                            .boolean()
+                            .not_null()
+                            .default(false),
+                    )
+                    .col(
+                        ColumnDef::new(TrackingEvents::IsMpp)
+                            .boolean()
+                            .not_null()
+                            .default(false),
+                    )
+                    // ISO 3166-1 alpha-2
+                    .col(ColumnDef::new(TrackingEvents::Country).string_len(2).null())
+                    .col(
+                        ColumnDef::new(TrackingEvents::Region)
+                            .string_len(128)
+                            .null(),
+                    )
+                    .col(ColumnDef::new(TrackingEvents::City).string_len(128).null())
                     .to_owned(),
             )
             .await?;

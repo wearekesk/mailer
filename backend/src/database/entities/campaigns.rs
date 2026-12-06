@@ -20,7 +20,6 @@ pub struct Model {
     pub to_send: Option<i32>,
     pub to_send_lists: Option<String>,
     pub recipients: Option<i32>,
-    pub opens: Option<String>,
     pub errors: Option<String>,
     pub wysiwyg: Option<i16>,
     pub timeout_check: Option<String>,

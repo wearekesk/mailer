@@ -1596,7 +1596,7 @@ mod tests {
             to_send: None,
             to_send_lists: None,
             recipients: None,
-            opens: None,
+
             errors: None,
             wysiwyg: None,
             timeout_check: None,

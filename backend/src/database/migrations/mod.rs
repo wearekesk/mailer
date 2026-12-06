@@ -23,6 +23,7 @@ mod m20261206_000020_sessions_and_template_json;
 mod m20261206_000030_tracking_events;
 mod m20261207_000030_media_assets;
 mod m20261208_000050_delivery_tracking;
+mod m20261208_000060_retire_legacy_csv;
 
 pub struct Migrator;
 
@@ -53,6 +54,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261206_000030_tracking_events::Migration),
             Box::new(m20261207_000030_media_assets::Migration),
             Box::new(m20261208_000050_delivery_tracking::Migration),
+            Box::new(m20261208_000060_retire_legacy_csv::Migration),
         ]
     }
 }

@@ -232,7 +232,6 @@ pub async fn rewrite_links_for_send(
                 let active = links::ActiveModel {
                     campaign_id: Set(Some(ctx.campaign_id)),
                     link: Set(Some(url.clone())),
-                    clicks: Set(Some(String::new())),
                     ..Default::default()
                 };
                 active.insert(db).await?.id

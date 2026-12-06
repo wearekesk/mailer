@@ -4,8 +4,6 @@
 //! - `deliveries`: one row per message handed to the provider, carrying the
 //!   provider message id and the latest SES event status (per-campaign
 //!   bounce/complaint/delivery attribution).
-//! - `tracking_events`: User-Agent classification (`device`, `client`) and
-//!   machine-traffic flags (`is_bot`, `is_mpp`).
 
 use sea_orm_migration::prelude::*;
 
@@ -33,15 +31,6 @@ enum Deliveries {
     Detail,
     CreatedAt,
     UpdatedAt,
-}
-
-#[derive(DeriveIden)]
-enum TrackingEvents {
-    Table,
-    Device,
-    Client,
-    IsBot,
-    IsMpp,
 }
 
 #[async_trait::async_trait]
@@ -144,45 +133,10 @@ impl MigrationTrait for Migration {
             manager.create_index(idx.to_owned()).await?;
         }
 
-        manager
-            .alter_table(
-                Table::alter()
-                    .table(TrackingEvents::Table)
-                    .add_column_if_not_exists(
-                        ColumnDef::new(TrackingEvents::Device).string_len(16).null(),
-                    )
-                    .add_column_if_not_exists(
-                        ColumnDef::new(TrackingEvents::Client).string_len(64).null(),
-                    )
-                    .add_column_if_not_exists(
-                        ColumnDef::new(TrackingEvents::IsBot)
-                            .boolean()
-                            .not_null()
-                            .default(false),
-                    )
-                    .add_column_if_not_exists(
-                        ColumnDef::new(TrackingEvents::IsMpp)
-                            .boolean()
-                            .not_null()
-                            .default(false),
-                    )
-                    .to_owned(),
-            )
-            .await
+        Ok(())
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        manager
-            .alter_table(
-                Table::alter()
-                    .table(TrackingEvents::Table)
-                    .drop_column(TrackingEvents::Device)
-                    .drop_column(TrackingEvents::Client)
-                    .drop_column(TrackingEvents::IsBot)
-                    .drop_column(TrackingEvents::IsMpp)
-                    .to_owned(),
-            )
-            .await?;
         manager
             .drop_table(Table::drop().table(Deliveries::Table).to_owned())
             .await?;

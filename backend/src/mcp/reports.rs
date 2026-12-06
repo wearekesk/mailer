@@ -111,8 +111,12 @@ pub struct ReportOut {
     pub score_breakdown: Vec<ScoreFactorOut>,
     /// Top 20 links by human clicks.
     pub top_links: Vec<LinkStat>,
-    /// Top 10 countries by opens.
+    /// Top 10 countries of human openers/clickers (unique subscribers).
     pub top_countries: Vec<CountryStat>,
+    /// Top 10 regions of human openers/clickers.
+    pub top_regions: Vec<BreakdownStat>,
+    /// Top 10 cities of human openers/clickers.
+    pub top_cities: Vec<BreakdownStat>,
     pub devices: Vec<BreakdownStat>,
     pub clients: Vec<BreakdownStat>,
 }
@@ -202,6 +206,18 @@ impl From<ReportSummary> for ReportOut {
                 .take(10)
                 .map(|(country, opens)| CountryStat { country, opens })
                 .collect(),
+            top_regions: r
+                .regions
+                .into_iter()
+                .take(10)
+                .map(|(name, count)| BreakdownStat { name, count })
+                .collect(),
+            top_cities: r
+                .cities
+                .into_iter()
+                .take(10)
+                .map(|(name, count)| BreakdownStat { name, count })
+                .collect(),
             devices: r
                 .devices
                 .into_iter()
@@ -233,7 +249,7 @@ pub struct AresReportArgs {
 impl MailerMcpServer {
     #[tool(
         name = "get_campaign_report",
-        description = "Campaign performance: header facts (sent time, sender, lists, segments), sent/delivered/unopened, human opens and clicks (bots and Apple MPP reported separately as machine_*), unsubscribes, hard/soft bounces, complaints, delivery/open/click/click-to-open/bounce/complaint/unsubscribe rates (relative to delivered), a 0-100 health score with breakdown, top links, countries, devices and clients.",
+        description = "Campaign performance: header facts (sent time, sender, lists, segments), sent/delivered/unopened, human opens and clicks (bots and Apple MPP reported separately as machine_*), unsubscribes, hard/soft bounces, complaints, delivery/open/click/click-to-open/bounce/complaint/unsubscribe rates (relative to delivered), a 0-100 health score with breakdown, top links, countries, regions, cities, devices and clients.",
         title = "Get campaign report",
         annotations(
             read_only_hint = true,

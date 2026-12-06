@@ -847,9 +847,64 @@ pub fn merge_tags(fields: &[CustomField]) -> Vec<MergeTag> {
     v
 }
 
+/// Subscribers of a list per country (`subscribers.country`; `??` when
+/// unknown), most common first, at most `first` rows. One grouped query.
+pub async fn locations<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    list_id: i32,
+    first: i32,
+) -> AppResult<Vec<(String, i64)>> {
+    use sea_orm::sea_query::ExprTrait;
+    actor.require(Area::Lists)?;
+    authz::list(db, actor, list_id).await?;
+    let rows: Vec<(Option<String>, i64)> = subscribers::Entity::find()
+        .select_only()
+        .column(subscribers::Column::Country)
+        .column_as(Expr::col(subscribers::Column::Id).count(), "n")
+        .filter(subscribers::Column::List.eq(list_id))
+        .group_by(subscribers::Column::Country)
+        .into_tuple()
+        .all(db)
+        .await?;
+    Ok(country_counts(rows, first.clamp(0, 300) as usize))
+}
+
+/// Normalise country codes (upper-case, `??` for empty/unknown), merge
+/// duplicates and sort descending.
+pub fn country_counts(rows: Vec<(Option<String>, i64)>, first: usize) -> Vec<(String, i64)> {
+    let mut m: BTreeMap<String, i64> = BTreeMap::new();
+    for (c, n) in rows {
+        let key = c
+            .map(|c| c.trim().to_ascii_uppercase())
+            .filter(|c| c.len() == 2)
+            .unwrap_or_else(|| "??".into());
+        *m.entry(key).or_insert(0) += n;
+    }
+    let mut v: Vec<(String, i64)> = m.into_iter().collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    v.truncate(first);
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn country_counts_normalise() {
+        let v = country_counts(
+            vec![
+                (Some("us".into()), 3),
+                (Some("US".into()), 2),
+                (None, 1),
+                (Some("".into()), 1),
+                (Some("GB".into()), 2),
+            ],
+            2,
+        );
+        assert_eq!(v, vec![("US".into(), 5), ("??".into(), 2)]);
+    }
 
     fn fields() -> Vec<CustomField> {
         parse_custom_fields("City:Text%s%Birthday:Date")

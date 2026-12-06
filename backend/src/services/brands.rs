@@ -8,8 +8,6 @@
 //! everyone who can see the brand ([`authz::brand_condition`]); writes are
 //! main-user only ([`Area::BrandAdmin`]).
 
-use std::collections::{HashMap, HashSet};
-
 use chrono::Datelike;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
@@ -721,17 +719,8 @@ pub struct Dashboard {
     pub series: Vec<DailyStat>,
 }
 
-/// Unique subscriber ids in a `campaigns.opens` blob (`sid:country,…`).
-pub fn unique_openers(opens: &str) -> HashSet<i32> {
-    opens
-        .split(',')
-        .filter_map(|e| e.split(':').next()?.trim().parse().ok())
-        .collect()
-}
-
-/// Brand KPIs over the last `days` days. Sends, opens and clicks are
-/// attributed to the day the campaign was sent (per-event timestamps are
-/// not stored).
+/// Brand KPIs over the last `days` days. Sends and unique human
+/// openers/clickers are attributed to the day the campaign was sent.
 pub async fn dashboard<C: ConnectionTrait>(
     db: &C,
     actor: &Actor,
@@ -758,33 +747,13 @@ pub async fn dashboard<C: ConnectionTrait>(
 
     let sent = sent_campaigns_since(db, brand.id, cutoff).await?;
     let ids: Vec<i32> = sent.iter().map(|(c, _)| c.id).collect();
-    let mut clickers: HashMap<i32, HashSet<i32>> = HashMap::new();
-    if !ids.is_empty() {
-        let rows: Vec<(Option<i32>, Option<String>)> = links::Entity::find()
-            .select_only()
-            .column(links::Column::CampaignId)
-            .column(links::Column::Clicks)
-            .filter(links::Column::CampaignId.is_in(ids))
-            .into_tuple()
-            .all(db)
-            .await?;
-        for (cid, clicks) in rows {
-            let Some(cid) = cid else { continue };
-            let set = clickers.entry(cid).or_default();
-            for s in clicks.as_deref().unwrap_or("").split(',') {
-                if let Ok(sid) = s.trim().parse::<i32>() {
-                    set.insert(sid);
-                }
-            }
-        }
-    }
+    let engagers = crate::services::reports::unique_engagers(db, &ids).await?;
 
     let mut recipients = 0i64;
     let (mut open_rates, mut click_rates) = (Vec::new(), Vec::new());
     for (c, ts) in &sent {
         let r = c.recipients.unwrap_or(0) as i64;
-        let opens = unique_openers(c.opens.as_deref().unwrap_or("")).len() as i64;
-        let clicks = clickers.get(&c.id).map(|s| s.len()).unwrap_or(0) as i64;
+        let (opens, clicks) = engagers.get(&c.id).copied().unwrap_or((0, 0));
         recipients += r;
         if r > 0 {
             open_rates.push((opens as f64 / r as f64).min(1.0));
@@ -941,11 +910,6 @@ mod tests {
     fn next_reset_wraps_year() {
         let d = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
         assert_eq!(next_reset_from(d), (15, 1, 2027));
-    }
-
-    #[test]
-    fn openers_are_unique() {
-        assert_eq!(unique_openers("1:US,2:FR,1:US,,x").len(), 2);
     }
 
     #[test]
