@@ -27,7 +27,7 @@ use sea_orm::{
 
 use crate::auth::{Actor, Area};
 use crate::database::entities::{
-    apps, blocked_domains, campaigns, links, queue, subscribers, suppression_list, template,
+    apps, blocked_domains, campaigns, links, lists, queue, subscribers, suppression_list, template,
     tracking_events,
 };
 use crate::services::attachments::{self, Owner, StoredAttachment};
@@ -1408,6 +1408,7 @@ pub async fn send_test_email(
     let mut files = Vec::new();
     let mut campaign_id = 0;
     let mut title = String::new();
+    let mut audience_lists: Vec<i32> = Vec::new();
 
     if let Some(cid) = t.campaign_id {
         let c = authz::campaign(db, actor, cid).await?;
@@ -1420,6 +1421,7 @@ pub async fn send_test_email(
         files = attachments::load(uploads, Owner::Campaign(cid)).await;
         campaign_id = cid;
         title = c.title.clone().unwrap_or_default();
+        audience_lists = Audience::of(&c).lists;
     }
     if let Some(eid) = t.ares_email_id {
         let (e, _, list) = authz::autoresponder_email(db, actor, eid).await?;
@@ -1430,6 +1432,7 @@ pub async fn send_test_email(
         from_email = e.from_email.clone().or(from_email);
         reply_to = e.reply_to.clone().or(reply_to);
         files = attachments::load(uploads, Owner::AresEmail(eid)).await;
+        audience_lists = vec![list.id];
     }
 
     let from_email = from_email
@@ -1437,36 +1440,11 @@ pub async fn send_test_email(
         .ok_or_else(|| AppError::validation("fromEmail", "Set a valid sender address"))?;
     let reply_to = reply_to.unwrap_or_else(|| from_email.clone());
 
-    // Personalisation source: a real subscriber of the list when given.
-    let (list_id, list_fields, list_name, sample) = match t.list_id {
-        Some(lid) => {
-            let list = authz::list(db, actor, lid).await?;
-            if list.app != Some(brand.id) {
-                return Err(AppError::not_found(format!("list {lid}")));
-            }
-            let sample = subscribers::Entity::find()
-                .filter(subscribers::Column::List.eq(lid))
-                .filter(subscribers::Column::Unsubscribed.eq(0i16))
-                .order_by_asc(subscribers::Column::Id)
-                .one(db)
-                .await?;
-            (
-                lid,
-                list.custom_fields.unwrap_or_default(),
-                list.name.unwrap_or_default(),
-                sample,
-            )
-        }
-        None => (0, String::new(), String::new(), None),
-    };
-    let segments = match &sample {
-        Some(s) => {
-            personalization::SegmentCache::enabled()
-                .segments_of(db, list_id, s.id)
-                .await
-        }
-        None => Vec::new(),
-    };
+    // Personalisation source: per recipient, their subscriber row on the
+    // given list (or the campaign's audience lists / the autoresponder's
+    // list); sample data otherwise.
+    let lists = test_lists(db, actor, &brand, t.list_id, &audience_lists).await?;
+    personalization::validate_email(Some(&t.html), t.plain_text.as_deref(), Some(&t.subject))?;
 
     let prefix = brand
         .test_email_prefix
@@ -1475,15 +1453,43 @@ pub async fn send_test_email(
         .unwrap_or_else(|| "[TEST]".to_string());
     let mailer = crate::services::scheduler::brand_mailer(Some(&brand));
     let plain = crate::services::plain_text::or_generate(t.plain_text, &t.html);
+    let subject_tpl = personalization::Prepared::new(&t.subject);
+    let html_tpl = personalization::Prepared::new(&t.html);
+    let plain_tpl = personalization::Prepared::new(&plain);
+    let mut segments =
+        personalization::SegmentCache::for_bodies(&[&subject_tpl, &html_tpl, &plain_tpl]);
     for to in recipients {
-        let sub = sample
-            .clone()
-            .unwrap_or_else(|| crate::services::preview::dummy_subscriber(&to, "Test Recipient"));
-        let mut ctx = Context::build(&sub, list_id, campaign_id, &list_fields, app_url)
-            .with_brand(brand.app_name.clone().unwrap_or_default())
-            .with_list(list_name.clone())
-            .with_segments(segments.clone());
-        let subject = personalization::render(&t.subject, &ctx);
+        let found = test_subscriber(db, &to, &lists).await?;
+        let (sub, list) = match &found {
+            Some((s, l)) => (s.clone(), Some(l)),
+            None => (
+                personalization::sample_subscriber(
+                    Some(&to),
+                    lists
+                        .first()
+                        .and_then(|l| l.custom_fields.as_deref())
+                        .unwrap_or(""),
+                ),
+                lists.first(),
+            ),
+        };
+        let list_id = list.map_or(0, |l| l.id);
+        let segs = if found.is_some() {
+            segments.segments_of(db, list_id, sub.id).await
+        } else {
+            Vec::new()
+        };
+        let mut ctx = Context::build(
+            &sub,
+            list_id,
+            campaign_id,
+            list.and_then(|l| l.custom_fields.as_deref()).unwrap_or(""),
+            app_url,
+        )
+        .with_brand(brand.app_name.clone().unwrap_or_default())
+        .with_list(list.and_then(|l| l.name.clone()).unwrap_or_default())
+        .with_segments(segs);
+        let subject = personalization::render_text(&subject_tpl, &ctx);
         ctx = ctx.with_campaign(subject.clone(), title.clone());
         let email = OutboundEmail {
             from_name: from_name.clone().unwrap_or_default(),
@@ -1492,8 +1498,8 @@ pub async fn send_test_email(
             to_name: None,
             reply_to: reply_to.clone(),
             subject: format!("{} {}", prefix.trim(), subject),
-            html: personalization::render(&t.html, &ctx),
-            plain: personalization::render(&plain, &ctx),
+            html: personalization::render_prepared(&html_tpl, &ctx),
+            plain: personalization::render_text(&plain_tpl, &ctx),
             attachments: files.clone(),
         };
         mailer.send(email).await.map_err(|e| {
@@ -1502,6 +1508,56 @@ pub async fn send_test_email(
         })?;
     }
     Ok(())
+}
+
+/// Lists whose subscribers personalise a test send: `list_id` when given
+/// (checked to belong to the brand), else the campaign's audience lists or
+/// the autoresponder's list (restricted to the brand).
+async fn test_lists(
+    db: &DatabaseConnection,
+    actor: &Actor,
+    brand: &apps::Model,
+    list_id: Option<i32>,
+    fallback: &[i32],
+) -> AppResult<Vec<lists::Model>> {
+    if let Some(lid) = list_id {
+        let list = authz::list(db, actor, lid).await?;
+        if list.app != Some(brand.id) {
+            return Err(AppError::not_found(format!("list {lid}")));
+        }
+        return Ok(vec![list]);
+    }
+    if fallback.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(lists::Entity::find()
+        .filter(lists::Column::Id.is_in(fallback.iter().copied()))
+        .filter(lists::Column::App.eq(brand.id))
+        .order_by_asc(lists::Column::Id)
+        .all(db)
+        .await?)
+}
+
+/// The subscriber row of `email` on the first of `lists` that has one.
+async fn test_subscriber(
+    db: &DatabaseConnection,
+    email: &str,
+    lists: &[lists::Model],
+) -> AppResult<Option<(subscribers::Model, lists::Model)>> {
+    if lists.is_empty() {
+        return Ok(None);
+    }
+    let rows = subscribers::Entity::find()
+        .filter(subscribers::Column::Email.eq(email))
+        .filter(subscribers::Column::List.is_in(lists.iter().map(|l| l.id)))
+        .order_by_asc(subscribers::Column::Id)
+        .all(db)
+        .await?;
+    Ok(lists.iter().find_map(|l| {
+        rows.iter()
+            .find(|s| s.list == Some(l.id))
+            .map(|s| (s.clone(), l.clone()))
+    }))
 }
 
 // ── Web version ─────────────────────────────────────────────────────────────

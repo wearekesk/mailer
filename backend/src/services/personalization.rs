@@ -1031,7 +1031,10 @@ pub async fn render_preview(
 }
 
 /// Sample recipient for previews with no real subscriber.
-fn sample_subscriber(email: Option<&str>, list_fields: &str) -> subscribers_entity::Model {
+pub(crate) fn sample_subscriber(
+    email: Option<&str>,
+    list_fields: &str,
+) -> subscribers_entity::Model {
     let email = email
         .map(str::trim)
         .filter(|e| crate::services::campaigns::is_valid_email(e))
