@@ -1,17 +1,8 @@
-fragment CampaignRecipientPage on RecipientActivityConnection {
-  totalCount
-  pageInfo {
-    hasNextPage
-    hasPreviousPage
-    startCursor
-    endCursor
-  }
-  nodes {
-    subscriberId
-    email
-    name
-    at
-  }
+fragment ReportPageInfo on PageInfo {
+  hasNextPage
+  hasPreviousPage
+  startCursor
+  endCursor
 }
 
 query CampaignReport($id: CampaignId!, $bucket: TimelineBucket) {
@@ -35,24 +26,71 @@ query CampaignReport($id: CampaignId!, $bucket: TimelineBucket) {
       name
     }
     report {
+      title
+      subject
+      sentAt
+      fromName
+      fromEmail
+      lists {
+        id
+        name
+      }
+      segments {
+        id
+        name
+      }
       recipients
       toSend
+      sent
+      delivered
+      deliveryTracked
+      unopened
       uniqueOpens
       totalOpens
-      uniqueClickers
+      uniqueClicks
       totalClicks
+      machineOpens
+      machineClicks
       unsubscribed
       bounced
+      bouncedHard
+      bouncedSoft
       complained
-      topLinks(first: 20) {
-        url
-        clicks
-        uniqueClicks
+      rejected
+      deliveryRate
+      bounceRate
+      complaintRate
+      unsubscribeRate
+      openRate
+      clickRate
+      clickToOpenRate
+      score
+      scoreBreakdown {
+        label
+        impact
+        value
+      }
+      devices {
+        kind
+        count
+      }
+      clients {
+        name
+        count
       }
       topCountries(first: 10) {
         country
         count
       }
+      topRegions(first: 10) {
+        name
+        count
+      }
+      topCities(first: 10) {
+        name
+        count
+      }
+      geoAttribution
       timeline(bucket: $bucket) {
         at
         opens
@@ -62,27 +100,141 @@ query CampaignReport($id: CampaignId!, $bucket: TimelineBucket) {
   }
 }
 
-query CampaignReportRecipients(
+fragment ReportEngagementPage on RecipientEngagementConnection {
+  totalCount
+  pageInfo {
+    ...ReportPageInfo
+  }
+  nodes {
+    subscriberId
+    email
+    name
+    firstAt
+    lastAt
+    count
+  }
+}
+
+fragment ReportDeliveryPage on DeliveryRecipientConnection {
+  totalCount
+  pageInfo {
+    ...ReportPageInfo
+  }
+  nodes {
+    subscriberId
+    email
+    name
+    at
+    detail
+    bounceType
+  }
+}
+
+query ReportOpened(
   $id: CampaignId!
   $first: Int
   $after: String
   $last: Int
   $before: String
-  $unsubscribed: Boolean!
+  $includeMachine: Boolean!
+) {
+  campaign(id: $id) {
+    id
+    report {
+      opened(first: $first, after: $after, last: $last, before: $before, includeMachine: $includeMachine) {
+        ...ReportEngagementPage
+      }
+    }
+  }
+}
+
+query ReportClicked(
+  $id: CampaignId!
+  $first: Int
+  $after: String
+  $last: Int
+  $before: String
+  $linkId: LinkId
+  $includeMachine: Boolean!
+) {
+  campaign(id: $id) {
+    id
+    report {
+      clicked(
+        first: $first
+        after: $after
+        last: $last
+        before: $before
+        linkId: $linkId
+        includeMachine: $includeMachine
+      ) {
+        ...ReportEngagementPage
+      }
+    }
+  }
+}
+
+query ReportDelivery(
+  $id: CampaignId!
+  $first: Int
+  $after: String
+  $last: Int
+  $before: String
+  $delivered: Boolean!
   $bounced: Boolean!
   $complained: Boolean!
 ) {
   campaign(id: $id) {
     id
     report {
-      unsubscribedSubscribers(first: $first, after: $after, last: $last, before: $before) @include(if: $unsubscribed) {
-        ...CampaignRecipientPage
+      deliveredRecipients(first: $first, after: $after, last: $last, before: $before) @include(if: $delivered) {
+        ...ReportDeliveryPage
       }
-      bouncedSubscribers(first: $first, after: $after, last: $last, before: $before) @include(if: $bounced) {
-        ...CampaignRecipientPage
+      bouncedRecipients(first: $first, after: $after, last: $last, before: $before) @include(if: $bounced) {
+        ...ReportDeliveryPage
       }
-      complainedSubscribers(first: $first, after: $after, last: $last, before: $before) @include(if: $complained) {
-        ...CampaignRecipientPage
+      complainedRecipients(first: $first, after: $after, last: $last, before: $before) @include(if: $complained) {
+        ...ReportDeliveryPage
+      }
+    }
+  }
+}
+
+query ReportUnsubscribed($id: CampaignId!, $first: Int, $after: String, $last: Int, $before: String) {
+  campaign(id: $id) {
+    id
+    report {
+      unsubscribedSubscribers(first: $first, after: $after, last: $last, before: $before) {
+        totalCount
+        pageInfo {
+          ...ReportPageInfo
+        }
+        nodes {
+          subscriberId
+          email
+          name
+          at
+        }
+      }
+    }
+  }
+}
+
+query ReportLinks($id: CampaignId!, $first: Int, $after: String, $last: Int, $before: String) {
+  campaign(id: $id) {
+    id
+    report {
+      links(first: $first, after: $after, last: $last, before: $before) {
+        totalCount
+        pageInfo {
+          ...ReportPageInfo
+        }
+        nodes {
+          id
+          url
+          uniqueClicks
+          totalClicks
+        }
       }
     }
   }

@@ -3287,6 +3287,10 @@ export type AutoresponderType =
   /** Sent relative to the subscribe date. */
   | 'SIGNUP';
 
+export type BounceKind =
+  | 'HARD'
+  | 'SOFT';
+
 export type BrandInput = {
   /** Null = unlimited. */
   allocatedQuota?: number | null | undefined;
@@ -3413,6 +3417,12 @@ export type DelayUnit =
   | 'MINUTES'
   | 'MONTHS'
   | 'WEEKS';
+
+export type DeviceKind =
+  | 'DESKTOP'
+  | 'MOBILE'
+  | 'TABLET'
+  | 'UNKNOWN';
 
 /** Email body as stored by the Templatical editor: JSON + compiled HTML. */
 export type EmailContentInput = {
@@ -4344,7 +4354,7 @@ export type CampaignProgressSubscriptionVariables = Exact<{
 
 export type CampaignProgressSubscription = { campaignProgress: { campaignId: string, status: CampaignStatus, recipients: number, toSend: number, errors: number, progress: number } };
 
-export type CampaignRecipientPageFragment = { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ subscriberId: string | null, email: string, name: string | null, at: string | null }> };
+export type ReportPageInfoFragment = { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null };
 
 export type CampaignReportQueryVariables = Exact<{
   id: string;
@@ -4352,21 +4362,72 @@ export type CampaignReportQueryVariables = Exact<{
 }>;
 
 
-export type CampaignReportQuery = { campaign: { id: string, title: string, subject: string, label: string | null, status: CampaignStatus, fromName: string, fromEmail: string, recipients: number, toSend: number, sentAt: string | null, scheduledAt: string | null, timezone: string | null, previewUrl: string, webVersionUrl: string | null, brand: { id: string, name: string }, report: { recipients: number, toSend: number, uniqueOpens: number, totalOpens: number, uniqueClickers: number, totalClicks: number, unsubscribed: number, bounced: number, complained: number, topLinks: Array<{ url: string, clicks: number, uniqueClicks: number }>, topCountries: Array<{ country: string, count: number }>, timeline: Array<{ at: string, opens: number, clicks: number }> } } | null };
+export type CampaignReportQuery = { campaign: { id: string, title: string, subject: string, label: string | null, status: CampaignStatus, fromName: string, fromEmail: string, recipients: number, toSend: number, sentAt: string | null, scheduledAt: string | null, timezone: string | null, previewUrl: string, webVersionUrl: string | null, brand: { id: string, name: string }, report: { title: string, subject: string, sentAt: string | null, fromName: string | null, fromEmail: string | null, recipients: number, toSend: number, sent: number, delivered: number, deliveryTracked: boolean, unopened: number, uniqueOpens: number, totalOpens: number, uniqueClicks: number, totalClicks: number, machineOpens: number, machineClicks: number, unsubscribed: number, bounced: number, bouncedHard: number, bouncedSoft: number, complained: number, rejected: number, deliveryRate: number, bounceRate: number, complaintRate: number, unsubscribeRate: number, openRate: number, clickRate: number, clickToOpenRate: number, score: number, geoAttribution: string | null, lists: Array<{ id: string, name: string }>, segments: Array<{ id: string, name: string }>, scoreBreakdown: Array<{ label: string, impact: number, value: number }>, devices: Array<{ kind: DeviceKind, count: number }>, clients: Array<{ name: string, count: number }>, topCountries: Array<{ country: string, count: number }>, topRegions: Array<{ name: string, count: number }>, topCities: Array<{ name: string, count: number }>, timeline: Array<{ at: string, opens: number, clicks: number }> } } | null };
 
-export type CampaignReportRecipientsQueryVariables = Exact<{
+export type ReportEngagementPageFragment = { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ subscriberId: string, email: string, name: string | null, firstAt: string | null, lastAt: string | null, count: number }> };
+
+export type ReportDeliveryPageFragment = { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ subscriberId: string, email: string, name: string | null, at: string | null, detail: string | null, bounceType: BounceKind | null }> };
+
+export type ReportOpenedQueryVariables = Exact<{
   id: string;
   first?: number | null | undefined;
   after?: string | null | undefined;
   last?: number | null | undefined;
   before?: string | null | undefined;
-  unsubscribed: boolean;
+  includeMachine: boolean;
+}>;
+
+
+export type ReportOpenedQuery = { campaign: { id: string, report: { opened: { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ subscriberId: string, email: string, name: string | null, firstAt: string | null, lastAt: string | null, count: number }> } } } | null };
+
+export type ReportClickedQueryVariables = Exact<{
+  id: string;
+  first?: number | null | undefined;
+  after?: string | null | undefined;
+  last?: number | null | undefined;
+  before?: string | null | undefined;
+  linkId?: string | null | undefined;
+  includeMachine: boolean;
+}>;
+
+
+export type ReportClickedQuery = { campaign: { id: string, report: { clicked: { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ subscriberId: string, email: string, name: string | null, firstAt: string | null, lastAt: string | null, count: number }> } } } | null };
+
+export type ReportDeliveryQueryVariables = Exact<{
+  id: string;
+  first?: number | null | undefined;
+  after?: string | null | undefined;
+  last?: number | null | undefined;
+  before?: string | null | undefined;
+  delivered: boolean;
   bounced: boolean;
   complained: boolean;
 }>;
 
 
-export type CampaignReportRecipientsQuery = { campaign: { id: string, report: { unsubscribedSubscribers?: { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ subscriberId: string | null, email: string, name: string | null, at: string | null }> }, bouncedSubscribers?: { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ subscriberId: string | null, email: string, name: string | null, at: string | null }> }, complainedSubscribers?: { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ subscriberId: string | null, email: string, name: string | null, at: string | null }> } } } | null };
+export type ReportDeliveryQuery = { campaign: { id: string, report: { deliveredRecipients?: { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ subscriberId: string, email: string, name: string | null, at: string | null, detail: string | null, bounceType: BounceKind | null }> }, bouncedRecipients?: { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ subscriberId: string, email: string, name: string | null, at: string | null, detail: string | null, bounceType: BounceKind | null }> }, complainedRecipients?: { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ subscriberId: string, email: string, name: string | null, at: string | null, detail: string | null, bounceType: BounceKind | null }> } } } | null };
+
+export type ReportUnsubscribedQueryVariables = Exact<{
+  id: string;
+  first?: number | null | undefined;
+  after?: string | null | undefined;
+  last?: number | null | undefined;
+  before?: string | null | undefined;
+}>;
+
+
+export type ReportUnsubscribedQuery = { campaign: { id: string, report: { unsubscribedSubscribers: { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ subscriberId: string | null, email: string, name: string | null, at: string | null }> } } } | null };
+
+export type ReportLinksQueryVariables = Exact<{
+  id: string;
+  first?: number | null | undefined;
+  after?: string | null | undefined;
+  last?: number | null | undefined;
+  before?: string | null | undefined;
+}>;
+
+
+export type ReportLinksQuery = { campaign: { id: string, report: { links: { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ id: string, url: string, uniqueClicks: number, totalClicks: number }> } } } | null };
 
 export type CampaignStatusPollQueryVariables = Exact<{
   id: string;
@@ -5240,23 +5301,56 @@ export const CampaignEditFieldsFragmentDoc = `
   size
   url
 }`;
-export const CampaignRecipientPageFragmentDoc = `
-    fragment CampaignRecipientPage on RecipientActivityConnection {
+export const ReportPageInfoFragmentDoc = `
+    fragment ReportPageInfo on PageInfo {
+  hasNextPage
+  hasPreviousPage
+  startCursor
+  endCursor
+}
+    `;
+export const ReportEngagementPageFragmentDoc = `
+    fragment ReportEngagementPage on RecipientEngagementConnection {
   totalCount
   pageInfo {
-    hasNextPage
-    hasPreviousPage
-    startCursor
-    endCursor
+    ...ReportPageInfo
+  }
+  nodes {
+    subscriberId
+    email
+    name
+    firstAt
+    lastAt
+    count
+  }
+}
+    fragment ReportPageInfo on PageInfo {
+  hasNextPage
+  hasPreviousPage
+  startCursor
+  endCursor
+}`;
+export const ReportDeliveryPageFragmentDoc = `
+    fragment ReportDeliveryPage on DeliveryRecipientConnection {
+  totalCount
+  pageInfo {
+    ...ReportPageInfo
   }
   nodes {
     subscriberId
     email
     name
     at
+    detail
+    bounceType
   }
 }
-    `;
+    fragment ReportPageInfo on PageInfo {
+  hasNextPage
+  hasPreviousPage
+  startCursor
+  endCursor
+}`;
 export const MediaAssetFieldsFragmentDoc = `
     fragment MediaAssetFields on MediaAsset {
   id
@@ -6723,24 +6817,71 @@ export const CampaignReportDocument = `
       name
     }
     report {
+      title
+      subject
+      sentAt
+      fromName
+      fromEmail
+      lists {
+        id
+        name
+      }
+      segments {
+        id
+        name
+      }
       recipients
       toSend
+      sent
+      delivered
+      deliveryTracked
+      unopened
       uniqueOpens
       totalOpens
-      uniqueClickers
+      uniqueClicks
       totalClicks
+      machineOpens
+      machineClicks
       unsubscribed
       bounced
+      bouncedHard
+      bouncedSoft
       complained
-      topLinks(first: 20) {
-        url
-        clicks
-        uniqueClicks
+      rejected
+      deliveryRate
+      bounceRate
+      complaintRate
+      unsubscribeRate
+      openRate
+      clickRate
+      clickToOpenRate
+      score
+      scoreBreakdown {
+        label
+        impact
+        value
+      }
+      devices {
+        kind
+        count
+      }
+      clients {
+        name
+        count
       }
       topCountries(first: 10) {
         country
         count
       }
+      topRegions(first: 10) {
+        name
+        count
+      }
+      topCities(first: 10) {
+        name
+        count
+      }
+      geoAttribution
       timeline(bucket: $bucket) {
         at
         opens
@@ -6750,8 +6891,120 @@ export const CampaignReportDocument = `
   }
 }
     `;
-export const CampaignReportRecipientsDocument = `
-    query CampaignReportRecipients($id: CampaignId!, $first: Int, $after: String, $last: Int, $before: String, $unsubscribed: Boolean!, $bounced: Boolean!, $complained: Boolean!) {
+export const ReportOpenedDocument = `
+    query ReportOpened($id: CampaignId!, $first: Int, $after: String, $last: Int, $before: String, $includeMachine: Boolean!) {
+  campaign(id: $id) {
+    id
+    report {
+      opened(
+        first: $first
+        after: $after
+        last: $last
+        before: $before
+        includeMachine: $includeMachine
+      ) {
+        ...ReportEngagementPage
+      }
+    }
+  }
+}
+    fragment ReportPageInfo on PageInfo {
+  hasNextPage
+  hasPreviousPage
+  startCursor
+  endCursor
+}
+fragment ReportEngagementPage on RecipientEngagementConnection {
+  totalCount
+  pageInfo {
+    ...ReportPageInfo
+  }
+  nodes {
+    subscriberId
+    email
+    name
+    firstAt
+    lastAt
+    count
+  }
+}`;
+export const ReportClickedDocument = `
+    query ReportClicked($id: CampaignId!, $first: Int, $after: String, $last: Int, $before: String, $linkId: LinkId, $includeMachine: Boolean!) {
+  campaign(id: $id) {
+    id
+    report {
+      clicked(
+        first: $first
+        after: $after
+        last: $last
+        before: $before
+        linkId: $linkId
+        includeMachine: $includeMachine
+      ) {
+        ...ReportEngagementPage
+      }
+    }
+  }
+}
+    fragment ReportPageInfo on PageInfo {
+  hasNextPage
+  hasPreviousPage
+  startCursor
+  endCursor
+}
+fragment ReportEngagementPage on RecipientEngagementConnection {
+  totalCount
+  pageInfo {
+    ...ReportPageInfo
+  }
+  nodes {
+    subscriberId
+    email
+    name
+    firstAt
+    lastAt
+    count
+  }
+}`;
+export const ReportDeliveryDocument = `
+    query ReportDelivery($id: CampaignId!, $first: Int, $after: String, $last: Int, $before: String, $delivered: Boolean!, $bounced: Boolean!, $complained: Boolean!) {
+  campaign(id: $id) {
+    id
+    report {
+      deliveredRecipients(first: $first, after: $after, last: $last, before: $before) @include(if: $delivered) {
+        ...ReportDeliveryPage
+      }
+      bouncedRecipients(first: $first, after: $after, last: $last, before: $before) @include(if: $bounced) {
+        ...ReportDeliveryPage
+      }
+      complainedRecipients(first: $first, after: $after, last: $last, before: $before) @include(if: $complained) {
+        ...ReportDeliveryPage
+      }
+    }
+  }
+}
+    fragment ReportPageInfo on PageInfo {
+  hasNextPage
+  hasPreviousPage
+  startCursor
+  endCursor
+}
+fragment ReportDeliveryPage on DeliveryRecipientConnection {
+  totalCount
+  pageInfo {
+    ...ReportPageInfo
+  }
+  nodes {
+    subscriberId
+    email
+    name
+    at
+    detail
+    bounceType
+  }
+}`;
+export const ReportUnsubscribedDocument = `
+    query ReportUnsubscribed($id: CampaignId!, $first: Int, $after: String, $last: Int, $before: String) {
   campaign(id: $id) {
     id
     report {
@@ -6760,37 +7013,52 @@ export const CampaignReportRecipientsDocument = `
         after: $after
         last: $last
         before: $before
-      ) @include(if: $unsubscribed) {
-        ...CampaignRecipientPage
-      }
-      bouncedSubscribers(first: $first, after: $after, last: $last, before: $before) @include(if: $bounced) {
-        ...CampaignRecipientPage
-      }
-      complainedSubscribers(
-        first: $first
-        after: $after
-        last: $last
-        before: $before
-      ) @include(if: $complained) {
-        ...CampaignRecipientPage
+      ) {
+        totalCount
+        pageInfo {
+          ...ReportPageInfo
+        }
+        nodes {
+          subscriberId
+          email
+          name
+          at
+        }
       }
     }
   }
 }
-    fragment CampaignRecipientPage on RecipientActivityConnection {
-  totalCount
-  pageInfo {
-    hasNextPage
-    hasPreviousPage
-    startCursor
-    endCursor
+    fragment ReportPageInfo on PageInfo {
+  hasNextPage
+  hasPreviousPage
+  startCursor
+  endCursor
+}`;
+export const ReportLinksDocument = `
+    query ReportLinks($id: CampaignId!, $first: Int, $after: String, $last: Int, $before: String) {
+  campaign(id: $id) {
+    id
+    report {
+      links(first: $first, after: $after, last: $last, before: $before) {
+        totalCount
+        pageInfo {
+          ...ReportPageInfo
+        }
+        nodes {
+          id
+          url
+          uniqueClicks
+          totalClicks
+        }
+      }
+    }
   }
-  nodes {
-    subscriberId
-    email
-    name
-    at
-  }
+}
+    fragment ReportPageInfo on PageInfo {
+  hasNextPage
+  hasPreviousPage
+  startCursor
+  endCursor
 }`;
 export const CampaignStatusPollDocument = `
     query CampaignStatusPoll($id: CampaignId!) {
@@ -8273,8 +8541,20 @@ export function getSdk(client: GraphQLClient, withWrapper: SdkFunctionWrapper = 
     CampaignReport(variables: CampaignReportQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<CampaignReportQuery> {
       return withWrapper((wrappedRequestHeaders) => client.request<CampaignReportQuery>({ document: CampaignReportDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'CampaignReport', 'query', variables);
     },
-    CampaignReportRecipients(variables: CampaignReportRecipientsQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<CampaignReportRecipientsQuery> {
-      return withWrapper((wrappedRequestHeaders) => client.request<CampaignReportRecipientsQuery>({ document: CampaignReportRecipientsDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'CampaignReportRecipients', 'query', variables);
+    ReportOpened(variables: ReportOpenedQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<ReportOpenedQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<ReportOpenedQuery>({ document: ReportOpenedDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'ReportOpened', 'query', variables);
+    },
+    ReportClicked(variables: ReportClickedQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<ReportClickedQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<ReportClickedQuery>({ document: ReportClickedDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'ReportClicked', 'query', variables);
+    },
+    ReportDelivery(variables: ReportDeliveryQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<ReportDeliveryQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<ReportDeliveryQuery>({ document: ReportDeliveryDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'ReportDelivery', 'query', variables);
+    },
+    ReportUnsubscribed(variables: ReportUnsubscribedQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<ReportUnsubscribedQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<ReportUnsubscribedQuery>({ document: ReportUnsubscribedDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'ReportUnsubscribed', 'query', variables);
+    },
+    ReportLinks(variables: ReportLinksQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<ReportLinksQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<ReportLinksQuery>({ document: ReportLinksDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'ReportLinks', 'query', variables);
     },
     CampaignStatusPoll(variables: CampaignStatusPollQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<CampaignStatusPollQuery> {
       return withWrapper((wrappedRequestHeaders) => client.request<CampaignStatusPollQuery>({ document: CampaignStatusPollDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'CampaignStatusPoll', 'query', variables);

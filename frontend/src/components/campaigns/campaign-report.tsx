@@ -13,10 +13,11 @@ import {
   PencilIcon,
 } from "lucide-react"
 
-import { KpiCard, KpiGrid } from "@/components/kpi-card"
+import { KpiCard } from "@/components/kpi-card"
 import { PageBody, PageHeader } from "@/components/page-header"
 import { SetBreadcrumbs } from "@/components/shell/breadcrumbs"
 import { CampaignStatusBadge } from "@/components/status-badge"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -35,21 +36,19 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Progress } from "@/components/ui/progress"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { SchemaTimelineBucket } from "@/gql/sdk"
 import { files } from "@/lib/files"
 import { formatDateTime, formatNumber, formatPercent, ratio } from "@/lib/format"
 import { useSdkMutation, useSdkQuery } from "@/lib/graphql/hooks"
 import { brandHref } from "@/lib/routes"
 import { ProgressCard } from "./progress-card"
-import { RecipientsCard } from "./recipients-table"
-import { CountriesChart, FunnelChart, TimelineChart } from "./report-charts"
+import { MachineNote, ReportLinks, ReportRecipients } from "./report-recipients"
+import { ActivityChart, DevicesCard, LocationsCard, TimelineChart } from "./report-charts"
+import { ScoreCard } from "./report-score"
 
 function SaveAsTemplateDialog({
   open,
@@ -107,6 +106,12 @@ export function CampaignReport({ brandId, campaignId }: { brandId: string; campa
   const router = useRouter()
   const [bucket, setBucket] = React.useState<SchemaTimelineBucket>("HOUR")
   const [templateOpen, setTemplateOpen] = React.useState(false)
+  const [peopleTab, setPeopleTab] = React.useState("opened")
+  const [linkFilter, setLinkFilter] = React.useState<string | null>(null)
+  const peopleRef = React.useRef<HTMLDivElement>(null)
+  // Link filter options for the Clicked tab (first page of links, most clicked first).
+  const linksQuery = useSdkQuery("ReportLinks", { id: campaignId, first: 50 })
+  const linkOptions = (linksQuery.data?.campaign?.report.links.nodes ?? []).map((l) => ({ id: l.id, url: l.url }))
   const { data, isPending } = useSdkQuery(
     "CampaignReport",
     { id: campaignId, bucket },
@@ -137,8 +142,8 @@ export function CampaignReport({ brandId, campaignId }: { brandId: string; campa
   }
 
   const r = campaign.report
-  const delivered = r.recipients
-  const maxClicks = Math.max(1, ...r.topLinks.map((l) => l.clicks))
+  const sentAt = r.sentAt ?? campaign.sentAt
+  const base = r.deliveryTracked ? r.delivered : r.sent || r.recipients
 
   return (
     <PageBody>
@@ -149,13 +154,13 @@ export function CampaignReport({ brandId, campaignId }: { brandId: string; campa
         ]}
       />
       <PageHeader
-        title={campaign.title}
+        title={r.subject || campaign.subject}
         description={
-          campaign.sentAt
-            ? `“${campaign.subject}” · sent ${formatDateTime(campaign.sentAt)}`
+          sentAt
+            ? `${campaign.title} · Sent ${formatDateTime(sentAt)} to ${formatNumber(r.sent || r.recipients)} subscribers`
             : campaign.status === "SCHEDULED"
-              ? `“${campaign.subject}” · scheduled for ${formatDateTime(campaign.scheduledAt)}`
-              : `“${campaign.subject}”`
+              ? `${campaign.title} · Scheduled for ${formatDateTime(campaign.scheduledAt)}`
+              : campaign.title
         }
         actions={
           <>
@@ -166,6 +171,20 @@ export function CampaignReport({ brandId, campaignId }: { brandId: string; campa
               >
                 <PencilIcon data-icon="inline-start" />
                 Edit
+              </Button>
+            )}
+            <Button variant="outline" render={<a href={campaign.previewUrl} target="_blank" rel="noreferrer" />} nativeButton={false}>
+              <EyeIcon data-icon="inline-start" />
+              Preview
+            </Button>
+            {campaign.webVersionUrl && (
+              <Button
+                variant="outline"
+                render={<a href={campaign.webVersionUrl} target="_blank" rel="noreferrer" />}
+                nativeButton={false}
+              >
+                <ExternalLinkIcon data-icon="inline-start" />
+                Web version
               </Button>
             )}
             <ButtonGroup>
@@ -191,18 +210,6 @@ export function CampaignReport({ brandId, campaignId }: { brandId: string; campa
                       <LayoutTemplateIcon />
                       Save as template
                     </DropdownMenuItem>
-                    <DropdownMenuItem render={<a href={campaign.previewUrl} target="_blank" rel="noreferrer" />}>
-                      <EyeIcon />
-                      Open preview
-                    </DropdownMenuItem>
-                    {campaign.webVersionUrl && (
-                      <DropdownMenuItem
-                        render={<a href={campaign.webVersionUrl} target="_blank" rel="noreferrer" />}
-                      >
-                        <ExternalLinkIcon />
-                        Web version
-                      </DropdownMenuItem>
-                    )}
                   </DropdownMenuGroup>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -210,8 +217,31 @@ export function CampaignReport({ brandId, campaignId }: { brandId: string; campa
           </>
         }
       >
-        <div className="pt-1">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 text-sm text-muted-foreground">
           <CampaignStatusBadge status={campaign.status} />
+          <span>
+            From <span className="text-foreground">{r.fromName ?? campaign.fromName}</span> &lt;
+            {r.fromEmail ?? campaign.fromEmail}&gt;
+          </span>
+          {(r.lists.length > 0 || r.segments.length > 0) && (
+            <span className="flex flex-wrap items-center gap-1">
+              To
+              {r.lists.map((l) => (
+                <Badge
+                  key={l.id}
+                  variant="outline"
+                  render={<Link href={brandHref(brandId, `lists/${encodeURIComponent(l.id)}`)} />}
+                >
+                  {l.name}
+                </Badge>
+              ))}
+              {r.segments.map((s) => (
+                <Badge key={s.id} variant="secondary">
+                  {s.name}
+                </Badge>
+              ))}
+            </span>
+          )}
         </div>
       </PageHeader>
 
@@ -222,105 +252,119 @@ export function CampaignReport({ brandId, campaignId }: { brandId: string; campa
         />
       )}
 
-      <KpiGrid>
-        <KpiCard
-          label="Recipients"
-          value={formatNumber(delivered)}
-          hint={r.toSend > delivered ? `${formatNumber(r.toSend)} targeted` : "All delivered"}
+      <div className="grid gap-4 @5xl/main:grid-cols-[22rem_1fr]">
+        <ScoreCard score={r.score} breakdown={r.scoreBreakdown} />
+        <div className="grid grid-cols-1 gap-4 *:data-[slot=card]:shadow-xs @xl/main:grid-cols-2 @3xl/main:grid-cols-4">
+          <KpiCard
+            label="Opened"
+            value={formatPercent(r.openRate)}
+            footer={`${formatNumber(r.uniqueOpens)} people`}
+            hint={`${formatNumber(r.totalOpens)} total opens`}
+          />
+          <KpiCard
+            label="Clicked"
+            value={formatPercent(r.clickRate)}
+            footer={`${formatNumber(r.uniqueClicks)} people`}
+            hint={`${formatNumber(r.totalClicks)} total clicks`}
+          />
+          <KpiCard
+            label="Click-to-open"
+            value={formatPercent(r.clickToOpenRate)}
+            footer="Clickers among openers"
+            hint={`${formatNumber(r.uniqueClicks)} of ${formatNumber(r.uniqueOpens)}`}
+          />
+          <KpiCard
+            label="Delivered"
+            value={formatPercent(r.deliveryRate)}
+            footer={`${formatNumber(r.delivered)} of ${formatNumber(r.sent)}`}
+            hint={r.deliveryTracked ? "From provider events" : "Estimated (sent − bounced)"}
+          />
+          <KpiCard
+            label="Unsubscribed"
+            value={formatPercent(r.unsubscribeRate)}
+            footer={`${formatNumber(r.unsubscribed)} people`}
+          />
+          <KpiCard
+            label="Bounced"
+            value={formatPercent(r.bounceRate)}
+            footer={`${formatNumber(r.bounced)} addresses`}
+            hint={`${formatNumber(r.bouncedHard)} hard · ${formatNumber(r.bouncedSoft)} soft${r.rejected ? ` · ${formatNumber(r.rejected)} rejected` : ""}`}
+          />
+          <KpiCard
+            label="Marked as spam"
+            value={formatPercent(r.complaintRate)}
+            footer={`${formatNumber(r.complained)} complaints`}
+          />
+          <KpiCard label="Unopened" value={formatNumber(r.unopened)} footer={formatPercent(ratio(r.unopened, base))} />
+        </div>
+      </div>
+      <MachineNote opens={r.machineOpens} clicks={r.machineClicks} />
+
+      <div className="grid gap-6 @5xl/main:grid-cols-2">
+        <ActivityChart
+          rows={[
+            { label: "Recipients", value: r.sent || r.recipients },
+            { label: "Opened", value: r.uniqueOpens, share: r.openRate },
+            { label: "Unopened", value: r.unopened, share: ratio(r.unopened, base) },
+            { label: "Clicked", value: r.uniqueClicks, share: r.clickRate },
+            { label: "Unsubscribed", value: r.unsubscribed, share: r.unsubscribeRate },
+            { label: "Bounced", value: r.bounced, share: r.bounceRate },
+            { label: "Marked as spam", value: r.complained, share: r.complaintRate },
+          ]}
         />
-        <KpiCard
-          label="Opens"
-          value={formatPercent(ratio(r.uniqueOpens, delivered))}
-          footer={`${formatNumber(r.uniqueOpens)} unique`}
-          hint={`${formatNumber(r.totalOpens)} total opens`}
-        />
-        <KpiCard
-          label="Clicks"
-          value={formatPercent(ratio(r.uniqueClickers, delivered))}
-          footer={`${formatNumber(r.uniqueClickers)} unique`}
-          hint={`${formatNumber(r.totalClicks)} total clicks`}
-        />
-        <KpiCard
-          label="Unsubscribes"
-          value={formatNumber(r.unsubscribed)}
-          footer={formatPercent(ratio(r.unsubscribed, delivered))}
-          hint={`${formatNumber(r.bounced)} bounced · ${formatNumber(r.complained)} complaints`}
-        />
-      </KpiGrid>
+        <LocationsCard countries={r.topCountries} regions={r.topRegions} cities={r.topCities} />
+      </div>
 
       <TimelineChart points={r.timeline} bucket={bucket} onBucketChange={setBucket} />
 
       <div className="grid gap-6 @5xl/main:grid-cols-2">
-        <FunnelChart delivered={delivered} opened={r.uniqueOpens} clicked={r.uniqueClickers} />
-        <CountriesChart countries={r.topCountries} />
+        <ReportLinks
+          campaignId={campaign.id}
+          onShowClickers={(link) => {
+            setLinkFilter(link.id)
+            setPeopleTab("clicked")
+            peopleRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+          }}
+        />
+        <DevicesCard devices={r.devices} clients={r.clients} />
       </div>
 
-      <Card>
+      <div ref={peopleRef} className="scroll-mt-20">
+        <ReportRecipients
+          campaignId={campaign.id}
+          counts={{
+            opened: r.uniqueOpens,
+            clicked: r.uniqueClicks,
+            unsubscribed: r.unsubscribed,
+            bounced: r.bounced,
+            complained: r.complained,
+            delivered: r.delivered,
+          }}
+          links={linkOptions}
+          linkId={linkFilter}
+          onLinkChange={setLinkFilter}
+          tab={peopleTab}
+          onTabChange={setPeopleTab}
+          deliveryTracked={r.deliveryTracked}
+        />
+      </div>
+
+      <Card className="overflow-hidden">
         <CardHeader>
-          <CardTitle>Top links</CardTitle>
-          <CardDescription>Which links got clicked the most.</CardDescription>
+          <CardTitle>Email</CardTitle>
+          <CardDescription>As sent to your subscribers</CardDescription>
         </CardHeader>
-        <CardContent>
-          {r.topLinks.length === 0 ? (
-            <Empty className="border-0">
-              <EmptyHeader>
-                <EmptyTitle>No clicks yet</EmptyTitle>
-                <EmptyDescription>Clicked links show up here.</EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Link</TableHead>
-                  <TableHead className="w-1/3">Share</TableHead>
-                  <TableHead className="text-right">Unique</TableHead>
-                  <TableHead className="text-right">Total</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {r.topLinks.map((link) => (
-                  <TableRow key={link.url}>
-                    <TableCell className="max-w-80">
-                      <a href={link.url} target="_blank" rel="noreferrer" className="block truncate hover:underline">
-                        {link.url}
-                      </a>
-                    </TableCell>
-                    <TableCell>
-                      <Progress value={Math.round((link.clicks / maxClicks) * 100)} aria-label="Share of clicks" />
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">{formatNumber(link.uniqueClicks)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatNumber(link.clicks)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
+        <CardContent className="p-0">
+          <iframe
+            title="Campaign preview"
+            src={files.campaignPreview(campaign.id)}
+            sandbox=""
+            className="h-[640px] w-full border-t bg-background"
+          />
         </CardContent>
       </Card>
 
-      <div className="grid gap-6 @5xl/main:grid-cols-[1fr_28rem]">
-        <RecipientsCard
-          campaignId={campaign.id}
-          counts={{ unsubscribed: r.unsubscribed, bounced: r.bounced, complained: r.complained }}
-        />
-        <Card className="overflow-hidden">
-          <CardHeader>
-            <CardTitle>Email</CardTitle>
-            <CardDescription>
-              From {campaign.fromName} &lt;{campaign.fromEmail}&gt;
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="p-0">
-            <iframe
-              title="Campaign preview"
-              src={files.campaignPreview(campaign.id)}
-              sandbox=""
-              className="h-[560px] w-full border-t bg-background"
-            />
-          </CardContent>
-        </Card>
-      </div>
+      {r.geoAttribution && <p className="text-xs text-muted-foreground">{r.geoAttribution}</p>}
 
       <SaveAsTemplateDialog
         open={templateOpen}
