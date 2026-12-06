@@ -116,12 +116,12 @@ See [`.env.example`](.env.example) for every variable. The essentials:
 | Variable | Purpose |
 |----------|---------|
 | `DATABASE_URL` | PostgreSQL connection string |
-| `SECRET_KEY` | ≥ 32 chars. Encrypts opaque ids and signs tokens. Changing it invalidates existing links. |
+| `SECRET_KEY` | ≥ 32 chars. Encrypts opaque ids and signs tokens. Changing it invalidates existing links. Unless `APP_ENV=dev`, the backend refuses to start when it is missing, too short or an example value. |
 | `APP_URL` | Public origin, used for links in emails and the CSRF/Origin check |
 | `FRONTEND_URL` | Extra allowed browser origin (optional) |
 | `UPLOADS_DIR` | Logos, media and attachments (`/app/uploads` in Docker) |
 | `WEBHOOK_SECRET` | Optional shared secret for SendGrid, Mailjet and Elastic Email webhooks |
-| `APP_ENV=dev` | Enables GraphiQL |
+| `APP_ENV=dev` | Local development: enables GraphiQL and allows the example `SECRET_KEY` |
 | `BACKEND_URL` (frontend) | Where the Next.js proxy forwards backend paths. Read at runtime. |
 
 **Spam protection:** each brand chooses **None**, **Google reCAPTCHA v2** or

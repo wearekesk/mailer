@@ -104,9 +104,7 @@ pub fn build_schema(state: Option<AppState>) -> AppSchema {
 }
 
 fn dev_mode() -> bool {
-    std::env::var("APP_ENV")
-        .map(|v| v == "dev")
-        .unwrap_or(false)
+    crate::utils::config::is_dev()
 }
 
 /// Origins allowed to make cookie-authenticated requests.

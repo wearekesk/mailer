@@ -31,6 +31,10 @@ services:
       # Public origin users and email recipients see (the frontend).
       APP_URL: "http://localhost:3000"
       DATABASE_URL: "postgres://mailer:mailerpass@postgres:5432/mailer"
+      # Local stack only: APP_ENV=dev allows this example SECRET_KEY (and
+      # enables GraphiQL). Outside dev the backend refuses to start with a
+      # missing, short (< 32 chars) or example key.
+      APP_ENV: "dev"
       SECRET_KEY: "change-me-in-production-mailer-secret-key-32chars!"
       MAILER_ADMIN_EMAIL: "admin@mailer.local"
       MAILER_ADMIN_PASSWORD: "ChangeMe!2026"

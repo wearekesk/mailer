@@ -305,7 +305,11 @@ mod tests {
             return;
         };
         let db = sea_orm::Database::connect(&url).await.unwrap();
-        let before = Migrator::migrations().len() as u32 - 1;
+        // Everything before the permissions migration.
+        let before = Migrator::migrations()
+            .iter()
+            .position(|m| m.name() == "m20261209_000060_permissions")
+            .unwrap() as u32;
         Migrator::up(&db, Some(before)).await.unwrap();
 
         // Pre-permissions data: two brands (one "campaigns only"), an owner
