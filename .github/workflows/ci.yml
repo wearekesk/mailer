@@ -81,7 +81,24 @@ jobs:
 
       - run: cargo fmt --all -- --check
       - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test --all-targets
+
+      # DB tests: the shared database plus fresh, empty ones for the
+      # migration/seed tests (each must be empty when the tests start).
+      - name: Create test databases
+        env:
+          PGPASSWORD: mailerpass
+        run: |
+          for db in mailer_test mailer_empty mailer_seed mailer_legacy; do
+            psql -h localhost -U mailer -d mailer -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db"
+          done
+
+      - name: cargo test (with database tests)
+        env:
+          MAILER_TEST_DATABASE_URL: postgres://mailer:mailerpass@localhost:5432/mailer_test
+          MAILER_TEST_EMPTY_DATABASE_URL: postgres://mailer:mailerpass@localhost:5432/mailer_empty
+          MAILER_TEST_EMPTY_SEED_DATABASE_URL: postgres://mailer:mailerpass@localhost:5432/mailer_seed
+          MAILER_TEST_EMPTY_LEGACY_DATABASE_URL: postgres://mailer:mailerpass@localhost:5432/mailer_legacy
+        run: cargo test --all-targets
 
   frontend:
     name: Frontend (codegen, lint, typecheck, build)
