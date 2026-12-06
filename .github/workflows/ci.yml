@@ -105,7 +105,6 @@ jobs:
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
     timeout-minutes: 40
     defaults:
       run:
@@ -141,7 +140,7 @@ jobs:
         run: |
           cargo build --quiet --bin mailer
           ./target/debug/mailer > /tmp/backend.log 2>&1 &
-          for i in $(seq 1 60); do curl -fs http://127.0.0.1:8080/healthz && exit 0; sleep 2; done
+          for _ in $(seq 1 60); do curl -fs http://127.0.0.1:8080/healthz && exit 0; sleep 2; done
           cat /tmp/backend.log; exit 1
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
@@ -170,9 +169,11 @@ jobs:
         run: helm lint helm/mailer --set secrets.databaseUrl=postgres://ci --set 'httpRoute.parentRefs[0].name=gw'
       - name: Render and validate (incl. Gateway API CRDs)
         run: |
-          for extra in "--set httpRoute.parentRefs[0].name=gw" "--set gateway.create=true --set gateway.className=eg"; do
-            helm template ci helm/mailer --set secrets.databaseUrl=postgres://ci $extra \
+          validate() {
+            helm template ci helm/mailer --set secrets.databaseUrl=postgres://ci "$@" \
               | docker run --rm -i ghcr.io/yannh/kubeconform:latest -strict -summary \
                   -schema-location default \
                   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
-          done
+          }
+          validate --set 'httpRoute.parentRefs[0].name=gw'
+          validate --set gateway.create=true --set gateway.className=eg
