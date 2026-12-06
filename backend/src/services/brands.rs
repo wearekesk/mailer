@@ -8,8 +8,6 @@
 //! everyone who can see the brand ([`authz::brand_condition`]); writes are
 //! main-user only ([`Area::BrandAdmin`]).
 
-use std::collections::{HashMap, HashSet};
-
 use chrono::Datelike;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
@@ -53,6 +51,33 @@ impl SmtpSecurity {
             "ssl" => Self::Ssl,
             "tls" | "starttls" | "1" | "true" => Self::Tls,
             _ => Self::None,
+        }
+    }
+}
+
+/// How a brand's campaigns and autoresponders are sent
+/// (`apps.send_method`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SendMethod {
+    #[default]
+    Smtp,
+    /// SES v2 `SendEmail` API with the owner's SES credentials.
+    SesApi,
+}
+
+impl SendMethod {
+    pub fn as_db(self) -> &'static str {
+        match self {
+            Self::Smtp => crate::services::mailer::SEND_METHOD_SMTP,
+            Self::SesApi => crate::services::mailer::SEND_METHOD_SES,
+        }
+    }
+
+    pub fn of(brand: &apps::Model) -> Self {
+        if brand.send_method == crate::services::mailer::SEND_METHOD_SES {
+            Self::SesApi
+        } else {
+            Self::Smtp
         }
     }
 }
@@ -104,6 +129,8 @@ pub struct BrandInput {
     pub custom_domain_protocol: Option<String>,
     pub custom_domain_enabled: Option<bool>,
     pub smtp: Option<SmtpInput>,
+    /// `None` keeps the stored method (SMTP on create).
+    pub send_method: Option<SendMethod>,
     /// `None` = unlimited.
     pub allocated_quota: Option<i32>,
     pub restrictions: Option<Restrictions>,
@@ -212,6 +239,9 @@ fn apply(a: &mut apps::ActiveModel, input: BrandInput, name: String) -> AppResul
             a.smtp_password = Set(if pw.is_empty() { None } else { Some(pw) });
         }
     }
+    if let Some(m) = input.send_method {
+        a.send_method = Set(m.as_db().to_string());
+    }
     let quota = input.allocated_quota.filter(|q| *q >= 0).unwrap_or(-1);
     let had_quota =
         matches!(&a.allocated_quota, sea_orm::ActiveValue::Unchanged(Some(q)) if *q >= 0);
@@ -227,6 +257,25 @@ fn apply(a: &mut apps::ActiveModel, input: BrandInput, name: String) -> AppResul
         a.campaigns_only = Set(flag(r.campaigns_only));
         a.templates_only = Set(flag(r.templates_only));
         a.lists_only = Set(flag(r.lists_only));
+    }
+    Ok(())
+}
+
+/// SES API sending needs the owner's SES credentials.
+async fn check_send_method<C: ConnectionTrait>(
+    db: &C,
+    owner_id: Option<i32>,
+    method: Option<SendMethod>,
+) -> AppResult<()> {
+    if method == Some(SendMethod::SesApi)
+        && crate::services::ses_events::credentials(db, owner_id)
+            .await?
+            .is_none()
+    {
+        return Err(AppError::validation(
+            "sendMethod",
+            "Add your Amazon SES credentials in account settings before sending through the SES API",
+        ));
     }
     Ok(())
 }
@@ -279,8 +328,10 @@ pub async fn create<C: ConnectionTrait>(
         return Err(AppError::Forbidden);
     }
     let name = validate_input(&input)?;
+    check_send_method(db, Some(actor.owner_id), input.send_method).await?;
     let mut a = apps::ActiveModel {
         user_id: Set(Some(actor.owner_id)),
+        send_method: Set(SendMethod::Smtp.as_db().to_string()),
         app_key: Set(Some(crate::utils::crypto::random_alphanumeric(30))),
         current_quota: Set(Some(0)),
         opens_tracking: Set(Some(1)),
@@ -310,6 +361,7 @@ pub async fn update<C: ConnectionTrait>(
     actor.require(Area::BrandAdmin)?;
     let row = authz::brand(db, actor, id).await?;
     let name = validate_input(&input)?;
+    check_send_method(db, row.user_id, input.send_method).await?;
     let mut a: apps::ActiveModel = row.into();
     apply(&mut a, input, name)?;
     Ok(a.update(db).await?)
@@ -677,17 +729,8 @@ pub struct Dashboard {
     pub series: Vec<DailyStat>,
 }
 
-/// Unique subscriber ids in a `campaigns.opens` blob (`sid:country,…`).
-pub fn unique_openers(opens: &str) -> HashSet<i32> {
-    opens
-        .split(',')
-        .filter_map(|e| e.split(':').next()?.trim().parse().ok())
-        .collect()
-}
-
-/// Brand KPIs over the last `days` days. Sends, opens and clicks are
-/// attributed to the day the campaign was sent (per-event timestamps are
-/// not stored).
+/// Brand KPIs over the last `days` days. Sends and unique human
+/// openers/clickers are attributed to the day the campaign was sent.
 pub async fn dashboard<C: ConnectionTrait>(
     db: &C,
     actor: &Actor,
@@ -714,33 +757,13 @@ pub async fn dashboard<C: ConnectionTrait>(
 
     let sent = sent_campaigns_since(db, brand.id, cutoff).await?;
     let ids: Vec<i32> = sent.iter().map(|(c, _)| c.id).collect();
-    let mut clickers: HashMap<i32, HashSet<i32>> = HashMap::new();
-    if !ids.is_empty() {
-        let rows: Vec<(Option<i32>, Option<String>)> = links::Entity::find()
-            .select_only()
-            .column(links::Column::CampaignId)
-            .column(links::Column::Clicks)
-            .filter(links::Column::CampaignId.is_in(ids))
-            .into_tuple()
-            .all(db)
-            .await?;
-        for (cid, clicks) in rows {
-            let Some(cid) = cid else { continue };
-            let set = clickers.entry(cid).or_default();
-            for s in clicks.as_deref().unwrap_or("").split(',') {
-                if let Ok(sid) = s.trim().parse::<i32>() {
-                    set.insert(sid);
-                }
-            }
-        }
-    }
+    let engagers = crate::services::reports::unique_engagers(db, &ids).await?;
 
     let mut recipients = 0i64;
     let (mut open_rates, mut click_rates) = (Vec::new(), Vec::new());
     for (c, ts) in &sent {
         let r = c.recipients.unwrap_or(0) as i64;
-        let opens = unique_openers(c.opens.as_deref().unwrap_or("")).len() as i64;
-        let clicks = clickers.get(&c.id).map(|s| s.len()).unwrap_or(0) as i64;
+        let (opens, clicks) = engagers.get(&c.id).copied().unwrap_or((0, 0));
         recipients += r;
         if r > 0 {
             open_rates.push((opens as f64 / r as f64).min(1.0));
@@ -897,11 +920,6 @@ mod tests {
     fn next_reset_wraps_year() {
         let d = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
         assert_eq!(next_reset_from(d), (15, 1, 2027));
-    }
-
-    #[test]
-    fn openers_are_unique() {
-        assert_eq!(unique_openers("1:US,2:FR,1:US,,x").len(), 2);
     }
 
     #[test]

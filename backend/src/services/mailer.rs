@@ -1,5 +1,12 @@
-//! Outbound email — SMTP via lettre, with the `EmailProvider` trait kept for
-//! tests (`StubMailer`) and future SES integration.
+//! Outbound email: SMTP via lettre, or the SES v2 `SendEmail` API with the
+//! same raw MIME message (so attachments and custom headers such as
+//! `List-Unsubscribe` behave identically). `StubMailer` backs tests and
+//! brands without a sending method.
+//!
+//! [`EmailProvider::send`] returns the provider message id: the SES
+//! `MessageId` for the API, the generated `Message-ID` (without angle
+//! brackets) for SMTP. It is stored on the `deliveries` row so SES events
+//! can be attributed.
 
 use async_trait::async_trait;
 use lettre::message::header::ContentType;
@@ -10,8 +17,12 @@ use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use crate::database::entities::apps;
 use crate::utils::errors::AppError;
 
-/// One outbound transactional email.
-#[derive(Debug, Clone)]
+/// `apps.send_method` values.
+pub const SEND_METHOD_SMTP: &str = "smtp";
+pub const SEND_METHOD_SES: &str = "ses";
+
+/// One outbound email.
+#[derive(Debug, Clone, Default)]
 pub struct OutboundEmail {
     pub from_name: String,
     pub from_email: String,
@@ -25,6 +36,11 @@ pub struct OutboundEmail {
     /// `multipart/mixed` wrapping the alternative HTML/plain body.
     #[allow(clippy::type_complexity)]
     pub attachments: Vec<EmailAttachment>,
+    /// Extra MIME headers (e.g. `List-Unsubscribe`).
+    pub headers: Vec<(String, String)>,
+    /// Provider message tags (SES `EmailTags`, or `X-SES-MESSAGE-TAGS` over
+    /// SMTP when the brand has a configuration set). Never shown to users.
+    pub tags: Vec<(String, String)>,
 }
 
 /// One file attachment for an outbound email.
@@ -82,6 +98,9 @@ pub trait EmailProvider: Send + Sync {
 
 pub struct SmtpMailer {
     transport: AsyncSmtpTransport<Tokio1Executor>,
+    /// When set (SMTP through SES), messages carry
+    /// `X-SES-CONFIGURATION-SET` and their tags as `X-SES-MESSAGE-TAGS`.
+    ses_configuration_set: Option<String>,
 }
 
 impl SmtpMailer {
@@ -102,52 +121,181 @@ impl SmtpMailer {
         }
         Ok(Self {
             transport: builder.build(),
+            ses_configuration_set: None,
         })
     }
+
+    pub fn with_ses_configuration_set(mut self, name: Option<String>) -> Self {
+        self.ses_configuration_set = name.filter(|n| !n.is_empty());
+        self
+    }
+}
+
+/// SES tag names/values allow ASCII letters, digits, `_` and `-` only.
+pub fn sanitize_tag(v: &str) -> String {
+    let out: String = v
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(256)
+        .collect();
+    if out.is_empty() { "_".into() } else { out }
+}
+
+/// `X-SES-MESSAGE-TAGS` header value: `name=value, name=value`.
+pub fn ses_tags_header(tags: &[(String, String)]) -> String {
+    tags.iter()
+        .map(|(k, v)| format!("{}={}", sanitize_tag(k), sanitize_tag(v)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// A fresh `Message-ID` value (without angle brackets) in the sender's domain.
+pub fn new_message_id(from_email: &str) -> String {
+    let domain = from_email
+        .rsplit_once('@')
+        .map(|(_, d)| d.trim())
+        .filter(|d| {
+            !d.is_empty()
+                && d.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        })
+        .unwrap_or("mailer.local");
+    format!("{}@{}", crate::utils::crypto::random_hex(16), domain)
+}
+
+/// Build the MIME message (multipart/alternative, wrapped in
+/// multipart/mixed when there are attachments) with the email's headers
+/// plus `extra_headers`.
+pub fn build_message(
+    email: &OutboundEmail,
+    message_id: &str,
+    extra_headers: &[(String, String)],
+) -> anyhow::Result<Message> {
+    use lettre::message::header::{HeaderName, HeaderValue};
+
+    let from: Mailbox = format!("{} <{}>", email.from_name, email.from_email).parse()?;
+    let to: Mailbox = match email.to_name.as_deref() {
+        Some(name) if !name.is_empty() => format!("{} <{}>", name, email.to_email).parse()?,
+        _ => email.to_email.parse()?,
+    };
+    let reply_to: Mailbox = email.reply_to.parse()?;
+
+    let plain = if email.plain.is_empty() {
+        strip_html(&email.html)
+    } else {
+        email.plain.clone()
+    };
+    let alternative = MultiPart::alternative_plain_html(plain, email.html.clone());
+
+    let body = if email.attachments.is_empty() {
+        alternative
+    } else {
+        let mut mixed = MultiPart::mixed().multipart(alternative);
+        for att in &email.attachments {
+            let ct: ContentType = att
+                .content_type
+                .parse()
+                .unwrap_or_else(|_| ContentType::parse("application/octet-stream").unwrap());
+            let part: SinglePart =
+                Attachment::new(att.filename.clone()).body(att.bytes.clone(), ct);
+            mixed = mixed.singlepart(part);
+        }
+        mixed
+    };
+
+    let mut builder = Message::builder()
+        .from(from)
+        .to(to)
+        .reply_to(reply_to)
+        .subject(email.subject.clone())
+        .message_id(Some(format!("<{message_id}>")));
+    for (name, value) in email.headers.iter().chain(extra_headers) {
+        // Header injection guard.
+        if value.contains(['\r', '\n']) {
+            anyhow::bail!("invalid value for header {name}");
+        }
+        let header = HeaderName::new_from_ascii(name.clone())
+            .map_err(|_| anyhow::anyhow!("invalid header name {name}"))?;
+        builder = builder.raw_header(HeaderValue::new(header, value.clone()));
+    }
+    Ok(builder.multipart(body)?)
 }
 
 #[async_trait]
 impl EmailProvider for SmtpMailer {
     async fn send(&self, email: OutboundEmail) -> anyhow::Result<String> {
-        let from: Mailbox = format!("{} <{}>", email.from_name, email.from_email).parse()?;
-        let to: Mailbox = match email.to_name.as_deref() {
-            Some(name) if !name.is_empty() => format!("{} <{}>", name, email.to_email).parse()?,
-            _ => email.to_email.parse()?,
-        };
-        let reply_to: Mailbox = email.reply_to.parse()?;
-
-        let plain = if email.plain.is_empty() {
-            strip_html(&email.html)
-        } else {
-            email.plain.clone()
-        };
-        let alternative = MultiPart::alternative_plain_html(plain, email.html.clone());
-
-        let body = if email.attachments.is_empty() {
-            alternative
-        } else {
-            let mut mixed = MultiPart::mixed().multipart(alternative);
-            for att in &email.attachments {
-                let ct: ContentType = att
-                    .content_type
-                    .parse()
-                    .unwrap_or_else(|_| ContentType::parse("application/octet-stream").unwrap());
-                let part: SinglePart =
-                    Attachment::new(att.filename.clone()).body(att.bytes.clone(), ct);
-                mixed = mixed.singlepart(part);
+        let message_id = new_message_id(&email.from_email);
+        let mut extra = Vec::new();
+        if let Some(cs) = &self.ses_configuration_set {
+            extra.push(("X-SES-CONFIGURATION-SET".to_string(), sanitize_tag(cs)));
+            if !email.tags.is_empty() {
+                extra.push((
+                    "X-SES-MESSAGE-TAGS".to_string(),
+                    ses_tags_header(&email.tags),
+                ));
             }
-            mixed
-        };
+        }
+        let msg = build_message(&email, &message_id, &extra)?;
+        self.transport.send(msg).await?;
+        Ok(message_id)
+    }
+}
 
-        let msg = Message::builder()
-            .from(from)
-            .to(to)
-            .reply_to(reply_to)
-            .subject(email.subject.clone())
-            .multipart(body)?;
+// ── SES v2 API impl ─────────────────────────────────────────────────────────
 
-        let result = self.transport.send(msg).await?;
-        Ok(format!("{:?}", result.code()))
+/// Sends the raw MIME message through SES v2 `SendEmail`.
+pub struct SesApiMailer {
+    client: aws_sdk_sesv2::Client,
+    configuration_set: Option<String>,
+}
+
+impl SesApiMailer {
+    pub fn new(client: aws_sdk_sesv2::Client, configuration_set: Option<String>) -> Self {
+        Self {
+            client,
+            configuration_set: configuration_set.filter(|c| !c.is_empty()),
+        }
+    }
+}
+
+#[async_trait]
+impl EmailProvider for SesApiMailer {
+    async fn send(&self, email: OutboundEmail) -> anyhow::Result<String> {
+        use aws_sdk_sesv2::primitives::Blob;
+        use aws_sdk_sesv2::types::{EmailContent, MessageTag, RawMessage};
+
+        let msg = build_message(&email, &new_message_id(&email.from_email), &[])?;
+        let raw = RawMessage::builder()
+            .data(Blob::new(msg.formatted()))
+            .build()?;
+        let mut req = self
+            .client
+            .send_email()
+            .content(EmailContent::builder().raw(raw).build())
+            .set_configuration_set_name(self.configuration_set.clone());
+        for (k, v) in &email.tags {
+            req = req.email_tags(
+                MessageTag::builder()
+                    .name(sanitize_tag(k))
+                    .value(sanitize_tag(v))
+                    .build()?,
+            );
+        }
+        let out = req.send().await.map_err(|e| {
+            anyhow::anyhow!(
+                "ses send_email failed: {}",
+                aws_sdk_sesv2::error::DisplayErrorContext(&e)
+            )
+        })?;
+        out.message_id()
+            .map(str::to_string)
+            .ok_or_else(|| anyhow::anyhow!("ses send_email returned no MessageId"))
     }
 }
 
@@ -218,51 +366,7 @@ mod tests {
     fn empty_brand() -> apps::Model {
         apps::Model {
             id: 1,
-            user_id: None,
-            app_name: None,
-            from_name: None,
-            from_email: None,
-            reply_to: None,
-            app_key: None,
-            brand_logo_filename: None,
-            currency: None,
-            delivery_fee: None,
-            cost_per_recipient: None,
-            smtp_host: None,
-            smtp_port: None,
-            smtp_ssl: None,
-            smtp_username: None,
-            smtp_password: None,
-            allocated_quota: None,
-            current_quota: None,
-            day_of_reset: None,
-            month_of_next_reset: None,
-            year_of_next_reset: None,
-            no_expiry: None,
-            test_email: None,
-            test_email_prefix: None,
-            allowed_attachments: None,
-            bounce_setup: None,
-            complaint_setup: None,
-            campaigns_only: None,
-            templates_only: None,
-            lists_only: None,
-            gdpr_only: None,
-            gdpr_only_ar: None,
-            gdpr_options: None,
-            captcha_site_key: None,
-            captcha_secret_key: None,
-            captcha_provider: None,
-            custom_domain: None,
-            custom_domain_protocol: None,
-            custom_domain_enabled: None,
-            templates_lists_sorting: None,
-            campaign_report_rows: None,
-            query_string: None,
-            opens_tracking: None,
-            links_tracking: None,
-            opt_in: None,
-            hide_lists: None,
+            ..Default::default()
         }
     }
 
@@ -325,5 +429,128 @@ mod tests {
     fn mailer_for_brand_falls_back_to_stub_without_smtp() {
         let b = empty_brand();
         let _m = mailer_for_brand(&b);
+    }
+
+    fn sample() -> OutboundEmail {
+        OutboundEmail {
+            from_name: "Acme".into(),
+            from_email: "news@acme.example".into(),
+            to_email: "reader@example.com".into(),
+            to_name: Some("Reader".into()),
+            reply_to: "reply@acme.example".into(),
+            subject: "Hello".into(),
+            html: "<p>Hi</p>".into(),
+            plain: "Hi".into(),
+            attachments: vec![EmailAttachment {
+                filename: "report.pdf".into(),
+                content_type: "application/pdf".into(),
+                bytes: b"%PDF-1.4".to_vec(),
+            }],
+            headers: vec![
+                (
+                    "List-Unsubscribe".into(),
+                    "<https://m.example/unsubscribe/a/b>".into(),
+                ),
+                (
+                    "List-Unsubscribe-Post".into(),
+                    "List-Unsubscribe=One-Click".into(),
+                ),
+            ],
+            tags: vec![
+                ("campaign".into(), "42".into()),
+                ("subscriber".into(), "7".into()),
+            ],
+        }
+    }
+
+    #[test]
+    fn mime_carries_headers_attachments_and_message_id() {
+        let msg = build_message(&sample(), "abc@acme.example", &[]).unwrap();
+        let raw = String::from_utf8(msg.formatted()).unwrap();
+        assert!(raw.contains("List-Unsubscribe: <https://m.example/unsubscribe/a/b>"));
+        assert!(raw.contains("List-Unsubscribe-Post: List-Unsubscribe=One-Click"));
+        assert!(raw.contains("Message-ID: <abc@acme.example>"));
+        assert!(raw.contains("multipart/mixed"));
+        assert!(raw.contains("report.pdf"));
+        let mut bad = sample();
+        bad.headers = vec![("X-Evil".into(), "a\r\nBcc: x@y.z".into())];
+        assert!(build_message(&bad, "id@x", &[]).is_err());
+    }
+
+    #[test]
+    fn tag_helpers() {
+        assert_eq!(sanitize_tag("a b/c"), "a_b_c");
+        assert_eq!(sanitize_tag(""), "_");
+        assert_eq!(ses_tags_header(&sample().tags), "campaign=42, subscriber=7");
+        let id = new_message_id("x@acme.example");
+        assert!(id.ends_with("@acme.example"));
+        assert!(new_message_id("bad").ends_with("@mailer.local"));
+    }
+
+    /// Minimal HTTP server standing in for the SES v2 API: records the
+    /// request body and answers `SendEmail` with a MessageId.
+    async fn mock_ses() -> (String, tokio::sync::oneshot::Receiver<(String, String)>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 8192];
+            let (head, body_start, len) = loop {
+                let n = sock.read(&mut chunk).await.unwrap();
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&buf[..pos]).to_string();
+                    let len = head
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    break (head, pos + 4, len);
+                }
+            };
+            while buf.len() < body_start + len {
+                let n = sock.read(&mut chunk).await.unwrap();
+                buf.extend_from_slice(&chunk[..n]);
+            }
+            let body = String::from_utf8_lossy(&buf[body_start..body_start + len]).to_string();
+            let resp = "{\"MessageId\":\"0100-ses-mock-id\"}";
+            let out = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{resp}",
+                resp.len()
+            );
+            sock.write_all(out.as_bytes()).await.unwrap();
+            let _ = tx.send((head, body));
+        });
+        (format!("http://{addr}"), rx)
+    }
+
+    #[tokio::test]
+    async fn ses_api_sends_raw_mime_with_tags_and_configuration_set() {
+        use base64::Engine;
+        let (url, rx) = mock_ses().await;
+        let client =
+            crate::services::ses::client_with_endpoint("AKID", "SECRET", "us-east-1", Some(&url));
+        let mailer = SesApiMailer::new(client, Some("mailer-abc".into()));
+        let id = mailer.send(sample()).await.unwrap();
+        assert_eq!(id, "0100-ses-mock-id");
+        let (head, body) = rx.await.unwrap();
+        assert!(head.starts_with("POST /v2/email/outbound-emails"), "{head}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["ConfigurationSetName"], "mailer-abc");
+        assert_eq!(v["EmailTags"][0]["Name"], "campaign");
+        assert_eq!(v["EmailTags"][0]["Value"], "42");
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(v["Content"]["Raw"]["Data"].as_str().unwrap())
+            .unwrap();
+        let raw = String::from_utf8(raw).unwrap();
+        assert!(raw.contains("List-Unsubscribe: <https://m.example/unsubscribe/a/b>"));
+        assert!(raw.contains("report.pdf"));
+        assert!(raw.contains("To: Reader <reader@example.com>"));
     }
 }

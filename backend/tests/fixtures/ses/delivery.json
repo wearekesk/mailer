@@ -1,0 +1,27 @@
+{
+  "eventType": "Delivery",
+  "mail": {
+    "timestamp": "2026-12-06T10:00:00.000Z",
+    "source": "Acme <news@acme.example>",
+    "sourceArn": "arn:aws:ses:us-east-1:123456789012:identity/acme.example",
+    "sendingAccountId": "123456789012",
+    "messageId": "010001900f0e3e5a-delivery-0000",
+    "destination": ["recipient@example.com"],
+    "headersTruncated": false,
+    "tags": {
+      "ses:configuration-set": ["mailer-abc"],
+      "ses:source-ip": ["192.0.2.0"],
+      "campaign": ["42"],
+      "brand": ["7"],
+      "subscriber": ["1001"]
+    }
+  },
+  "delivery": {
+    "timestamp": "2026-12-06T10:00:01.000Z",
+    "processingTimeMillis": 546,
+    "recipients": ["recipient@example.com"],
+    "smtpResponse": "250 2.6.0 Message received",
+    "reportingMTA": "a8-70.smtp-out.amazonses.com",
+    "remoteMtaIp": "203.0.113.10"
+  }
+}

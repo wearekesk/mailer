@@ -83,11 +83,11 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 # SMTP transport; this is just the management API surface.
 aws-config = { version = "1", default-features = false, features = ["rustls", "rt-tokio", "behavior-version-latest"] }
 aws-sdk-sesv2 = { version = "1", default-features = false, features = ["rustls", "rt-tokio"] }
+aws-sdk-sns = { version = "1", default-features = false, features = ["rustls", "rt-tokio"] }
 aws-credential-types = "1"
 
 # Templating + regex for personalization tags
 regex = "1"
-geoip2 = "0.1.8"
 
 # GraphQL
 async-graphql = { version = "=8.0.0-rc.5", default-features = false, features = ["chrono", "dataloader", "graphiql", "tempfile"] }
@@ -104,3 +104,8 @@ html2text = "0.17"
 # Liquid personalization (restricted parser: stdlib tags/filters, no partials)
 liquid = "0.26.11"
 liquid-lib = "0.26.11"
+maxminddb = "0.33.0"
+arc-swap = "1.9.5"
+ipnet = "2.12.3"
+flate2 = "1.1.11"
+tar = "0.4.46"

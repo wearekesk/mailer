@@ -74,6 +74,7 @@ async fn dispatch(
         html,
         plain: String::new(),
         attachments: Vec::new(),
+        ..Default::default()
     };
 
     let mailer: Box<dyn crate::services::mailer::EmailProvider> = brand

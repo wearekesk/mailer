@@ -29,7 +29,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::AppState;
-use crate::services::subscribers;
+use crate::services::{deliveries, subscribers};
 use crate::utils::opaque_id::{List, OpaqueId};
 
 /// Default threshold before soft-bounces are promoted to hard-bounce.
@@ -223,6 +223,7 @@ pub async fn sns_bounce(body: String, Data(state): Data<&AppState>) -> StatusCod
             tracing::error!(error = ?e, "sns_bounce update failed");
         }
     }
+    attribute_legacy(state, &message).await;
     StatusCode::OK
 }
 
@@ -253,7 +254,42 @@ pub async fn sns_complaint(body: String, Data(state): Data<&AppState>) -> Status
             tracing::error!(error = ?e, "sns_complaint update failed");
         }
     }
+    attribute_legacy(state, &message).await;
     StatusCode::OK
+}
+
+/// Attribute a legacy bounce/complaint notification to its delivery row
+/// (status only; the handlers above update the subscriber flags).
+async fn attribute_legacy(state: &AppState, message: &Value) {
+    if let Some(ev) = deliveries::parse_ses_event(message)
+        && let Err(e) = deliveries::attribute(&state.db, &ev).await
+    {
+        tracing::warn!(error = ?e, "delivery attribution failed");
+    }
+}
+
+/// `POST /webhooks/sns/events` — SES configuration-set event publishing
+/// (Delivery, Bounce, Complaint, Reject, Rendering Failure). Verified like
+/// the other SNS endpoints; each event updates its `deliveries` row and the
+/// subscriber flags exactly as `/bounce` and `/complaint` do.
+#[handler]
+pub async fn sns_events(body: String, Data(state): Data<&AppState>) -> StatusCode {
+    let message = match authenticate_sns(&body).await {
+        SnsOutcome::Notification(m) => m,
+        SnsOutcome::Done => return StatusCode::OK,
+        SnsOutcome::Reject(s) => return s,
+    };
+    let Some(ev) = deliveries::parse_ses_event(&message) else {
+        return StatusCode::OK;
+    };
+    match deliveries::apply_ses_event(&state.db, &ev, HARD_BOUNCE_THRESHOLD).await {
+        Ok(()) => StatusCode::OK,
+        Err(e) => {
+            tracing::error!(error = ?e, "ses event processing failed");
+            // Let SNS retry.
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    }
 }
 
 /// `POST /webhooks/sns/confirm` — explicit endpoint for the topic

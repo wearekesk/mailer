@@ -15,6 +15,20 @@ pub struct Model {
     pub link_id: Option<i32>,
     pub kind: i16,
     pub created_at: i64,
+    /// desktop | mobile | tablet | unknown
+    pub device: Option<String>,
+    /// Mail client or browser family (`Apple Mail`, `Gmail`, `Chrome`, …).
+    pub client: Option<String>,
+    /// Automated traffic: link scanners, prefetch, HEAD requests, events
+    /// within seconds of the send.
+    pub is_bot: bool,
+    /// Apple Mail Privacy Protection proxy fetch.
+    pub is_mpp: bool,
+    /// ISO 3166-1 alpha-2 of the client IP (human events only).
+    pub country: Option<String>,
+    /// Subdivision (state / region) name.
+    pub region: Option<String>,
+    pub city: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -1,0 +1,18 @@
+{
+  "eventType": "Rendering Failure",
+  "mail": {
+    "timestamp": "2026-12-06T10:00:00.000Z",
+    "source": "news@acme.example",
+    "messageId": "010001900f0e3e5a-render-0005",
+    "destination": ["render@example.com"],
+    "tags": {
+      "campaign": ["42"],
+      "brand": ["7"],
+      "subscriber": ["1006"]
+    }
+  },
+  "failure": {
+    "errorMessage": "Attribute 'name' is not present in the rendering data.",
+    "templateName": "welcome"
+  }
+}

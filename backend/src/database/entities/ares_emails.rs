@@ -17,7 +17,6 @@ pub struct Model {
     pub timezone: Option<String>,
     pub created: Option<i64>,
     pub recipients: Option<i32>,
-    pub opens: Option<String>,
     pub wysiwyg: Option<i16>,
     pub opens_tracking: Option<i16>,
     pub links_tracking: Option<i16>,

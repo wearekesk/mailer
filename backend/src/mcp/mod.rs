@@ -22,6 +22,7 @@ pub mod templates;
 
 pub mod autoresponders;
 pub mod campaigns;
+pub mod delivery;
 pub mod reports;
 
 use std::sync::Arc;
@@ -60,7 +61,8 @@ impl MailerMcpServer {
                 + Self::campaigns_router()
                 + Self::reports_router()
                 + Self::autoresponders_router()
-                + Self::personalization_router(),
+                + Self::personalization_router()
+                + Self::delivery_router(),
         }
     }
 }

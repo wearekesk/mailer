@@ -1,29 +1,26 @@
 //! Open / click tracking service.
 //!
-//! Event storage representation:
+//! Every open and click is one `tracking_events` row (the only store of
+//! engagement data), carrying:
+//! - the User-Agent classification (`device`, `client`) and machine flags
+//!   (`is_bot`, `is_mpp`) from [`user_agent::classify`];
+//! - the geolocation of the client IP (`country`, `region`, `city`), for
+//!   human events only. The IP itself is not stored.
 //!
-//! - `links.clicks`      → CSV of subscriber ids: `"123,456,789"` (one
-//!   entry per click event — no dedup).
-//! - `campaigns.opens`   → comma-separated `"<sid>:<country>"` pairs:
-//!   `"123:US,456:GB,123:US"` (one entry per open
-//!   event — no dedup; same sid may appear many
-//!   times). The country is the recipient's
-//!   `subscribers.country` at the moment of the
-//!   open. Empty country renders as `""` after the
-//!   colon.
-//! - `ares_emails.opens` → same shape as campaigns.opens.
-//!
-//! Reports derive:
-//! - **unique opens**  = count of distinct subscriber ids across entries
-//! - **total opens**   = count of entries
-//! - **top countries** = entries grouped by country (descending)
-//!
-//! Functions return the resolved redirect URL (for click tracking) or just
-//! `Ok(())` for opens.
+//! A subscriber's first human click also records an open (the image may
+//! have been blocked). Human clicks bump the subscriber's activity
+//! timestamp unless the email tracks "links only" (`links_tracking = 2`).
 
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseConnection, EntityTrait};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
+    PaginatorTrait, QueryFilter,
+};
 
 use crate::database::entities::{ares_emails, campaigns, links, subscribers, tracking_events};
+use crate::services::deliveries;
+use crate::services::geo::{self, GeoInfo};
+use crate::services::reports::ReportSource;
+use crate::services::user_agent::{self, Classification, RequestInfo};
 use crate::utils::errors::{AppError, AppResult};
 
 /// Result of a tracked click. `redirect_to` is the original URL stored on the
@@ -39,15 +36,20 @@ pub struct ClickResult {
     pub ares_emails_id: Option<i32>,
 }
 
+/// Classification and location of one tracking request.
+#[derive(Debug, Clone)]
+struct EventMeta {
+    class: Classification,
+    geo: Option<GeoInfo>,
+}
+
 /// Record a click and return the destination URL.
-///
-/// Appends `subscriber_id` to `links.clicks` (CSV), then triggers an open
-/// if this is the subscriber's first interaction with the campaign.
 pub async fn record_click(
     db: &DatabaseConnection,
     link_id: i32,
     subscriber_id: i32,
     campaign_id: i32,
+    req: &RequestInfo,
 ) -> AppResult<ClickResult> {
     let link = links::Entity::find_by_id(link_id)
         .one(db)
@@ -56,15 +58,11 @@ pub async fn record_click(
 
     let ares_emails_id = link.ares_emails_id;
     let redirect_to = link.link.clone().unwrap_or_default();
+    let meta = event_meta(db, campaign_id, ares_emails_id, subscriber_id, req).await;
 
-    // Append subscriber id to the CSV (no de-dup).
-    let new_clicks = match link.clicks.as_deref() {
-        None | Some("") => subscriber_id.to_string(),
-        Some(existing) => format!("{existing},{subscriber_id}"),
-    };
-    let mut active: links::ActiveModel = link.into();
-    active.clicks = Set(Some(new_clicks));
-    active.update(db).await?;
+    // First human click implicitly counts as an open.
+    let implicit_open = !meta.class.is_machine()
+        && !has_human_open(db, campaign_id, ares_emails_id, subscriber_id).await?;
     record_event(
         db,
         campaign_id,
@@ -72,36 +70,45 @@ pub async fn record_click(
         subscriber_id,
         Some(link_id),
         tracking_events::KIND_CLICK,
+        &meta,
     )
     .await;
-
-    // First click implicitly counts as an open.
-    if !is_already_opened(db, campaign_id, ares_emails_id, subscriber_id).await? {
-        record_open(db, campaign_id, ares_emails_id, subscriber_id).await?;
+    if implicit_open {
+        record_event(
+            db,
+            campaign_id,
+            ares_emails_id,
+            subscriber_id,
+            None,
+            tracking_events::KIND_OPEN,
+            &meta,
+        )
+        .await;
     }
 
-    // Bump the subscriber's `timestamp` if links_tracking != 2 ("links only").
-    let track_engagement = match ares_emails_id {
-        None => campaigns::Entity::find_by_id(campaign_id)
-            .one(db)
-            .await?
-            .and_then(|c| c.links_tracking)
-            .unwrap_or(0),
-        Some(id) => ares_emails::Entity::find_by_id(id)
-            .one(db)
-            .await?
-            .and_then(|c| c.links_tracking)
-            .unwrap_or(0),
-    } != 2;
-
-    if track_engagement
-        && let Some(s) = subscribers::Entity::find_by_id(subscriber_id)
-            .one(db)
-            .await?
-    {
-        let mut active: subscribers::ActiveModel = s.into();
-        active.timestamp = Set(Some(chrono::Utc::now().timestamp()));
-        active.update(db).await?;
+    if !meta.class.is_machine() {
+        // Bump the subscriber's `timestamp` unless "links only" tracking.
+        let track_engagement = match ares_emails_id {
+            None => campaigns::Entity::find_by_id(campaign_id)
+                .one(db)
+                .await?
+                .and_then(|c| c.links_tracking)
+                .unwrap_or(0),
+            Some(id) => ares_emails::Entity::find_by_id(id)
+                .one(db)
+                .await?
+                .and_then(|c| c.links_tracking)
+                .unwrap_or(0),
+        } != 2;
+        if track_engagement
+            && let Some(s) = subscribers::Entity::find_by_id(subscriber_id)
+                .one(db)
+                .await?
+        {
+            let mut active: subscribers::ActiveModel = s.into();
+            active.timestamp = Set(Some(chrono::Utc::now().timestamp()));
+            active.update(db).await?;
+        }
     }
 
     Ok(ClickResult {
@@ -113,32 +120,16 @@ pub async fn record_click(
     })
 }
 
-/// Record an open event. Appends `sid:country` to the opens CSV.
-/// `ares_emails_id` is `Some` for autoresponder opens,
-/// `None` for normal campaign opens. `country` falls back to the
-/// subscriber's stored country when the caller doesn't already know it.
+/// Record an open. `ares_emails_id` is `Some` for autoresponder opens,
+/// `None` for campaign opens.
 pub async fn record_open(
     db: &DatabaseConnection,
     campaign_id: i32,
     ares_emails_id: Option<i32>,
     subscriber_id: i32,
+    req: &RequestInfo,
 ) -> AppResult<()> {
-    let country = subscribers::Entity::find_by_id(subscriber_id)
-        .one(db)
-        .await?
-        .and_then(|s| s.country)
-        .map(|c| c.trim().to_ascii_uppercase())
-        .filter(|c| !c.is_empty())
-        .unwrap_or_default();
-    let entry = format!("{subscriber_id}:{country}");
-
-    let opens = load_opens(db, campaign_id, ares_emails_id).await?;
-    let new_opens = if opens.is_empty() {
-        entry
-    } else {
-        format!("{opens},{entry}")
-    };
-    save_opens(db, campaign_id, ares_emails_id, &new_opens).await?;
+    let meta = event_meta(db, campaign_id, ares_emails_id, subscriber_id, req).await;
     record_event(
         db,
         campaign_id,
@@ -146,13 +137,45 @@ pub async fn record_open(
         subscriber_id,
         None,
         tracking_events::KIND_OPEN,
+        &meta,
     )
     .await;
     Ok(())
 }
 
-/// Append a timestamped event (drives the report timeline). Failures are
-/// logged, never surfaced: tracking must not break the redirect/pixel.
+async fn event_meta(
+    db: &DatabaseConnection,
+    campaign_id: i32,
+    ares_emails_id: Option<i32>,
+    subscriber_id: i32,
+    req: &RequestInfo,
+) -> EventMeta {
+    let source = match ares_emails_id {
+        Some(id) => ReportSource::AresEmail(id),
+        None => ReportSource::Campaign(campaign_id),
+    };
+    let sent_at = deliveries::last_sent_at(db, source, subscriber_id)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "delivery lookup failed");
+            None
+        });
+    let class = user_agent::classify(req, sent_at, chrono::Utc::now().timestamp());
+    // Proxies and scanners say nothing about the reader's location.
+    let geo = if class.is_machine() {
+        None
+    } else {
+        req.ip.as_deref().and_then(geo::lookup)
+    };
+    EventMeta { class, geo }
+}
+
+fn clip(v: Option<String>, n: usize) -> Option<String> {
+    v.map(|s| s.chars().take(n).collect())
+}
+
+/// Append a timestamped, classified event. Failures are logged, never
+/// surfaced: tracking must not break the redirect/pixel.
 async fn record_event(
     db: &DatabaseConnection,
     campaign_id: i32,
@@ -160,7 +183,9 @@ async fn record_event(
     subscriber_id: i32,
     link_id: Option<i32>,
     kind: i16,
+    meta: &EventMeta,
 ) {
+    let geo = meta.geo.clone().unwrap_or_default();
     let row = tracking_events::ActiveModel {
         campaign_id: Set(if ares_emails_id.is_some() {
             None
@@ -172,6 +197,13 @@ async fn record_event(
         link_id: Set(link_id),
         kind: Set(kind),
         created_at: Set(chrono::Utc::now().timestamp()),
+        device: Set(Some(meta.class.device.as_str().to_string())),
+        client: Set(clip(Some(meta.class.client.clone()), 64)),
+        is_bot: Set(meta.class.is_bot),
+        is_mpp: Set(meta.class.is_mpp),
+        country: Set(geo.country.filter(|c| c.len() == 2)),
+        region: Set(clip(geo.region, 128)),
+        city: Set(clip(geo.city, 128)),
         ..Default::default()
     };
     if let Err(e) = row.insert(db).await {
@@ -179,101 +211,25 @@ async fn record_event(
     }
 }
 
-// ── Internals ────────────────────────────────────────────────────────────────
-
-async fn is_already_opened(
+/// Whether the subscriber already has a human open of this email.
+async fn has_human_open(
     db: &DatabaseConnection,
     campaign_id: i32,
     ares_emails_id: Option<i32>,
     subscriber_id: i32,
 ) -> AppResult<bool> {
-    let opens = load_opens(db, campaign_id, ares_emails_id).await?;
-    Ok(parse_opens(&opens)
-        .iter()
-        .any(|(sid, _)| *sid == subscriber_id))
-}
-
-async fn load_opens(
-    db: &DatabaseConnection,
-    campaign_id: i32,
-    ares_emails_id: Option<i32>,
-) -> AppResult<String> {
-    Ok(match ares_emails_id {
-        None => campaigns::Entity::find_by_id(campaign_id)
-            .one(db)
-            .await?
-            .and_then(|c| c.opens)
-            .unwrap_or_default(),
-        Some(id) => ares_emails::Entity::find_by_id(id)
-            .one(db)
-            .await?
-            .and_then(|c| c.opens)
-            .unwrap_or_default(),
-    })
-}
-
-async fn save_opens(
-    db: &DatabaseConnection,
-    campaign_id: i32,
-    ares_emails_id: Option<i32>,
-    new_value: &str,
-) -> AppResult<()> {
-    match ares_emails_id {
-        None => {
-            if let Some(c) = campaigns::Entity::find_by_id(campaign_id).one(db).await? {
-                let mut active: campaigns::ActiveModel = c.into();
-                active.opens = Set(Some(new_value.to_string()));
-                active.update(db).await?;
-            }
-        }
-        Some(id) => {
-            if let Some(c) = ares_emails::Entity::find_by_id(id).one(db).await? {
-                let mut active: ares_emails::ActiveModel = c.into();
-                active.opens = Set(Some(new_value.to_string()));
-                active.update(db).await?;
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Parse an opens CSV in `sid:country,sid:country,...` shape.
-/// Each entry is one open event; the same `sid` may appear multiple
-/// times. The country half is whatever the caller wrote.
-fn parse_opens(raw: &str) -> Vec<(i32, String)> {
-    raw.split(',')
-        .filter(|s| !s.is_empty())
-        .filter_map(|entry| {
-            let mut parts = entry.splitn(2, ':');
-            let sid: i32 = parts.next()?.trim().parse().ok()?;
-            let country = parts.next().unwrap_or("").trim().to_string();
-            Some((sid, country))
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::parse_opens;
-
-    #[test]
-    fn parses_serialized_opens() {
-        let raw = "12:US,34:GB,12:US,56:";
-        let parsed = parse_opens(raw);
-        assert_eq!(
-            parsed,
-            vec![
-                (12, "US".to_string()),
-                (34, "GB".to_string()),
-                (12, "US".to_string()),
-                (56, "".to_string()),
-            ]
-        );
-    }
-
-    #[test]
-    fn empty_is_empty() {
-        assert!(parse_opens("").is_empty());
-        assert!(parse_opens(",").is_empty());
-    }
+    use tracking_events::Column as T;
+    let scope = match ares_emails_id {
+        Some(id) => T::AresEmailId.eq(id),
+        None => T::CampaignId.eq(campaign_id),
+    };
+    Ok(tracking_events::Entity::find()
+        .filter(scope)
+        .filter(T::SubscriberId.eq(subscriber_id))
+        .filter(T::Kind.eq(tracking_events::KIND_OPEN))
+        .filter(T::IsBot.eq(false))
+        .filter(T::IsMpp.eq(false))
+        .count(db)
+        .await?
+        > 0)
 }

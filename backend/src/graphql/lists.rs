@@ -256,6 +256,25 @@ impl List {
             .collect())
     }
 
+    /// Subscribers per country (`subscribers.country`, `??` when unknown),
+    /// most common first.
+    async fn locations(
+        &self,
+        ctx: &Context<'_>,
+        #[graphql(default = 50)] first: Option<i32>,
+    ) -> Result<Vec<super::reports::CountryCount>> {
+        Ok(
+            svc::locations(db(ctx), actor(ctx)?, self.0.id, first.unwrap_or(50))
+                .await?
+                .into_iter()
+                .map(|(country, n)| super::reports::CountryCount {
+                    country,
+                    count: n.clamp(0, i32::MAX as i64) as i32,
+                })
+                .collect(),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn subscribers(
         &self,

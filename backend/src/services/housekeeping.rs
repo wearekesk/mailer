@@ -12,10 +12,11 @@ use sea_orm::{
 };
 
 use crate::auth::{Actor, Area};
-use crate::database::entities::{campaigns, links, lists, subscribers, subscribers_seg};
+use crate::database::entities::{campaigns, lists, subscribers, subscribers_seg, tracking_events};
 use crate::services::authz;
 use crate::services::pagination::{Page, PageRequest};
 use crate::utils::errors::{AppError, AppResult};
+use sea_orm::sea_query::{Expr, ExprTrait, Query};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -148,24 +149,6 @@ enum Engagement {
     Clicks,
 }
 
-/// Subscriber ids in a `campaigns.opens` blob (`sid:country,…`).
-fn openers(blob: &str, into: &mut HashSet<i32>) {
-    for entry in blob.split(',') {
-        if let Some(Ok(sid)) = entry.split(':').next().map(|s| s.trim().parse::<i32>()) {
-            into.insert(sid);
-        }
-    }
-}
-
-/// Subscriber ids in a `links.clicks` blob (`sid,sid,…`).
-fn clickers(blob: &str, into: &mut HashSet<i32>) {
-    for s in blob.split(',') {
-        if let Ok(sid) = s.trim().parse::<i32>() {
-            into.insert(sid);
-        }
-    }
-}
-
 async fn purge_no_engagement<C: ConnectionTrait>(
     db: &C,
     list: &lists::Model,
@@ -192,41 +175,33 @@ async fn purge_no_engagement<C: ConnectionTrait>(
     if recent.is_empty() {
         return Ok(0);
     }
-    let mut engaged = HashSet::new();
-    match kind {
-        Engagement::Opens => {
-            for c in &recent {
-                openers(c.opens.as_deref().unwrap_or(""), &mut engaged);
-            }
-        }
-        Engagement::Clicks => {
-            let blobs: Vec<Option<String>> = links::Entity::find()
-                .select_only()
-                .column(links::Column::Clicks)
-                .filter(links::Column::CampaignId.is_in(recent.iter().map(|c| c.id)))
-                .into_tuple()
-                .all(db)
-                .await?;
-            for b in blobs.into_iter().flatten() {
-                clickers(&b, &mut engaged);
-            }
-        }
-    }
+    // Engagement from `tracking_events`: any non-bot event of the kind on
+    // the recent campaigns (Apple MPP opens count: those are real
+    // recipients whose client prefetches images).
+    let kind_code = match kind {
+        Engagement::Opens => tracking_events::KIND_OPEN,
+        Engagement::Clicks => tracking_events::KIND_CLICK,
+    };
+    let engaged = Query::select()
+        .column(tracking_events::Column::SubscriberId)
+        .from(tracking_events::Entity)
+        .and_where(
+            Expr::col(tracking_events::Column::CampaignId).is_in(recent.iter().map(|c| c.id)),
+        )
+        .and_where(Expr::col(tracking_events::Column::Kind).eq(kind_code))
+        .and_where(Expr::col(tracking_events::Column::IsBot).eq(false))
+        .to_owned();
     // Only subscribers who were on the list for the whole window.
-    let candidates: Vec<(i32, Option<i64>)> = subscribers::Entity::find()
+    let doomed: Vec<i32> = subscribers::Entity::find()
         .select_only()
         .column(subscribers::Column::Id)
-        .column(subscribers::Column::JoinDate)
         .filter(subscribers::Column::List.eq(list.id))
         .filter(active())
+        .filter(subscribers::Column::JoinDate.lt(cutoff))
+        .filter(Expr::col(subscribers::Column::Id).not_in_subquery(engaged))
         .into_tuple()
         .all(db)
         .await?;
-    let doomed: Vec<i32> = candidates
-        .into_iter()
-        .filter(|(id, joined)| joined.is_some_and(|j| j < cutoff) && !engaged.contains(id))
-        .map(|(id, _)| id)
-        .collect();
     delete_ids(db, &doomed).await
 }
 
@@ -366,13 +341,5 @@ mod tests {
         assert_eq!(c[0].email, "z@a.io");
         assert_eq!(c[0].list_count, 3);
         assert_eq!(c[1].list_names, vec!["One", "Two"]);
-    }
-
-    #[test]
-    fn engagement_blobs() {
-        let mut s = HashSet::new();
-        openers("1:US,2:,x", &mut s);
-        clickers("3, 4,bad", &mut s);
-        assert_eq!(s, HashSet::from([1, 2, 3, 4]));
     }
 }

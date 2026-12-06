@@ -191,20 +191,10 @@ pub async fn graphql_handler(
     async_graphql_poem::GraphQLBatchResponse(resp).into_response()
 }
 
-/// Client IP: first `X-Forwarded-For` hop (set by the Next.js proxy), else
-/// the socket address.
+/// Client IP, honouring `X-Forwarded-For` only from trusted proxies (see
+/// [`crate::utils::client_ip`]).
 pub fn client_ip(req: &Request) -> Option<String> {
-    req.headers()
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            req.remote_addr()
-                .as_socket_addr()
-                .map(|a| a.ip().to_string())
-        })
+    crate::utils::client_ip::client_ip(req)
 }
 
 /// Replace `AppError` messages with their public form and attach

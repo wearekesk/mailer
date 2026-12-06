@@ -8,7 +8,6 @@ pub struct Model {
     pub campaign_id: Option<i32>,
     pub ares_emails_id: Option<i32>,
     pub link: Option<String>,
-    pub clicks: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

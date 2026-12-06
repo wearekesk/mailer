@@ -108,7 +108,7 @@ async fn insert<C: ConnectionTrait>(
         created_at: Set(now),
         expires_at: Set(now + ttl),
         last_seen_at: Set(now),
-        ip: Set(ip.map(|s| truncate(s, 64))),
+        ip: Set(crate::utils::client_ip::store_ip(ip.as_deref()).map(|s| truncate(s, 64))),
         user_agent: Set(user_agent.map(|s| truncate(s, 512))),
     }
     .insert(db)
