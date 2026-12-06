@@ -3,7 +3,7 @@ import type { BrandInput, BrandSettingsFieldsFragment } from "@/gql/sdk"
 /**
  * `updateBrand` replaces the whole brand config, so every tab starts from
  * the loaded brand and overrides only its own fields. Secrets (SMTP password,
- * reCAPTCHA secret) are omitted so the stored values are kept.
+ * captcha secret) are omitted so the stored values are kept.
  */
 export function toBrandInput(
   brand: BrandSettingsFieldsFragment,
@@ -24,7 +24,8 @@ export function toBrandInput(
     gdprOnly: brand.gdprOnly,
     gdprOnlyAutoresponders: brand.gdprOnlyAutoresponders,
     gdprOptions: brand.gdprOptions,
-    recaptchaSiteKey: brand.recaptchaSiteKey,
+    captchaProvider: brand.captchaProviderSetting,
+    captchaSiteKey: brand.captchaSiteKey,
     customDomain: brand.customDomain,
     customDomainProtocol: brand.customDomainProtocol,
     customDomainEnabled: brand.customDomainEnabled,

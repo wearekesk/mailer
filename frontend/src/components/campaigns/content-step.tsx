@@ -4,12 +4,12 @@ import * as React from "react"
 import { convertHtmlTemplate } from "@templatical/import-html"
 import { CheckIcon, CircleAlertIcon, FileCodeIcon, LinkIcon, UploadIcon } from "lucide-react"
 
+import { EmailEditorLazy, type EmailEditorHandle } from "@/components/email-editor/email-editor-lazy"
 import {
-  EmailEditorLazy,
-  type EmailContent,
-  type EmailEditorHandle,
-} from "@/components/email-editor/email-editor-lazy"
-import { htmlToPlainText } from "@/components/email-editor/plain-text"
+  PlainTextPanel,
+  usePlainTextContent,
+  type ContentSaveInput,
+} from "@/components/email-editor/plain-text-panel"
 import { UnsavedChangesGuard } from "@/components/email-editor/unsaved-changes-guard"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -191,14 +191,11 @@ export function ContentStep({
 
   const saveContent = useSdkMutation("CampaignUpdateContent", { toastOnError: false })
 
-  const onSave = React.useCallback(
-    async (content: EmailContent) => {
+  const save = React.useCallback(
+    async (content: ContentSaveInput) => {
       setSaveState("saving")
       try {
-        await saveContent.mutateAsync({
-          id: campaign.id,
-          content: { templateJson: content.templateJson, html: content.html, plainText: content.plainText },
-        })
+        await saveContent.mutateAsync({ id: campaign.id, content })
         setSaveState("saved")
         setDirty(false)
       } catch (error) {
@@ -209,12 +206,16 @@ export function ContentStep({
     [campaign.id, saveContent]
   )
 
+  const plain = usePlainTextContent({
+    templateJson: campaign.templateJson,
+    html: campaign.html,
+    plainText: campaign.plainText,
+    save,
+  })
+
   async function importHtml(html: string) {
     const { content } = convertHtmlTemplate(html)
-    await saveContent.mutateAsync({
-      id: campaign.id,
-      content: { templateJson: content, html, plainText: htmlToPlainText(html) },
-    })
+    await plain.replaceDesign({ templateJson: content, html })
     // Remount the editor on the converted document.
     setDoc((d) => ({ templateJson: content, html, version: d.version + 1 }))
     setSaveState("saved")
@@ -223,17 +224,21 @@ export function ContentStep({
   }
 
   return (
-    <div className="flex flex-col">
+    <Tabs defaultValue="design" className="flex flex-col gap-0">
       <UnsavedChangesGuard dirty={dirty} />
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-4">
         <div className="flex items-center gap-2">
+          <TabsList>
+            <TabsTrigger value="design">Design</TabsTrigger>
+            <TabsTrigger value="plain">Plain text</TabsTrigger>
+          </TabsList>
           <SaveBadge state={saveState} />
           <ImportHtmlDialog brandId={brandId} onImported={importHtml} />
         </div>
         <div className="flex items-center gap-2">{toolbar}</div>
       </div>
       {/* Definite height: viewport − site header (56px) − stepper (57px) − toolbar (49px). */}
-      <div className="h-[calc(100svh-162px)] min-h-[480px]">
+      <TabsContent value="design" keepMounted className="h-[calc(100svh-162px)] min-h-[480px]">
         <EmailEditorLazy
           key={doc.version}
           ref={editorRef}
@@ -241,7 +246,7 @@ export function ContentStep({
           templateJson={doc.templateJson}
           legacyHtml={doc.html}
           listId={firstListId}
-          onSave={onSave}
+          onSave={plain.onDesignSave}
           onDirtyChange={(d) => {
             setDirty(d)
             if (d) setSaveState((s) => (s === "saving" ? s : "idle"))
@@ -254,7 +259,10 @@ export function ContentStep({
             fromEmail: campaign.fromEmail,
           }}
         />
-      </div>
-    </div>
+      </TabsContent>
+      <TabsContent value="plain" className="h-[calc(100svh-162px)] min-h-[480px] overflow-y-auto">
+        <PlainTextPanel state={plain} brandId={brandId} listId={firstListId} />
+      </TabsContent>
+    </Tabs>
   )
 }

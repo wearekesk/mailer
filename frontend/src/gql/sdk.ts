@@ -14,6 +14,7 @@ export type Scalars = {
   BlockedDomainId: { input: string; output: string; }
   BrandId: { input: string; output: string; }
   CampaignId: { input: string; output: string; }
+  ContentVersionId: { input: string; output: string; }
   Date: { input: string; output: string; }
   DateTime: { input: string; output: string; }
   ImportJobId: { input: string; output: string; }
@@ -117,6 +118,8 @@ export type SchemaAutoresponderEmail = {
   timezone: Maybe<Scalars['String']['output']>;
   trackClicks: Scalars['Boolean']['output'];
   trackOpens: Scalars['Boolean']['output'];
+  /** Version history, newest first. */
+  versions: SchemaContentVersionConnection;
 };
 
 
@@ -129,6 +132,14 @@ export type SchemaAutoresponderEmailExcludedSegmentsArgs = {
 
 
 export type SchemaAutoresponderEmailSegmentsArgs = {
+  after: InputMaybe<Scalars['String']['input']>;
+  before: InputMaybe<Scalars['String']['input']>;
+  first: InputMaybe<Scalars['Int']['input']>;
+  last: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaAutoresponderEmailVersionsArgs = {
   after: InputMaybe<Scalars['String']['input']>;
   before: InputMaybe<Scalars['String']['input']>;
   first: InputMaybe<Scalars['Int']['input']>;
@@ -212,6 +223,13 @@ export type SchemaBrand = {
   autoresponders: SchemaAutoresponderConnection;
   blockedDomains: SchemaBlockedDomainConnection;
   campaigns: SchemaCampaignConnection;
+  /** Signup captcha in effect (NONE unless both keys are set). */
+  captchaProvider: SchemaCaptchaProvider;
+  /** The provider chosen in settings, even if keys are still missing. */
+  captchaProviderSetting: SchemaCaptchaProvider;
+  /** Never returned; true when stored. */
+  captchaSecretSet: Scalars['Boolean']['output'];
+  captchaSiteKey: Maybe<Scalars['String']['output']>;
   customDomain: Maybe<Scalars['String']['output']>;
   customDomainEnabled: Scalars['Boolean']['output'];
   customDomainProtocol: Maybe<Scalars['String']['output']>;
@@ -229,12 +247,14 @@ export type SchemaBrand = {
   logoUrl: Maybe<Scalars['String']['output']>;
   media: SchemaMediaAssetConnection;
   name: Scalars['String']['output'];
+  /**
+   * Liquid tag presets for the editor (built-ins only; use
+   * `List.personalization` for a list's fields and segments).
+   */
+  personalization: SchemaPersonalization;
   /** Default UTM query string appended to links. */
   queryString: Maybe<Scalars['String']['output']>;
   quota: SchemaBrandQuota;
-  /** Never returned; true when stored. */
-  recaptchaSecretSet: Scalars['Boolean']['output'];
-  recaptchaSiteKey: Maybe<Scalars['String']['output']>;
   replyTo: Maybe<Scalars['String']['output']>;
   restrictions: SchemaUserRestrictions;
   rules: SchemaRuleConnection;
@@ -392,6 +412,12 @@ export type SchemaBrandInput = {
   /** Null = unlimited. */
   allocatedQuota?: InputMaybe<Scalars['Int']['input']>;
   allowedAttachments?: InputMaybe<Scalars['String']['input']>;
+  /** Signup captcha provider; omit to keep the current one. */
+  captchaProvider?: InputMaybe<SchemaCaptchaProvider>;
+  /** Secret key for the selected provider. Omit to keep; "" clears. */
+  captchaSecretKey?: InputMaybe<Scalars['String']['input']>;
+  /** Site key for the selected captcha provider. */
+  captchaSiteKey?: InputMaybe<Scalars['String']['input']>;
   customDomain?: InputMaybe<Scalars['String']['input']>;
   customDomainEnabled?: InputMaybe<Scalars['Boolean']['input']>;
   customDomainProtocol?: InputMaybe<Scalars['String']['input']>;
@@ -404,9 +430,6 @@ export type SchemaBrandInput = {
   hideListsFromPreferences?: InputMaybe<Scalars['Boolean']['input']>;
   name: Scalars['String']['input'];
   queryString?: InputMaybe<Scalars['String']['input']>;
-  /** Omit to keep the stored secret; empty string clears it. */
-  recaptchaSecretKey?: InputMaybe<Scalars['String']['input']>;
-  recaptchaSiteKey?: InputMaybe<Scalars['String']['input']>;
   replyTo?: InputMaybe<Scalars['String']['input']>;
   restrictions?: InputMaybe<SchemaRestrictionsInput>;
   smtp?: InputMaybe<SchemaSmtpInput>;
@@ -480,8 +503,18 @@ export type SchemaCampaign = {
   toSend: Scalars['Int']['output'];
   trackClicks: Scalars['Boolean']['output'];
   trackOpens: Scalars['Boolean']['output'];
+  /** Version history, newest first. */
+  versions: SchemaContentVersionConnection;
   /** Public "view in browser" URL (generic recipient), once sending started. */
   webVersionUrl: Maybe<Scalars['String']['output']>;
+};
+
+
+export type SchemaCampaignVersionsArgs = {
+  after: InputMaybe<Scalars['String']['input']>;
+  before: InputMaybe<Scalars['String']['input']>;
+  first: InputMaybe<Scalars['Int']['input']>;
+  last: InputMaybe<Scalars['Int']['input']>;
 };
 
 export type SchemaCampaignAudience = {
@@ -635,6 +668,15 @@ export type SchemaCampaignStatus =
   | 'SENT'
   | 'STOPPED';
 
+/** Signup-form spam protection. */
+export type SchemaCaptchaProvider =
+  /** No captcha (honeypot + rate limiting only). */
+  | 'NONE'
+  /** Google reCAPTCHA v2 (checkbox). */
+  | 'RECAPTCHA'
+  /** Cloudflare Turnstile. */
+  | 'TURNSTILE';
+
 export type SchemaChangePasswordInput = {
   currentPassword: Scalars['String']['input'];
   newPassword: Scalars['String']['input'];
@@ -660,6 +702,55 @@ export type SchemaConfirmResult = {
   redirectUrl: Maybe<Scalars['String']['output']>;
 };
 
+export type SchemaContentOwnerKind =
+  | 'ARES_EMAIL'
+  | 'CAMPAIGN'
+  | 'TEMPLATE';
+
+export type SchemaContentVersion = {
+  __typename?: 'ContentVersion';
+  author: Maybe<SchemaContentVersionAuthor>;
+  /** Templatical `TemplateContent` (null for legacy HTML-only content). */
+  content: Maybe<Scalars['JSON']['output']>;
+  createdAt: Scalars['DateTime']['output'];
+  html: Maybe<Scalars['String']['output']>;
+  id: Scalars['ContentVersionId']['output'];
+  /** Recorded by a content save (`true`) rather than asked for. */
+  isAutomatic: Scalars['Boolean']['output'];
+  label: Maybe<Scalars['String']['output']>;
+  ownerKind: SchemaContentOwnerKind;
+  plainText: Maybe<Scalars['String']['output']>;
+  /** Subject at the time (campaigns and autoresponder emails). */
+  subject: Maybe<Scalars['String']['output']>;
+};
+
+export type SchemaContentVersionAuthor = {
+  __typename?: 'ContentVersionAuthor';
+  id: Scalars['UserId']['output'];
+  name: Maybe<Scalars['String']['output']>;
+};
+
+export type SchemaContentVersionConnection = {
+  __typename?: 'ContentVersionConnection';
+  /** A list of edges. */
+  edges: Array<SchemaContentVersionEdge>;
+  /** A list of nodes. */
+  nodes: Array<SchemaContentVersion>;
+  /** Information to aid in pagination. */
+  pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type SchemaContentVersionEdge = {
+  __typename?: 'ContentVersionEdge';
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: SchemaContentVersion;
+};
+
 export type SchemaCountryCount = {
   __typename?: 'CountryCount';
   count: Scalars['Int']['output'];
@@ -683,6 +774,15 @@ export type SchemaCreateCampaignInput = {
   /** Start from a template's content. */
   templateId?: InputMaybe<Scalars['TemplateId']['input']>;
   title: Scalars['String']['input'];
+};
+
+/** Exactly one owner id. */
+export type SchemaCreateContentVersionInput = {
+  aresEmailId?: InputMaybe<Scalars['AresEmailId']['input']>;
+  campaignId?: InputMaybe<Scalars['CampaignId']['input']>;
+  /** Name of the checkpoint (≤ 200 characters). */
+  label?: InputMaybe<Scalars['String']['input']>;
+  templateId?: InputMaybe<Scalars['TemplateId']['input']>;
 };
 
 export type SchemaCreateListInput = {
@@ -739,6 +839,16 @@ export type SchemaDelayUnit =
   | 'MINUTES'
   | 'MONTHS'
   | 'WEEKS';
+
+/** A display condition (Templatical `DisplayCondition`). */
+export type SchemaDisplayConditionDef = {
+  __typename?: 'DisplayConditionDef';
+  after: Scalars['String']['output'];
+  before: Scalars['String']['output'];
+  description: Maybe<Scalars['String']['output']>;
+  group: Maybe<Scalars['String']['output']>;
+  label: Scalars['String']['output'];
+};
 
 /** Email body as stored by the Templatical editor: JSON + compiled HTML. */
 export type SchemaEmailContentInput = {
@@ -839,6 +949,11 @@ export type SchemaList = {
   mergeTags: Array<SchemaMergeTag>;
   name: Scalars['String']['output'];
   noConsentUrl: Maybe<Scalars['String']['output']>;
+  /**
+   * Liquid tag presets for the editor: built-ins plus this list's custom
+   * fields and segments.
+   */
+  personalization: SchemaPersonalization;
   reconsentSuccessUrl: Maybe<Scalars['String']['output']>;
   segments: SchemaSegmentConnection;
   /** Redirect after successful single opt-in subscribe. */
@@ -940,6 +1055,20 @@ export type SchemaListEmbed = {
   subscribeUrl: Scalars['String']['output'];
 };
 
+/**
+ * A logic pair (Templatical `LogicPair`: `before` = `open`, `after` =
+ * `close`). An empty `close` is a standalone tag such as `{% else %}`
+ * (Templatical `LogicTag` with `value` = `open`).
+ */
+export type SchemaLogicTagDef = {
+  __typename?: 'LogicTagDef';
+  close: Scalars['String']['output'];
+  description: Maybe<Scalars['String']['output']>;
+  group: Maybe<Scalars['String']['output']>;
+  label: Scalars['String']['output'];
+  open: Scalars['String']['output'];
+};
+
 export type SchemaLoginInput = {
   email: Scalars['String']['input'];
   password: Scalars['String']['input'];
@@ -1026,6 +1155,18 @@ export type SchemaMergeTag = {
   value: Scalars['String']['output'];
 };
 
+/** A value tag (Templatical `MergeTag`). */
+export type SchemaMergeTagDef = {
+  __typename?: 'MergeTagDef';
+  description: Maybe<Scalars['String']['output']>;
+  group: Maybe<Scalars['String']['output']>;
+  label: Scalars['String']['output'];
+  /** Example value for previews. */
+  sample: Maybe<Scalars['String']['output']>;
+  /** Token with delimiters, e.g. `{{ subscriber.first_name | default: "there" }}`. */
+  value: Scalars['String']['output'];
+};
+
 export type SchemaMutation = {
   __typename?: 'Mutation';
   addBlockedDomains: SchemaBulkResult;
@@ -1050,6 +1191,11 @@ export type SchemaMutation = {
   createAutoresponderEmail: SchemaAutoresponderEmail;
   createBrand: SchemaBrand;
   createCampaign: SchemaCampaign;
+  /**
+   * Named checkpoint of the owner's saved content (Templatical
+   * `versionHistory.create`). Save first: the stored content is versioned.
+   */
+  createContentVersion: SchemaContentVersion;
   createList: SchemaList;
   createRule: SchemaRule;
   createSegment: SchemaSegment;
@@ -1095,6 +1241,12 @@ export type SchemaMutation = {
   resetPassword: Scalars['Boolean']['output'];
   /** Clear a stuck scheduler lock (main users only). */
   resetSchedulerLock: Scalars['Boolean']['output'];
+  /**
+   * Write a version back as the owner's current content and record it as
+   * a new version, which is returned (Templatical
+   * `versionHistory.restore`).
+   */
+  restoreContentVersion: SchemaContentVersion;
   resubscribeSubscriber: SchemaSubscriber;
   revokeOtherSessions: Scalars['Int']['output'];
   revokeSession: Scalars['Boolean']['output'];
@@ -1224,6 +1376,11 @@ export type SchemaMutationCreateBrandArgs = {
 export type SchemaMutationCreateCampaignArgs = {
   brandId: Scalars['BrandId']['input'];
   input: SchemaCreateCampaignInput;
+};
+
+
+export type SchemaMutationCreateContentVersionArgs = {
+  input: SchemaCreateContentVersionInput;
 };
 
 
@@ -1422,6 +1579,11 @@ export type SchemaMutationRequestPasswordResetArgs = {
 export type SchemaMutationResetPasswordArgs = {
   password: Scalars['String']['input'];
   token: Scalars['String']['input'];
+};
+
+
+export type SchemaMutationRestoreContentVersionArgs = {
+  id: Scalars['ContentVersionId']['input'];
 };
 
 
@@ -1650,6 +1812,16 @@ export type SchemaPageInfo = {
   startCursor: Maybe<Scalars['String']['output']>;
 };
 
+/** Editor configuration for the `liquid` syntax preset. */
+export type SchemaPersonalization = {
+  __typename?: 'Personalization';
+  displayConditions: Array<SchemaDisplayConditionDef>;
+  logicTags: Array<SchemaLogicTagDef>;
+  mergeTags: Array<SchemaMergeTagDef>;
+  /** Always `liquid`. */
+  syntax: Scalars['String']['output'];
+};
+
 export type SchemaPreferenceList = {
   __typename?: 'PreferenceList';
   listToken: Scalars['ListId']['output'];
@@ -1673,22 +1845,26 @@ export type SchemaPublicBrand = {
 export type SchemaPublicListForm = {
   __typename?: 'PublicListForm';
   brand: SchemaPublicBrand;
+  /** Captcha widget to render on the form (NONE = no widget). */
+  captchaProvider: SchemaCaptchaProvider;
+  /** Public site key for the captcha widget. */
+  captchaSiteKey: Maybe<Scalars['String']['output']>;
   customFields: Array<SchemaCustomField>;
   doubleOptIn: Scalars['Boolean']['output'];
   gdprEnabled: Scalars['Boolean']['output'];
   listName: Scalars['String']['output'];
   marketingPermission: Maybe<Scalars['String']['output']>;
-  recaptchaSiteKey: Maybe<Scalars['String']['output']>;
   whatToExpect: Maybe<Scalars['String']['output']>;
 };
 
 export type SchemaPublicSubscribeInput = {
+  /** Token from the reCAPTCHA or Turnstile widget. */
+  captchaToken?: InputMaybe<Scalars['String']['input']>;
   customFields?: InputMaybe<Array<SchemaCustomFieldValueInput>>;
   email: Scalars['String']['input'];
   gdprConsent?: InputMaybe<Scalars['Boolean']['input']>;
   listToken: Scalars['ListId']['input'];
   name?: InputMaybe<Scalars['String']['input']>;
-  recaptchaToken?: InputMaybe<Scalars['String']['input']>;
   referrer?: InputMaybe<Scalars['String']['input']>;
   /** Honeypot; must be empty. */
   website?: InputMaybe<Scalars['String']['input']>;
@@ -1710,12 +1886,24 @@ export type SchemaQuery = {
   checkCampaignLinks: Array<SchemaLinkCheck>;
   /** Compile MJML to HTML with mrml. Used by the Templatical render provider. */
   compileMjml: Scalars['String']['output'];
+  /**
+   * One version (Templatical `versionHistory.get`); null when it doesn't
+   * exist or isn't the caller's.
+   */
+  contentVersion: Maybe<SchemaContentVersion>;
   importJob: Maybe<SchemaImportJob>;
   list: Maybe<SchemaList>;
   /** Null when not authenticated (never errors). */
   me: Maybe<SchemaMe>;
+  /**
+   * Plain-text version of an HTML email body (what's sent as the
+   * text/plain part when no custom text is written).
+   */
+  plainTextFromHtml: Scalars['String']['output'];
   preferences: Maybe<SchemaPreferences>;
   publicListForm: Maybe<SchemaPublicListForm>;
+  /** Render editor content for a recipient (Templatical `resolvePreview`). */
+  renderPreview: SchemaRenderedPreview;
   /** Global search for the command palette. */
   search: Array<SchemaSearchHit>;
   segment: Maybe<SchemaSegment>;
@@ -1771,6 +1959,11 @@ export type SchemaQueryCompileMjmlArgs = {
 };
 
 
+export type SchemaQueryContentVersionArgs = {
+  id: Scalars['ContentVersionId']['input'];
+};
+
+
 export type SchemaQueryImportJobArgs = {
   id: Scalars['ImportJobId']['input'];
 };
@@ -1778,6 +1971,11 @@ export type SchemaQueryImportJobArgs = {
 
 export type SchemaQueryListArgs = {
   id: Scalars['ListId']['input'];
+};
+
+
+export type SchemaQueryPlainTextFromHtmlArgs = {
+  html: Scalars['String']['input'];
 };
 
 
@@ -1789,6 +1987,11 @@ export type SchemaQueryPreferencesArgs = {
 
 export type SchemaQueryPublicListFormArgs = {
   listToken: Scalars['ListId']['input'];
+};
+
+
+export type SchemaQueryRenderPreviewArgs = {
+  input: SchemaRenderPreviewInput;
 };
 
 
@@ -1853,6 +2056,37 @@ export type SchemaRecipientActivityEdge = {
   cursor: Scalars['String']['output'];
   /** The item at the end of the edge */
   node: SchemaRecipientActivity;
+};
+
+export type SchemaRenderPreviewInput = {
+  brandId: Scalars['BrandId']['input'];
+  /** Templatical `TemplateContent`. */
+  content: Scalars['JSON']['input'];
+  /**
+   * The list whose fields and segments apply (and where
+   * `recipientEmail` is looked up; otherwise every list of the brand).
+   */
+  listId?: InputMaybe<Scalars['ListId']['input']>;
+  /**
+   * Preview as the subscriber with this address (the test-email
+   * dialog's recipient). Ignored when `subscriberId` is set.
+   */
+  recipientEmail?: InputMaybe<Scalars['String']['input']>;
+  subject?: InputMaybe<Scalars['String']['input']>;
+  /** Preview as this subscriber. */
+  subscriberId?: InputMaybe<Scalars['SubscriberId']['input']>;
+};
+
+export type SchemaRenderedPreview = {
+  __typename?: 'RenderedPreview';
+  /**
+   * The `TemplateContent` with every string rendered and blocks whose
+   * display condition is false removed.
+   */
+  content: Scalars['JSON']['output'];
+  subject: Maybe<Scalars['String']['output']>;
+  /** `false` when no subscriber matched and sample data was used. */
+  subscriberFound: Scalars['Boolean']['output'];
 };
 
 export type SchemaRestrictionsInput = {
@@ -2346,6 +2580,16 @@ export type SchemaTemplate = {
   replyTo: Maybe<Scalars['String']['output']>;
   templateJson: Maybe<Scalars['JSON']['output']>;
   updatedAt: Maybe<Scalars['DateTime']['output']>;
+  /** Version history, newest first. */
+  versions: SchemaContentVersionConnection;
+};
+
+
+export type SchemaTemplateVersionsArgs = {
+  after: InputMaybe<Scalars['String']['input']>;
+  before: InputMaybe<Scalars['String']['input']>;
+  first: InputMaybe<Scalars['Int']['input']>;
+  last: InputMaybe<Scalars['Int']['input']>;
 };
 
 export type SchemaTemplateConnection = {
@@ -2525,6 +2769,12 @@ export type BrandInput = {
   /** Null = unlimited. */
   allocatedQuota?: number | null | undefined;
   allowedAttachments?: string | null | undefined;
+  /** Signup captcha provider; omit to keep the current one. */
+  captchaProvider?: CaptchaProvider | null | undefined;
+  /** Secret key for the selected provider. Omit to keep; "" clears. */
+  captchaSecretKey?: string | null | undefined;
+  /** Site key for the selected captcha provider. */
+  captchaSiteKey?: string | null | undefined;
   customDomain?: string | null | undefined;
   customDomainEnabled?: boolean | null | undefined;
   customDomainProtocol?: string | null | undefined;
@@ -2537,9 +2787,6 @@ export type BrandInput = {
   hideListsFromPreferences?: boolean | null | undefined;
   name: string;
   queryString?: string | null | undefined;
-  /** Omit to keep the stored secret; empty string clears it. */
-  recaptchaSecretKey?: string | null | undefined;
-  recaptchaSiteKey?: string | null | undefined;
   replyTo?: string | null | undefined;
   restrictions?: RestrictionsInput | null | undefined;
   smtp?: SmtpInput | null | undefined;
@@ -2559,6 +2806,15 @@ export type CampaignStatus =
   | 'SENDING'
   | 'SENT'
   | 'STOPPED';
+
+/** Signup-form spam protection. */
+export type CaptchaProvider =
+  /** No captcha (honeypot + rate limiting only). */
+  | 'NONE'
+  /** Google reCAPTCHA v2 (checkbox). */
+  | 'RECAPTCHA'
+  /** Cloudflare Turnstile. */
+  | 'TURNSTILE';
 
 export type ChangePasswordInput = {
   currentPassword: string;
@@ -2689,15 +2945,35 @@ export type LoginStatus =
   | 'OK';
 
 export type PublicSubscribeInput = {
+  /** Token from the reCAPTCHA or Turnstile widget. */
+  captchaToken?: string | null | undefined;
   customFields?: Array<CustomFieldValueInput> | null | undefined;
   email: string;
   gdprConsent?: boolean | null | undefined;
   listToken: string;
   name?: string | null | undefined;
-  recaptchaToken?: string | null | undefined;
   referrer?: string | null | undefined;
   /** Honeypot; must be empty. */
   website?: string | null | undefined;
+};
+
+export type RenderPreviewInput = {
+  brandId: string;
+  /** Templatical `TemplateContent`. */
+  content: unknown;
+  /**
+   * The list whose fields and segments apply (and where
+   * `recipientEmail` is looked up; otherwise every list of the brand).
+   */
+  listId?: string | null | undefined;
+  /**
+   * Preview as the subscriber with this address (the test-email
+   * dialog's recipient). Ignored when `subscriberId` is set.
+   */
+  recipientEmail?: string | null | undefined;
+  subject?: string | null | undefined;
+  /** Preview as this subscriber. */
+  subscriberId?: string | null | undefined;
 };
 
 export type RestrictionsInput = {
@@ -3191,14 +3467,14 @@ export type BrandsDeleteMutationVariables = Exact<{
 
 export type BrandsDeleteMutation = { deleteBrand: boolean };
 
-export type BrandSettingsFieldsFragment = { id: string, name: string, fromName: string | null, fromEmail: string | null, replyTo: string | null, logoUrl: string | null, queryString: string | null, trackOpens: boolean, trackClicks: boolean, defaultDoubleOptIn: boolean, hideListsFromPreferences: boolean, allowedAttachments: string | null, testEmailPrefix: string | null, gdprOnly: boolean, gdprOnlyAutoresponders: boolean, gdprOptions: boolean, recaptchaSiteKey: string | null, recaptchaSecretSet: boolean, customDomain: string | null, customDomainProtocol: string | null, customDomainEnabled: boolean, sesIdentityStatus: SesIdentityStatus, smtp: { host: string | null, port: number | null, security: SmtpSecurity, username: string | null, passwordSet: boolean }, quota: { allocated: number | null, used: number, resetDay: number | null, nextResetAt: string | null }, restrictions: { campaignsOnly: boolean, templatesOnly: boolean, listsOnly: boolean } };
+export type BrandSettingsFieldsFragment = { id: string, name: string, fromName: string | null, fromEmail: string | null, replyTo: string | null, logoUrl: string | null, queryString: string | null, trackOpens: boolean, trackClicks: boolean, defaultDoubleOptIn: boolean, hideListsFromPreferences: boolean, allowedAttachments: string | null, testEmailPrefix: string | null, gdprOnly: boolean, gdprOnlyAutoresponders: boolean, gdprOptions: boolean, captchaProvider: CaptchaProvider, captchaProviderSetting: CaptchaProvider, captchaSiteKey: string | null, captchaSecretSet: boolean, customDomain: string | null, customDomainProtocol: string | null, customDomainEnabled: boolean, sesIdentityStatus: SesIdentityStatus, smtp: { host: string | null, port: number | null, security: SmtpSecurity, username: string | null, passwordSet: boolean }, quota: { allocated: number | null, used: number, resetDay: number | null, nextResetAt: string | null }, restrictions: { campaignsOnly: boolean, templatesOnly: boolean, listsOnly: boolean } };
 
 export type BrandSettingsQueryVariables = Exact<{
   id: string;
 }>;
 
 
-export type BrandSettingsQuery = { brand: { id: string, name: string, fromName: string | null, fromEmail: string | null, replyTo: string | null, logoUrl: string | null, queryString: string | null, trackOpens: boolean, trackClicks: boolean, defaultDoubleOptIn: boolean, hideListsFromPreferences: boolean, allowedAttachments: string | null, testEmailPrefix: string | null, gdprOnly: boolean, gdprOnlyAutoresponders: boolean, gdprOptions: boolean, recaptchaSiteKey: string | null, recaptchaSecretSet: boolean, customDomain: string | null, customDomainProtocol: string | null, customDomainEnabled: boolean, sesIdentityStatus: SesIdentityStatus, smtp: { host: string | null, port: number | null, security: SmtpSecurity, username: string | null, passwordSet: boolean }, quota: { allocated: number | null, used: number, resetDay: number | null, nextResetAt: string | null }, restrictions: { campaignsOnly: boolean, templatesOnly: boolean, listsOnly: boolean } } | null };
+export type BrandSettingsQuery = { brand: { id: string, name: string, fromName: string | null, fromEmail: string | null, replyTo: string | null, logoUrl: string | null, queryString: string | null, trackOpens: boolean, trackClicks: boolean, defaultDoubleOptIn: boolean, hideListsFromPreferences: boolean, allowedAttachments: string | null, testEmailPrefix: string | null, gdprOnly: boolean, gdprOnlyAutoresponders: boolean, gdprOptions: boolean, captchaProvider: CaptchaProvider, captchaProviderSetting: CaptchaProvider, captchaSiteKey: string | null, captchaSecretSet: boolean, customDomain: string | null, customDomainProtocol: string | null, customDomainEnabled: boolean, sesIdentityStatus: SesIdentityStatus, smtp: { host: string | null, port: number | null, security: SmtpSecurity, username: string | null, passwordSet: boolean }, quota: { allocated: number | null, used: number, resetDay: number | null, nextResetAt: string | null }, restrictions: { campaignsOnly: boolean, templatesOnly: boolean, listsOnly: boolean } } | null };
 
 export type BrandSettingsUpdateMutationVariables = Exact<{
   id: string;
@@ -3206,7 +3482,7 @@ export type BrandSettingsUpdateMutationVariables = Exact<{
 }>;
 
 
-export type BrandSettingsUpdateMutation = { updateBrand: { id: string, name: string, fromName: string | null, fromEmail: string | null, replyTo: string | null, logoUrl: string | null, queryString: string | null, trackOpens: boolean, trackClicks: boolean, defaultDoubleOptIn: boolean, hideListsFromPreferences: boolean, allowedAttachments: string | null, testEmailPrefix: string | null, gdprOnly: boolean, gdprOnlyAutoresponders: boolean, gdprOptions: boolean, recaptchaSiteKey: string | null, recaptchaSecretSet: boolean, customDomain: string | null, customDomainProtocol: string | null, customDomainEnabled: boolean, sesIdentityStatus: SesIdentityStatus, smtp: { host: string | null, port: number | null, security: SmtpSecurity, username: string | null, passwordSet: boolean }, quota: { allocated: number | null, used: number, resetDay: number | null, nextResetAt: string | null }, restrictions: { campaignsOnly: boolean, templatesOnly: boolean, listsOnly: boolean } } };
+export type BrandSettingsUpdateMutation = { updateBrand: { id: string, name: string, fromName: string | null, fromEmail: string | null, replyTo: string | null, logoUrl: string | null, queryString: string | null, trackOpens: boolean, trackClicks: boolean, defaultDoubleOptIn: boolean, hideListsFromPreferences: boolean, allowedAttachments: string | null, testEmailPrefix: string | null, gdprOnly: boolean, gdprOnlyAutoresponders: boolean, gdprOptions: boolean, captchaProvider: CaptchaProvider, captchaProviderSetting: CaptchaProvider, captchaSiteKey: string | null, captchaSecretSet: boolean, customDomain: string | null, customDomainProtocol: string | null, customDomainEnabled: boolean, sesIdentityStatus: SesIdentityStatus, smtp: { host: string | null, port: number | null, security: SmtpSecurity, username: string | null, passwordSet: boolean }, quota: { allocated: number | null, used: number, resetDay: number | null, nextResetAt: string | null }, restrictions: { campaignsOnly: boolean, templatesOnly: boolean, listsOnly: boolean } } };
 
 export type BrandSettingsUploadLogoMutationVariables = Exact<{
   id: string;
@@ -3600,13 +3876,6 @@ export type SendTestEmailMutationVariables = Exact<{
 
 export type SendTestEmailMutation = { sendTestEmail: boolean };
 
-export type ListMergeTagsQueryVariables = Exact<{
-  id: string;
-}>;
-
-
-export type ListMergeTagsQuery = { list: { id: string, mergeTags: Array<{ label: string, value: string, group: string, description: string | null, sample: string | null }> } | null };
-
 export type BrandMediaQueryVariables = Exact<{
   brandId: string;
   first?: number | null | undefined;
@@ -3634,6 +3903,45 @@ export type DeleteMediaAssetsMutationVariables = Exact<{
 export type DeleteMediaAssetsMutation = { deleteMediaAssets: number };
 
 export type MediaAssetFieldsFragment = { id: string, url: string, thumbnailUrl: string | null, filename: string, mimeType: string | null, size: number | null, width: number | null, height: number | null, alt: string | null };
+
+export type PlainTextFromHtmlQueryVariables = Exact<{
+  html: string;
+}>;
+
+
+export type PlainTextFromHtmlQuery = { plainTextFromHtml: string };
+
+export type PersonalizationFieldsFragment = { syntax: string, mergeTags: Array<{ label: string, value: string, group: string | null, sample: string | null, description: string | null }>, logicTags: Array<{ label: string, open: string, close: string, group: string | null, description: string | null }>, displayConditions: Array<{ label: string, before: string, after: string, group: string | null, description: string | null }> };
+
+export type BrandPersonalizationQueryVariables = Exact<{
+  brandId: string;
+}>;
+
+
+export type BrandPersonalizationQuery = { brand: { id: string, personalization: { syntax: string, mergeTags: Array<{ label: string, value: string, group: string | null, sample: string | null, description: string | null }>, logicTags: Array<{ label: string, open: string, close: string, group: string | null, description: string | null }>, displayConditions: Array<{ label: string, before: string, after: string, group: string | null, description: string | null }> } } | null };
+
+export type ListPersonalizationQueryVariables = Exact<{
+  listId: string;
+}>;
+
+
+export type ListPersonalizationQuery = { list: { id: string, personalization: { syntax: string, mergeTags: Array<{ label: string, value: string, group: string | null, sample: string | null, description: string | null }>, logicTags: Array<{ label: string, open: string, close: string, group: string | null, description: string | null }>, displayConditions: Array<{ label: string, before: string, after: string, group: string | null, description: string | null }> } } | null };
+
+export type RenderPreviewQueryVariables = Exact<{
+  input: RenderPreviewInput;
+}>;
+
+
+export type RenderPreviewQuery = { renderPreview: { content: unknown, subject: string | null, subscriberFound: boolean } };
+
+export type PreviewSubscriberSearchQueryVariables = Exact<{
+  listId: string;
+  search?: string | null | undefined;
+  first?: number | null | undefined;
+}>;
+
+
+export type PreviewSubscriberSearchQuery = { list: { id: string, subscribers: { nodes: Array<{ id: string, email: string, name: string | null }> } } | null };
 
 export type ImportJobFieldsFragment = { id: string, mode: ImportMode, status: ImportStatus, filename: string | null, totalRows: number | null, processedRows: number, affected: number, skipped: number, error: string | null, skippedRowsUrl: string | null, startedAt: string, finishedAt: string | null };
 
@@ -3775,7 +4083,7 @@ export type PublicListFormQueryVariables = Exact<{
 }>;
 
 
-export type PublicListFormQuery = { publicListForm: { listName: string, doubleOptIn: boolean, gdprEnabled: boolean, marketingPermission: string | null, whatToExpect: string | null, recaptchaSiteKey: string | null, brand: { name: string, logoUrl: string | null }, customFields: Array<{ name: string, type: CustomFieldType }> } | null };
+export type PublicListFormQuery = { publicListForm: { listName: string, doubleOptIn: boolean, gdprEnabled: boolean, marketingPermission: string | null, whatToExpect: string | null, captchaProvider: CaptchaProvider, captchaSiteKey: string | null, brand: { name: string, logoUrl: string | null }, customFields: Array<{ name: string, type: CustomFieldType }> } | null };
 
 export type PublicSubscribeMutationVariables = Exact<{
   input: PublicSubscribeInput;
@@ -4098,8 +4406,10 @@ export const BrandSettingsFieldsFragmentDoc = `
   gdprOnly
   gdprOnlyAutoresponders
   gdprOptions
-  recaptchaSiteKey
-  recaptchaSecretSet
+  captchaProvider
+  captchaProviderSetting
+  captchaSiteKey
+  captchaSecretSet
   customDomain
   customDomainProtocol
   customDomainEnabled
@@ -4232,6 +4542,32 @@ export const MediaAssetFieldsFragmentDoc = `
   width
   height
   alt
+}
+    `;
+export const PersonalizationFieldsFragmentDoc = `
+    fragment PersonalizationFields on Personalization {
+  syntax
+  mergeTags {
+    label
+    value
+    group
+    sample
+    description
+  }
+  logicTags {
+    label
+    open
+    close
+    group
+    description
+  }
+  displayConditions {
+    label
+    before
+    after
+    group
+    description
+  }
 }
     `;
 export const ImportJobFieldsFragmentDoc = `
@@ -4934,8 +5270,10 @@ export const BrandSettingsDocument = `
   gdprOnly
   gdprOnlyAutoresponders
   gdprOptions
-  recaptchaSiteKey
-  recaptchaSecretSet
+  captchaProvider
+  captchaProviderSetting
+  captchaSiteKey
+  captchaSecretSet
   customDomain
   customDomainProtocol
   customDomainEnabled
@@ -4982,8 +5320,10 @@ export const BrandSettingsUpdateDocument = `
   gdprOnly
   gdprOnlyAutoresponders
   gdprOptions
-  recaptchaSiteKey
-  recaptchaSecretSet
+  captchaProvider
+  captchaProviderSetting
+  captchaSiteKey
+  captchaSecretSet
   customDomain
   customDomainProtocol
   customDomainEnabled
@@ -5787,20 +6127,6 @@ export const SendTestEmailDocument = `
   sendTestEmail(input: $input)
 }
     `;
-export const ListMergeTagsDocument = `
-    query ListMergeTags($id: ListId!) {
-  list(id: $id) {
-    id
-    mergeTags {
-      label
-      value
-      group
-      description
-      sample
-    }
-  }
-}
-    `;
 export const BrandMediaDocument = `
     query BrandMedia($brandId: BrandId!, $first: Int, $after: String, $search: String) {
   brand(id: $brandId) {
@@ -5847,6 +6173,100 @@ export const UploadMediaAssetDocument = `
 export const DeleteMediaAssetsDocument = `
     mutation DeleteMediaAssets($ids: [MediaAssetId!]!) {
   deleteMediaAssets(ids: $ids)
+}
+    `;
+export const PlainTextFromHtmlDocument = `
+    query PlainTextFromHtml($html: String!) {
+  plainTextFromHtml(html: $html)
+}
+    `;
+export const BrandPersonalizationDocument = `
+    query BrandPersonalization($brandId: BrandId!) {
+  brand(id: $brandId) {
+    id
+    personalization {
+      ...PersonalizationFields
+    }
+  }
+}
+    fragment PersonalizationFields on Personalization {
+  syntax
+  mergeTags {
+    label
+    value
+    group
+    sample
+    description
+  }
+  logicTags {
+    label
+    open
+    close
+    group
+    description
+  }
+  displayConditions {
+    label
+    before
+    after
+    group
+    description
+  }
+}`;
+export const ListPersonalizationDocument = `
+    query ListPersonalization($listId: ListId!) {
+  list(id: $listId) {
+    id
+    personalization {
+      ...PersonalizationFields
+    }
+  }
+}
+    fragment PersonalizationFields on Personalization {
+  syntax
+  mergeTags {
+    label
+    value
+    group
+    sample
+    description
+  }
+  logicTags {
+    label
+    open
+    close
+    group
+    description
+  }
+  displayConditions {
+    label
+    before
+    after
+    group
+    description
+  }
+}`;
+export const RenderPreviewDocument = `
+    query RenderPreview($input: RenderPreviewInput!) {
+  renderPreview(input: $input) {
+    content
+    subject
+    subscriberFound
+  }
+}
+    `;
+export const PreviewSubscriberSearchDocument = `
+    query PreviewSubscriberSearch($listId: ListId!, $search: String, $first: Int) {
+  list(id: $listId) {
+    id
+    subscribers(first: $first, search: $search, status: ACTIVE) {
+      nodes {
+        id
+        email
+        name
+      }
+    }
+  }
 }
     `;
 export const ImportsLatestDocument = `
@@ -6143,7 +6563,8 @@ export const PublicListFormDocument = `
     gdprEnabled
     marketingPermission
     whatToExpect
-    recaptchaSiteKey
+    captchaProvider
+    captchaSiteKey
   }
 }
     fragment PublicBrandFields on PublicBrand {
@@ -6888,9 +7309,6 @@ export function getSdk(client: GraphQLClient, withWrapper: SdkFunctionWrapper = 
     SendTestEmail(variables: SendTestEmailMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<SendTestEmailMutation> {
       return withWrapper((wrappedRequestHeaders) => client.request<SendTestEmailMutation>({ document: SendTestEmailDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'SendTestEmail', 'mutation', variables);
     },
-    ListMergeTags(variables: ListMergeTagsQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<ListMergeTagsQuery> {
-      return withWrapper((wrappedRequestHeaders) => client.request<ListMergeTagsQuery>({ document: ListMergeTagsDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'ListMergeTags', 'query', variables);
-    },
     BrandMedia(variables: BrandMediaQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<BrandMediaQuery> {
       return withWrapper((wrappedRequestHeaders) => client.request<BrandMediaQuery>({ document: BrandMediaDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'BrandMedia', 'query', variables);
     },
@@ -6899,6 +7317,21 @@ export function getSdk(client: GraphQLClient, withWrapper: SdkFunctionWrapper = 
     },
     DeleteMediaAssets(variables: DeleteMediaAssetsMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<DeleteMediaAssetsMutation> {
       return withWrapper((wrappedRequestHeaders) => client.request<DeleteMediaAssetsMutation>({ document: DeleteMediaAssetsDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'DeleteMediaAssets', 'mutation', variables);
+    },
+    PlainTextFromHtml(variables: PlainTextFromHtmlQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<PlainTextFromHtmlQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<PlainTextFromHtmlQuery>({ document: PlainTextFromHtmlDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'PlainTextFromHtml', 'query', variables);
+    },
+    BrandPersonalization(variables: BrandPersonalizationQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<BrandPersonalizationQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<BrandPersonalizationQuery>({ document: BrandPersonalizationDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'BrandPersonalization', 'query', variables);
+    },
+    ListPersonalization(variables: ListPersonalizationQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<ListPersonalizationQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<ListPersonalizationQuery>({ document: ListPersonalizationDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'ListPersonalization', 'query', variables);
+    },
+    RenderPreview(variables: RenderPreviewQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<RenderPreviewQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<RenderPreviewQuery>({ document: RenderPreviewDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'RenderPreview', 'query', variables);
+    },
+    PreviewSubscriberSearch(variables: PreviewSubscriberSearchQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<PreviewSubscriberSearchQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<PreviewSubscriberSearchQuery>({ document: PreviewSubscriberSearchDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'PreviewSubscriberSearch', 'query', variables);
     },
     ImportsLatest(variables: ImportsLatestQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<ImportsLatestQuery> {
       return withWrapper((wrappedRequestHeaders) => client.request<ImportsLatestQuery>({ document: ImportsLatestDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'ImportsLatest', 'query', variables);

@@ -1,5 +1,6 @@
 "use client"
 
+import { CaptchaWidget, type CaptchaHandle } from "./captcha-widget"
 import * as React from "react"
 import { Controller, useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -106,6 +107,10 @@ export function SubscribeForm({
   const [error, setError] = React.useState<unknown>(null)
   const [outcome, setOutcome] = React.useState<SchemaSubscribeOutcome | null>(null)
   const [statusResult, setStatusResult] = React.useState<Result | null>(() => resultForStatus(initialStatus))
+  const captchaRef = React.useRef<CaptchaHandle>(null)
+  const [captchaToken, setCaptchaToken] = React.useState<string | null>(null)
+  const [captchaError, setCaptchaError] = React.useState<string | null>(null)
+  const needsCaptcha = info.captchaProvider !== "NONE" && !!info.captchaSiteKey
 
   const schema = React.useMemo(
     () =>
@@ -135,6 +140,10 @@ export function SubscribeForm({
 
   async function onSubmit(values: Values) {
     setError(null)
+    if (needsCaptcha && !captchaToken) {
+      setCaptchaError("Please complete the captcha.")
+      return
+    }
     try {
       const { subscribe } = await sdk().PublicSubscribe({
         input: {
@@ -142,6 +151,7 @@ export function SubscribeForm({
           email: values.email,
           name: values.name || null,
           website: values.website,
+          captchaToken: captchaToken ?? undefined,
           gdprConsent: values.gdprConsent,
           referrer: typeof document !== "undefined" ? document.referrer || null : null,
           customFields: info.customFields.map((f) => ({
@@ -157,6 +167,8 @@ export function SubscribeForm({
       setOutcome(subscribe.outcome)
     } catch (err) {
       setError(err)
+      // Tokens are single-use: get a fresh one for the retry.
+      captchaRef.current?.reset()
     }
   }
 
@@ -179,7 +191,7 @@ export function SubscribeForm({
   }
 
   return (
-    <form onSubmit={form.handleSubmit(onSubmit)} noValidate>
+    <form onSubmit={(event) => void form.handleSubmit(onSubmit)(event)} noValidate>
       <FieldGroup>
         <FormError error={error} />
         <Controller
@@ -261,6 +273,21 @@ export function SubscribeForm({
               </Field>
             )}
           />
+        )}
+        {needsCaptcha && (
+          <Field data-invalid={!!captchaError || undefined}>
+            <CaptchaWidget
+              ref={captchaRef}
+              provider={info.captchaProvider}
+              siteKey={info.captchaSiteKey ?? ""}
+              onToken={(token) => {
+                setCaptchaToken(token)
+                if (token) setCaptchaError(null)
+              }}
+              onError={setCaptchaError}
+            />
+            {captchaError && <FieldError>{captchaError}</FieldError>}
+          </Field>
         )}
         <Field>
           <Button type="submit" disabled={form.formState.isSubmitting}>

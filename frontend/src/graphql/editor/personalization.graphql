@@ -1,0 +1,63 @@
+fragment PersonalizationFields on Personalization {
+  syntax
+  mergeTags {
+    label
+    value
+    group
+    sample
+    description
+  }
+  logicTags {
+    label
+    open
+    close
+    group
+    description
+  }
+  displayConditions {
+    label
+    before
+    after
+    group
+    description
+  }
+}
+
+query BrandPersonalization($brandId: BrandId!) {
+  brand(id: $brandId) {
+    id
+    personalization {
+      ...PersonalizationFields
+    }
+  }
+}
+
+query ListPersonalization($listId: ListId!) {
+  list(id: $listId) {
+    id
+    personalization {
+      ...PersonalizationFields
+    }
+  }
+}
+
+query RenderPreview($input: RenderPreviewInput!) {
+  renderPreview(input: $input) {
+    content
+    subject
+    subscriberFound
+  }
+}
+
+query PreviewSubscriberSearch($listId: ListId!, $search: String, $first: Int) {
+  list(id: $listId) {
+    id
+    subscribers(first: $first, search: $search, status: ACTIVE) {
+      nodes {
+        id
+        email
+        name
+      }
+    }
+  }
+}

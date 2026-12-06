@@ -6,19 +6,6 @@ mutation SendTestEmail($input: SendTestEmailInput!) {
   sendTestEmail(input: $input)
 }
 
-query ListMergeTags($id: ListId!) {
-  list(id: $id) {
-    id
-    mergeTags {
-      label
-      value
-      group
-      description
-      sample
-    }
-  }
-}
-
 query BrandMedia($brandId: BrandId!, $first: Int, $after: String, $search: String) {
   brand(id: $brandId) {
     id
@@ -54,4 +41,8 @@ fragment MediaAssetFields on MediaAsset {
   width
   height
   alt
+}
+
+query PlainTextFromHtml($html: String!) {
+  plainTextFromHtml(html: $html)
 }

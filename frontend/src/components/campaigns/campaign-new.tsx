@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { MergeTagInput, PERSONALIZE_HINT, useMergeTagOptions } from "@/components/email-editor/merge-tag-picker"
 import { useSdkMutation, useSdkQuery } from "@/lib/graphql/hooks"
 import { brandHref } from "@/lib/routes"
 
@@ -36,6 +37,7 @@ export function CampaignNew({ brandId }: { brandId: string }) {
   const { data, isPending } = useSdkQuery("CampaignNewDefaults", { brandId })
   const brand = data?.brand
 
+  const tags = useMergeTagOptions(brandId)
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: { title: "", subject: "", fromName: "", fromEmail: "", replyTo: "", templateId: null },
@@ -103,9 +105,8 @@ export function CampaignNew({ brandId }: { brandId: string }) {
 
   return (
     <PageBody className="max-w-3xl">
-      <SetBreadcrumbs
+      <SetBreadcrumbs brandId={brandId}
         items={[
-          { label: brand?.name ?? "Brand", href: brandHref(brandId) },
           { label: "Campaigns", href: brandHref(brandId, "campaigns") },
           { label: "New campaign" },
         ]}
@@ -130,7 +131,28 @@ export function CampaignNew({ brandId }: { brandId: string }) {
                   placeholder: "December newsletter",
                   description: "Internal only — subscribers never see this.",
                 })}
-                {text("subject", "Subject line", { placeholder: "Our biggest update of the year" })}
+                <Controller
+                name="subject"
+                control={form.control}
+                render={({ field, fieldState }) => (
+                  <Field data-invalid={fieldState.invalid || undefined}>
+                    <FieldLabel htmlFor="campaign-subject">Subject line</FieldLabel>
+                    <MergeTagInput
+                      id="campaign-subject"
+                      ref={field.ref}
+                      name={field.name}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      onBlur={field.onBlur}
+                      tags={tags}
+                      placeholder="Our biggest update of the year"
+                      aria-invalid={fieldState.invalid || undefined}
+                    />
+                    <FieldDescription>{PERSONALIZE_HINT}</FieldDescription>
+                    <FieldError errors={[fieldState.error]} />
+                  </Field>
+                )}
+              />
                 <div className="grid gap-4 md:grid-cols-2">
                   {text("fromName", "From name")}
                   {text("fromEmail", "From email", { type: "email" })}

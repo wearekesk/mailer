@@ -15,8 +15,10 @@ fragment BrandSettingsFields on Brand {
   gdprOnly
   gdprOnlyAutoresponders
   gdprOptions
-  recaptchaSiteKey
-  recaptchaSecretSet
+  captchaProvider
+  captchaProviderSetting
+  captchaSiteKey
+  captchaSecretSet
   customDomain
   customDomainProtocol
   customDomainEnabled

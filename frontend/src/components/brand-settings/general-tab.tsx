@@ -1,7 +1,7 @@
 "use client"
 
 import { zodResolver } from "@hookform/resolvers/zod"
-import { Controller, useForm, type Control } from "react-hook-form"
+import { Controller, useForm, useWatch, type Control } from "react-hook-form"
 import { z } from "zod"
 
 import { Button } from "@/components/ui/button"
@@ -25,11 +25,13 @@ import {
   FieldSet,
   FieldTitle,
 } from "@/components/ui/field"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import type { BrandSettingsFieldsFragment } from "@/gql/sdk"
+import type { BrandSettingsFieldsFragment, SchemaCaptchaProvider } from "@/gql/sdk"
 import { useSdkMutation } from "@/lib/graphql/hooks"
 import { nullable, toBrandInput } from "./brand-input"
 
@@ -50,8 +52,9 @@ const schema = z.object({
   gdprOnly: z.boolean(),
   gdprOnlyAutoresponders: z.boolean(),
   gdprOptions: z.boolean(),
-  recaptchaSiteKey: z.string(),
-  recaptchaSecretKey: z.string(),
+  captchaProvider: z.enum(["NONE", "RECAPTCHA", "TURNSTILE"]),
+  captchaSiteKey: z.string(),
+  captchaSecretKey: z.string(),
   customDomain: z.string(),
   customDomainProtocol: z.enum(["https", "http"]),
   customDomainEnabled: z.boolean(),
@@ -102,6 +105,80 @@ function TextField({
   )
 }
 
+const CAPTCHA_ITEMS: { label: string; value: SchemaCaptchaProvider }[] = [
+  { label: "None", value: "NONE" },
+  { label: "Google reCAPTCHA v2", value: "RECAPTCHA" },
+  { label: "Cloudflare Turnstile", value: "TURNSTILE" },
+]
+
+function CaptchaProviderField({ control }: { control: Control<Values> }) {
+  return (
+    <Controller
+      name="captchaProvider"
+      control={control}
+      render={({ field }) => (
+        <Field>
+          <FieldLabel htmlFor="brand-captchaProvider">Provider</FieldLabel>
+          <Select
+            items={CAPTCHA_ITEMS}
+            value={field.value}
+            onValueChange={(value) => value && field.onChange(value)}
+          >
+            <SelectTrigger id="brand-captchaProvider" className="w-full md:w-72">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {CAPTCHA_ITEMS.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </Field>
+      )}
+    />
+  )
+}
+
+function CaptchaHelp({
+  provider,
+  active,
+}: {
+  provider: SchemaCaptchaProvider
+  active: SchemaCaptchaProvider
+}) {
+  const turnstile = provider === "TURNSTILE"
+  return (
+    <Alert>
+      <AlertDescription>
+        {turnstile ? (
+          <>
+            Create a widget in the{" "}
+            <a href="https://dash.cloudflare.com/?to=/:account/turnstile" target="_blank" rel="noreferrer">
+              Cloudflare dashboard → Turnstile
+            </a>{" "}
+            and add your subscribe form&apos;s domain. Copy its site key and secret key here.
+          </>
+        ) : (
+          <>
+            Register a <strong>reCAPTCHA v2 (“I&apos;m not a robot”)</strong> site in the{" "}
+            <a href="https://www.google.com/recaptcha/admin/create" target="_blank" rel="noreferrer">
+              Google reCAPTCHA admin console
+            </a>{" "}
+            and add your subscribe form&apos;s domain. Copy its site key and secret key here.
+          </>
+        )}{" "}
+        {active === provider
+          ? "Active on your subscribe forms."
+          : "It turns on once both keys are saved."}
+      </AlertDescription>
+    </Alert>
+  )
+}
+
 function SwitchField({
   control,
   name,
@@ -148,8 +225,9 @@ export function GeneralTab({ brand }: { brand: BrandSettingsFieldsFragment }) {
       gdprOnly: brand.gdprOnly,
       gdprOnlyAutoresponders: brand.gdprOnlyAutoresponders,
       gdprOptions: brand.gdprOptions,
-      recaptchaSiteKey: brand.recaptchaSiteKey ?? "",
-      recaptchaSecretKey: "",
+      captchaProvider: brand.captchaProviderSetting,
+      captchaSiteKey: brand.captchaSiteKey ?? "",
+      captchaSecretKey: "",
       customDomain: brand.customDomain ?? "",
       customDomainProtocol: brand.customDomainProtocol === "http" ? "http" : "https",
       customDomainEnabled: brand.customDomainEnabled,
@@ -178,8 +256,9 @@ export function GeneralTab({ brand }: { brand: BrandSettingsFieldsFragment }) {
         gdprOnly: v.gdprOnly,
         gdprOnlyAutoresponders: v.gdprOnlyAutoresponders,
         gdprOptions: v.gdprOptions,
-        recaptchaSiteKey: nullable(v.recaptchaSiteKey),
-        ...(v.recaptchaSecretKey ? { recaptchaSecretKey: v.recaptchaSecretKey } : {}),
+        captchaProvider: v.captchaProvider,
+        captchaSiteKey: nullable(v.captchaSiteKey),
+        ...(v.captchaSecretKey ? { captchaSecretKey: v.captchaSecretKey } : {}),
         customDomain: nullable(v.customDomain),
         customDomainProtocol: v.customDomainProtocol,
         customDomainEnabled: v.customDomainEnabled,
@@ -188,6 +267,7 @@ export function GeneralTab({ brand }: { brand: BrandSettingsFieldsFragment }) {
   )
 
   const c = form.control
+  const captchaProvider = useWatch({ control: c, name: "captchaProvider" })
   return (
     <form onSubmit={onSubmit}>
       <Card>
@@ -268,17 +348,25 @@ export function GeneralTab({ brand }: { brand: BrandSettingsFieldsFragment }) {
             <FieldSeparator />
             <FieldSet>
               <FieldLegend>Spam protection</FieldLegend>
-              <FieldDescription>Google reCAPTCHA v2 keys for hosted subscribe forms.</FieldDescription>
-              <FieldGroup className="grid gap-4 md:grid-cols-2">
-                <TextField control={c} name="recaptchaSiteKey" label="Site key" />
-                <TextField
-                  control={c}
-                  name="recaptchaSecretKey"
-                  label="Secret key"
-                  type="password"
-                  placeholder={brand.recaptchaSecretSet ? "•••••••• (unchanged)" : ""}
-                  description={brand.recaptchaSecretSet ? "Leave blank to keep the stored secret." : undefined}
-                />
+              <FieldDescription>Add a captcha to the hosted and embedded subscribe forms.</FieldDescription>
+              <FieldGroup>
+                <CaptchaProviderField control={c} />
+                {captchaProvider !== "NONE" && (
+                  <>
+                    <CaptchaHelp provider={captchaProvider} active={brand.captchaProvider} />
+                    <div className="grid gap-4 md:grid-cols-2">
+                      <TextField control={c} name="captchaSiteKey" label="Site key" />
+                      <TextField
+                        control={c}
+                        name="captchaSecretKey"
+                        label="Secret key"
+                        type="password"
+                        placeholder={brand.captchaSecretSet ? "•••••••• (stored)" : ""}
+                        description={brand.captchaSecretSet ? "Stored. Leave blank to keep it." : undefined}
+                      />
+                    </div>
+                  </>
+                )}
               </FieldGroup>
             </FieldSet>
             <FieldSeparator />

@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
+import { MergeTagInput, PERSONALIZE_HINT, useMergeTagOptions } from "@/components/email-editor/merge-tag-picker"
 import { formatBytes } from "@/lib/format"
 import { useSdkMutation } from "@/lib/graphql/hooks"
 import type { EditableCampaign } from "./types"
@@ -119,6 +120,7 @@ function Attachments({ campaign }: { campaign: EditableCampaign }) {
 }
 
 export function DetailsStep({ campaign, onNext }: { campaign: EditableCampaign; onNext: () => void }) {
+  const tags = useMergeTagOptions(campaign.brand.id, campaign.audience.lists.nodes[0]?.id)
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -203,7 +205,28 @@ export function DetailsStep({ campaign, onNext }: { campaign: EditableCampaign; 
           <CardContent>
             <FieldGroup>
               {text("title", "Campaign name", { description: "Internal only." })}
-              {text("subject", "Subject line")}
+              <Controller
+                name="subject"
+                control={form.control}
+                render={({ field, fieldState }) => (
+                  <Field data-invalid={fieldState.invalid || undefined}>
+                    <FieldLabel htmlFor="details-subject">Subject line</FieldLabel>
+                    <MergeTagInput
+                      id="details-subject"
+                      ref={field.ref}
+                      name={field.name}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      onBlur={field.onBlur}
+                      tags={tags}
+                      placeholder="Our biggest update of the year"
+                      aria-invalid={fieldState.invalid || undefined}
+                    />
+                    <FieldDescription>{PERSONALIZE_HINT}</FieldDescription>
+                    <FieldError errors={[fieldState.error]} />
+                  </Field>
+                )}
+              />
               <div className="grid gap-4 md:grid-cols-2">
                 {text("fromName", "From name")}
                 {text("fromEmail", "From email", { type: "email" })}

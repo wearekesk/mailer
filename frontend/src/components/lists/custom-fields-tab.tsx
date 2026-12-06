@@ -15,7 +15,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import type { SchemaCustomFieldType } from "@/gql/sdk"
-import { useSdkMutation } from "@/lib/graphql/hooks"
+import { useSdkMutation, useSdkQuery } from "@/lib/graphql/hooks"
 
 export function CustomFieldsTab({
   listId,
@@ -27,9 +27,14 @@ export function CustomFieldsTab({
   loading?: boolean
 }) {
   const [name, setName] = React.useState("")
+  // The backend owns the Liquid token for each field (List.personalization).
+  const personalization = useSdkQuery("ListPersonalization", { listId }, { staleTime: 60_000 })
+  const tagFor = (field: string) =>
+    personalization.data?.list?.personalization.mergeTags.find((t) => t.label.toLowerCase() === field.toLowerCase())
+      ?.value
   const [type, setType] = React.useState<SchemaCustomFieldType>("TEXT")
   const [toDelete, setToDelete] = React.useState<string | null>(null)
-  const invalidate = ["ListDetail", "ListMergeTags", "SegmentsDetail", "AutorespondersForList"] as const
+  const invalidate = ["ListDetail", "ListPersonalization", "SegmentsDetail", "AutorespondersForList"] as const
 
   const add = useSdkMutation("ListsAddCustomField", {
     invalidate: [...invalidate],
@@ -45,7 +50,7 @@ export function CustomFieldsTab({
         <CardHeader>
           <CardTitle>Custom fields</CardTitle>
           <CardDescription>
-            Extra data per subscriber. Use them in emails as <code>[Field name]</code> and in segments.
+            Extra data per subscriber. Use them in emails through the Personalize menu (Liquid tags) and in segments.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -85,7 +90,11 @@ export function CustomFieldsTab({
                         </Badge>
                       </TableCell>
                       <TableCell>
-                        <code className="text-muted-foreground">[{field.name}]</code>
+                        {personalization.isPending ? (
+                          <Skeleton className="h-4 w-32" />
+                        ) : (
+                          <code className="text-muted-foreground">{tagFor(field.name) ?? "—"}</code>
+                        )}
                       </TableCell>
                       <TableCell className="text-right">
                         <Button

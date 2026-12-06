@@ -4,18 +4,24 @@ import * as React from "react"
 import Link from "next/link"
 import { ArrowLeftIcon, CircleAlertIcon, CircleCheckIcon, ClockIcon, EyeIcon, Settings2Icon } from "lucide-react"
 
-import { EmailEditorLazy, type EmailContent } from "@/components/email-editor/email-editor-lazy"
+import { EmailEditorLazy } from "@/components/email-editor/email-editor-lazy"
+import { MergeTagInput, useMergeTagOptions } from "@/components/email-editor/merge-tag-picker"
+import {
+  PlainTextPanel,
+  usePlainTextContent,
+  type ContentSaveInput,
+} from "@/components/email-editor/plain-text-panel"
 import { UnsavedChangesGuard } from "@/components/email-editor/unsaved-changes-guard"
 import { SetBreadcrumbs } from "@/components/shell/breadcrumbs"
 import { useMe } from "@/components/shell/me-context"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
-import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/toast"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { errorMessage } from "@/lib/graphql/errors"
@@ -101,14 +107,11 @@ function EditorScreen({ brandId, listId, email }: { brandId: string; listId: str
     })
   }
 
-  const onSave = React.useCallback(
-    async (content: EmailContent) => {
+  const save = React.useCallback(
+    async (content: ContentSaveInput) => {
       setSaveState("saving")
       try {
-        await sdk().AutorespondersUpdateEmailContent({
-          id: email.id,
-          content: { templateJson: content.templateJson, html: content.html, plainText: content.plainText },
-        })
+        await sdk().AutorespondersUpdateEmailContent({ id: email.id, content })
         setSaveState("saved")
         setDirty(false)
       } catch (error) {
@@ -119,14 +122,22 @@ function EditorScreen({ brandId, listId, email }: { brandId: string; listId: str
     [email.id]
   )
 
+  const plain = usePlainTextContent({
+    templateJson: email.templateJson,
+    html: email.html,
+    plainText: email.plainText,
+    save,
+  })
+  const tags = useMergeTagOptions(brandId, listId)
+
   const onDirtyChange = React.useCallback((isDirty: boolean) => {
     setDirty(isDirty)
     if (isDirty) setSaveState((s) => (s === "saving" ? s : "dirty"))
   }, [])
 
   return (
-    <div className="flex flex-col">
-      <SetBreadcrumbs
+    <Tabs defaultValue="design" className="flex flex-col gap-0">
+      <SetBreadcrumbs brandId={brandId}
         items={[
           { label: "Lists", href: brandHref(brandId, "lists") },
           { label: email.autoresponder.list.name, href: backHref },
@@ -139,16 +150,27 @@ function EditorScreen({ brandId, listId, email }: { brandId: string; listId: str
           <ArrowLeftIcon />
         </Button>
         <Separator orientation="vertical" className="data-vertical:h-4 data-vertical:self-auto" />
-        <Input
-          aria-label="Subject"
-          className="h-8 max-w-md min-w-0 flex-1"
-          value={subject}
-          onChange={(e) => setSubject(e.target.value)}
-          onBlur={saveSubject}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") e.currentTarget.blur()
-          }}
-        />
+        <div className="max-w-md min-w-0 flex-1">
+          <MergeTagInput
+            aria-label="Subject"
+            title="Subject — insert personalization tags with Personalize"
+            placeholder="Subject"
+            value={subject}
+            onValueChange={setSubject}
+            tags={tags}
+            onBlur={(e) => {
+              // Picking a tag focuses the popover; save once focus leaves the group.
+              if (!e.currentTarget.closest("[data-slot=input-group]")?.contains(e.relatedTarget as Node)) saveSubject()
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur()
+            }}
+          />
+        </div>
+        <TabsList className="hidden md:inline-flex">
+          <TabsTrigger value="design">Design</TabsTrigger>
+          <TabsTrigger value="plain">Plain text</TabsTrigger>
+        </TabsList>
         <Badge variant="outline" className="hidden lg:inline-flex">
           <ClockIcon />
           {delayLabel(email.delayAmount, email.delayUnit, email.autoresponder.type)}
@@ -184,13 +206,13 @@ function EditorScreen({ brandId, listId, email }: { brandId: string; listId: str
         </div>
       </div>
       {/* 3.5rem app header + 3.5rem editor bar. No overflow-hidden/transform ancestors here. */}
-      <div className="h-[calc(100svh-7rem)] min-h-[32rem]">
+      <TabsContent value="design" keepMounted className="h-[calc(100svh-7rem)] min-h-[32rem]">
         <EmailEditorLazy
           brandId={brandId}
           listId={listId}
           templateJson={email.templateJson}
           legacyHtml={email.html}
-          onSave={onSave}
+          onSave={plain.onDesignSave}
           onDirtyChange={onDirtyChange}
           onError={(error) => toast.add({ title: "Editor error", description: error.message, type: "error" })}
           testEmail={{
@@ -201,10 +223,13 @@ function EditorScreen({ brandId, listId, email }: { brandId: string; listId: str
             fromEmail: email.fromEmail ?? email.autoresponder.list.brand.fromEmail,
           }}
         />
-      </div>
+      </TabsContent>
+      <TabsContent value="plain" className="h-[calc(100svh-7rem)] min-h-[32rem] overflow-y-auto">
+        <PlainTextPanel state={plain} brandId={brandId} listId={listId} />
+      </TabsContent>
       <UnsavedChangesGuard dirty={dirty || saveState === "saving"} />
       <AutoresponderEmailSettingsSheet email={email} open={settingsOpen} onOpenChange={setSettingsOpen} />
-    </div>
+    </Tabs>
   )
 }
 

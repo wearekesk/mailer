@@ -5,10 +5,13 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ArrowLeftIcon, CheckIcon, CircleAlertIcon, ExternalLinkIcon, SendIcon } from "lucide-react"
 
+import { EmailEditorLazy } from "@/components/email-editor/email-editor-lazy"
 import {
-  EmailEditorLazy,
-  type EmailContent,
-} from "@/components/email-editor/email-editor-lazy"
+  PlainTextPanel,
+  usePlainTextContent,
+  type ContentSaveInput,
+  type PlainTextState,
+} from "@/components/email-editor/plain-text-panel"
 import { UnsavedChangesGuard } from "@/components/email-editor/unsaved-changes-guard"
 import { SetBreadcrumbs } from "@/components/shell/breadcrumbs"
 import { Badge } from "@/components/ui/badge"
@@ -17,7 +20,9 @@ import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/toast"
+import type { TemplatesEditorQuery } from "@/gql/sdk"
 import { files } from "@/lib/files"
 import { errorMessage } from "@/lib/graphql/errors"
 import { useSdkMutation, useSdkQuery } from "@/lib/graphql/hooks"
@@ -71,14 +76,11 @@ export function TemplateEditor({ brandId, templateId }: { brandId: string; templ
       router.push(brandHref(brandId, `campaigns/${encodeURIComponent(res.createCampaign.id)}/edit?step=details`)),
   })
 
-  const onSave = React.useCallback(
-    async (content: EmailContent) => {
+  const save = React.useCallback(
+    async (content: ContentSaveInput) => {
       setSaveState("saving")
       try {
-        await saveContent.mutateAsync({
-          id: templateId,
-          content: { templateJson: content.templateJson, html: content.html, plainText: content.plainText },
-        })
+        await saveContent.mutateAsync({ id: templateId, content })
         setSaveState("saved")
         setDirty(false)
       } catch (error) {
@@ -114,12 +116,11 @@ export function TemplateEditor({ brandId, templateId }: { brandId: string; templ
   const brand = template?.brand
 
   return (
-    <div className="flex flex-col">
-      <SetBreadcrumbs
+    <Tabs defaultValue="design" className="flex flex-col gap-0">
+      <SetBreadcrumbs brandId={brandId}
         items={[
-          { label: brand?.name ?? "Brand", href: brandHref(brandId) },
           { label: "Templates", href: galleryHref },
-          { label: template?.name ?? "Template" },
+          { label: template?.name ?? null },
         ]}
       />
       <UnsavedChangesGuard dirty={dirty} />
@@ -142,6 +143,10 @@ export function TemplateEditor({ brandId, templateId }: { brandId: string; templ
             className="h-8 max-w-64"
           />
         )}
+        <TabsList className="hidden md:inline-flex">
+          <TabsTrigger value="design">Design</TabsTrigger>
+          <TabsTrigger value="plain">Plain text</TabsTrigger>
+        </TabsList>
         <SaveBadge state={saveState} />
         <div className="ml-auto flex items-center gap-2">
           {template && (
@@ -179,24 +184,56 @@ export function TemplateEditor({ brandId, templateId }: { brandId: string; templ
         </div>
       </div>
       {/* Definite height: viewport − site header (56px) − toolbar (49px). */}
-      <div className="h-[calc(100svh-105px)] min-h-[480px]">
-        {template ? (
+      {template ? (
+        <TemplateContentTabs template={template} brandId={brandId} save={save} onDirty={(d) => {
+          setDirty(d)
+          if (d) setSaveState((s) => (s === "saving" ? s : "idle"))
+        }} />
+      ) : (
+        <div className="h-[calc(100svh-105px)] min-h-[480px]">
+          <Skeleton className="size-full rounded-none" />
+        </div>
+      )}
+    </Tabs>
+  )
+}
+
+type LoadedTemplate = NonNullable<TemplatesEditorQuery["template"]>
+
+/** Design + plain-text panels; mounted once the template has loaded so the plain-text state seeds correctly. */
+function TemplateContentTabs({
+  template,
+  brandId,
+  save,
+  onDirty,
+}: {
+  template: LoadedTemplate
+  brandId: string
+  save: (content: ContentSaveInput) => Promise<void>
+  onDirty: (dirty: boolean) => void
+}) {
+  const plain: PlainTextState = usePlainTextContent({
+    templateJson: template.templateJson,
+    html: template.html,
+    plainText: template.plainText,
+    save,
+  })
+  return (
+    <>
+      <TabsContent value="design" keepMounted className="h-[calc(100svh-105px)] min-h-[480px]">
           <EmailEditorLazy
             brandId={brandId}
             templateJson={template.templateJson}
             legacyHtml={template.html}
-            onSave={onSave}
-            onDirtyChange={(d) => {
-              setDirty(d)
-              if (d) setSaveState((s) => (s === "saving" ? s : "idle"))
-            }}
+            onSave={plain.onDesignSave}
+            onDirtyChange={onDirty}
             onError={(error) => toast.add({ title: "Editor error", description: error.message, type: "error" })}
             testEmail={{ subject: template.name, fromName: template.fromName, fromEmail: template.fromEmail }}
           />
-        ) : (
-          <Skeleton className="size-full rounded-none" />
-        )}
-      </div>
-    </div>
+      </TabsContent>
+      <TabsContent value="plain" className="h-[calc(100svh-105px)] min-h-[480px] overflow-y-auto">
+        <PlainTextPanel state={plain} brandId={brandId} />
+      </TabsContent>
+    </>
   )
 }

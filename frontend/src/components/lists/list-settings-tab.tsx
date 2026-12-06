@@ -1,6 +1,11 @@
 "use client"
 
 import * as React from "react"
+import {
+  MergeTagTextarea,
+  useMergeTagOptions,
+  type MergeTagOption,
+} from "@/components/email-editor/merge-tag-picker"
 import { useRouter } from "next/navigation"
 import { Controller, useForm, useWatch, type Control } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -138,7 +143,9 @@ function EmailSettingsFields({
   description,
   enabledLabel,
   watchEnabled,
+  tags,
 }: {
+  tags: MergeTagOption[]
   control: Control<Values>
   name: EmailKey
   legend: string
@@ -183,8 +190,17 @@ function EmailSettingsFields({
               render={({ field }) => (
                 <Field>
                   <FieldLabel htmlFor={`ls-${name}-body`}>Message (HTML)</FieldLabel>
-                  <Textarea id={`ls-${name}-body`} rows={6} className="font-mono text-xs" {...field} />
-                  <FieldDescription>Supports merge tags like [Name] and [unsubscribe].</FieldDescription>
+                  <MergeTagTextarea
+                    id={`ls-${name}-body`}
+                    rows={6}
+                    className="font-mono text-xs"
+                    name={field.name}
+                    value={field.value ?? ""}
+                    onValueChange={field.onChange}
+                    onBlur={field.onBlur}
+                    tags={tags}
+                  />
+                  <FieldDescription>Insert personalization (Liquid) tags with Personalize.</FieldDescription>
                 </Field>
               )}
             />
@@ -196,6 +212,7 @@ function EmailSettingsFields({
 }
 
 function SettingsForm({ brandId, list }: { brandId: string; list: ListSettings }) {
+  const tags = useMergeTagOptions(brandId, list.id)
   const router = useRouter()
   const [confirmDelete, setConfirmDelete] = React.useState(false)
   const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: toValues(list) })
@@ -269,10 +286,11 @@ function SettingsForm({ brandId, list }: { brandId: string; list: ListSettings }
             />
             {doubleOptIn && (
               <EmailSettingsFields
+                tags={tags}
                 control={control}
                 name="confirmationEmail"
                 legend="Confirmation email"
-                description="Sent to new signups. Include the [confirmation_link] tag."
+                description="Sent to new signups. Include the confirmation link tag (Personalize → Links)."
                 watchEnabled
               />
             )}
@@ -305,6 +323,7 @@ function SettingsForm({ brandId, list }: { brandId: string; list: ListSettings }
         <CardContent>
           <FieldGroup>
             <EmailSettingsFields
+              tags={tags}
               control={control}
               name="thankYouEmail"
               legend="Thank-you email"
@@ -313,6 +332,7 @@ function SettingsForm({ brandId, list }: { brandId: string; list: ListSettings }
               watchEnabled={thankYou}
             />
             <EmailSettingsFields
+              tags={tags}
               control={control}
               name="goodbyeEmail"
               legend="Goodbye email"

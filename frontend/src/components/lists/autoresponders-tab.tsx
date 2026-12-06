@@ -53,6 +53,7 @@ import type {
 } from "@/gql/sdk"
 import { formatNumber } from "@/lib/format"
 import { useSdkMutation, useSdkQuery } from "@/lib/graphql/hooks"
+import { MergeTagInput, PERSONALIZE_HINT, useMergeTagOptions } from "@/components/email-editor/merge-tag-picker"
 import { brandHref } from "@/lib/routes"
 import { AUTORESPONDER_TYPE_LABEL, DELAY_UNITS, delayLabel } from "./autoresponder-utils"
 
@@ -181,6 +182,7 @@ function AddEmailDialog({
 }) {
   const router = useRouter()
   const [subject, setSubject] = React.useState("")
+  const tags = useMergeTagOptions(brandId, listId)
   const [amount, setAmount] = React.useState("1")
   const [unit, setUnit] = React.useState<SchemaDelayUnit>("DAYS")
   const [fromName, setFromName] = React.useState("")
@@ -225,7 +227,8 @@ function AddEmailDialog({
           <FieldGroup>
             <Field>
               <FieldLabel htmlFor="are-subject">Subject</FieldLabel>
-              <Input id="are-subject" autoFocus value={subject} onChange={(e) => setSubject(e.target.value)} />
+              <MergeTagInput id="are-subject" autoFocus value={subject} onValueChange={setSubject} tags={tags} />
+              <FieldDescription>{PERSONALIZE_HINT}</FieldDescription>
             </Field>
             <Field>
               <FieldLabel htmlFor="are-delay">Send</FieldLabel>

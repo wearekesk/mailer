@@ -17,7 +17,8 @@ query PublicListForm($listToken: ListId!) {
     gdprEnabled
     marketingPermission
     whatToExpect
-    recaptchaSiteKey
+    captchaProvider
+    captchaSiteKey
   }
 }
 
