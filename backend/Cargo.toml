@@ -88,7 +88,6 @@ aws-credential-types = "1"
 
 # Templating + regex for personalization tags
 regex = "1"
-geoip2 = "0.1.8"
 
 # GraphQL
 async-graphql = { version = "=8.0.0-rc.5", default-features = false, features = ["chrono", "dataloader", "graphiql", "tempfile"] }
@@ -101,3 +100,8 @@ schemars = "1.2"
 # MJML support
 mrml = "7.0"
 html2text = "0.17"
+maxminddb = "0.33.0"
+arc-swap = "1.9.5"
+ipnet = "2.12.3"
+flate2 = "1.1.11"
+tar = "0.4.46"

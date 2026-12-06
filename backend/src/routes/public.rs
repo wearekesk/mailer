@@ -22,7 +22,7 @@ use crate::services::subscribers::SubscribeOutcome;
 use crate::utils::opaque_id::{List, OpaqueId, Subscriber};
 
 fn ip_key(req: &Request) -> String {
-    crate::graphql::client_ip(req).unwrap_or_else(|| "-".into())
+    crate::utils::client_ip::client_ip(req).unwrap_or_else(|| "-".into())
 }
 
 /// `POST /unsubscribe/:list_token/:subscriber_token`
@@ -122,7 +122,7 @@ pub async fn form_subscribe(
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string)
         }),
-        ip: crate::graphql::client_ip(req),
+        ip: crate::utils::client_ip::client_ip(req),
     };
     match public::subscribe(&state.db, &base, input).await {
         Ok(r) => match r.redirect_url {

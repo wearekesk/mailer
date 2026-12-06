@@ -34,7 +34,7 @@ fn request_info(req: &Request) -> RequestInfo {
             .get(header::USER_AGENT)
             .and_then(|v| v.to_str().ok())
             .map(|s| s.chars().take(512).collect()),
-        ip: crate::graphql::client_ip(req),
+        ip: crate::utils::client_ip::client_ip(req),
         is_head: req.method() == Method::HEAD,
     }
 }

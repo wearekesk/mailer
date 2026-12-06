@@ -1105,6 +1105,8 @@ pub async fn subscribe(
         (_, Some(ip)) => crate::services::geo::country_for_ip(ip),
         _ => None,
     };
+    // Geolocate first, then persist only what `IP_STORAGE` allows.
+    let ip = crate::utils::client_ip::store_ip(ip.as_deref());
     let email = email.trim().to_lowercase();
 
     let Some(list) = lists::Entity::find_by_id(list_id).one(db).await? else {

@@ -117,6 +117,7 @@ pub fn spawn(
     fallback_mailer: Arc<dyn EmailProvider>,
 ) -> tokio::task::JoinHandle<()> {
     let _ = FALLBACK.set(fallback_mailer);
+    crate::services::geo_update::spawn();
     tokio::spawn(async move {
         tracing::info!("Scheduler started (tick = {:?})", TICK_INTERVAL);
         // A crash mid-tick leaves the lock set; this binary is the only
