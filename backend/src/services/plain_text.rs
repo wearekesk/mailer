@@ -11,7 +11,11 @@ const WIDTH: usize = 78;
 /// Render `html` as readable plain text: links become `text [n]` with a
 /// numbered reference list, tables and lists are laid out as text.
 pub fn from_html(html: &str) -> String {
-    let text = html2text::from_read(html.as_bytes(), WIDTH).unwrap_or_default();
+    let raw = html2text::from_read(html.as_bytes(), WIDTH).unwrap_or_default();
+    // html2text writes links as `[label][n]`. A bracketed label such as
+    // `[Unsubscribe]` would then be taken for a legacy personalization tag
+    // and replaced with its URL, so unwrap it to `label [n]`.
+    let text = link_re().replace_all(&raw, "$1 [$2]");
     // Collapse runs of blank lines left by layout tables.
     let mut out = String::with_capacity(text.len());
     let mut blank = 0;
@@ -29,6 +33,11 @@ pub fn from_html(html: &str) -> String {
         out.push('\n');
     }
     out.trim().to_string()
+}
+
+fn link_re() -> &'static regex::Regex {
+    static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    R.get_or_init(|| regex::Regex::new(r"\[([^\[\]\n]+)\]\[(\d+)\]").unwrap())
 }
 
 /// The stored plain text when the sender wrote one, otherwise generated.
@@ -56,6 +65,16 @@ mod tests {
         assert!(t.contains("[unsubscribe]"), "{t}");
         assert!(!t.contains("color:red"), "{t}");
         assert!(!t.contains("\n\n\n"), "{t}");
+    }
+
+    #[test]
+    fn link_labels_are_not_legacy_tags() {
+        let t = from_html(
+            r#"<p><a href="{{ links.unsubscribe }}">Unsubscribe</a> | <a href="[webversion]">Name</a></p>"#,
+        );
+        assert!(t.contains("Unsubscribe [1] | Name [2]"), "{t}");
+        assert!(t.contains("[1]: {{ links.unsubscribe }}"), "{t}");
+        assert!(t.contains("[2]: [webversion]"), "{t}");
     }
 
     #[test]

@@ -260,13 +260,13 @@ export function CampaignReport({ brandId, campaignId }: { brandId: string; campa
             label="Opened"
             value={formatPercent(r.openRate)}
             footer={`${formatCount(r.uniqueOpens, "person", "people")}`}
-            hint={`${formatNumber(r.totalOpens)} total opens`}
+            hint={formatCount(r.totalOpens, "total open")}
           />
           <KpiCard
             label="Clicked"
             value={formatPercent(r.clickRate)}
             footer={`${formatCount(r.uniqueClicks, "person", "people")}`}
-            hint={`${formatNumber(r.totalClicks)} total clicks`}
+            hint={formatCount(r.totalClicks, "total click")}
           />
           <KpiCard
             label="Click-to-open"
