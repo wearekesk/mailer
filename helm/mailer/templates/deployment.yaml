@@ -141,6 +141,8 @@ spec:
             # Same Pod: the backend is reachable on loopback.
             - name: BACKEND_URL
               value: "http://127.0.0.1:{{ .Values.backend.port }}"
+            - name: APP_URL
+              value: {{ .Values.config.appUrl | quote }}
             - name: NEXT_TELEMETRY_DISABLED
               value: "1"
             {{- with .Values.frontend.extraEnv }}
