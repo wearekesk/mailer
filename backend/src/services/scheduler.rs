@@ -49,6 +49,8 @@ const TICK_BUDGET: Duration = Duration::from_secs(12);
 const SEND_BATCH: usize = 200;
 const AR_BATCH: u64 = 200;
 const SESSION_PURGE_EVERY: Duration = Duration::from_secs(3600);
+/// How often idle rate-limiter keys are dropped.
+const RATE_LIMIT_SWEEP_EVERY: Duration = Duration::from_secs(5 * 60);
 /// Custom-field-date autoresponders fire within this window after their
 /// due time (so a long outage doesn't send stale birthday mails).
 const DATE_WINDOW_SECS: i64 = 86_400;
@@ -126,7 +128,13 @@ pub fn spawn(
             tracing::warn!(error = %e, "could not clear the cron lock on startup");
         }
         let mut last_purge: Option<Instant> = None;
+        let mut last_limiter_sweep = Instant::now();
         loop {
+            if last_limiter_sweep.elapsed() >= RATE_LIMIT_SWEEP_EVERY {
+                // Drop idle rate-limit keys so the maps stay bounded.
+                crate::services::rate_limit::retain_recent();
+                last_limiter_sweep = Instant::now();
+            }
             if last_purge.is_none_or(|t| t.elapsed() >= SESSION_PURGE_EVERY) {
                 match crate::auth::sessions::purge_expired(&db).await {
                     Ok(n) if n > 0 => tracing::info!(purged = n, "expired sessions purged"),

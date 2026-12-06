@@ -143,4 +143,20 @@ mod tests {
         ));
         assert!(check(Bucket::TwoFactor, &user_key(id + 1)).is_ok());
     }
+
+    /// Sweeping keeps keys that are still limited (only idle, fully
+    /// replenished keys are dropped).
+    #[test]
+    fn sweep_keeps_active_keys() {
+        let key = format!("sweep-{}", crate::utils::crypto::random_hex(8));
+        for _ in 0..10 {
+            check(Bucket::Login, &key).unwrap();
+        }
+        assert!(len() > 0);
+        retain_recent();
+        assert!(matches!(
+            check(Bucket::Login, &key),
+            Err(AppError::RateLimited)
+        ));
+    }
 }
