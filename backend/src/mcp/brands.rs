@@ -32,6 +32,9 @@ pub struct BrandOut {
     pub logo_url: Option<String>,
     pub smtp_host: Option<String>,
     pub smtp_port: Option<String>,
+    /// smtp | ses (Amazon SES v2 API)
+    pub send_method: String,
+    pub ses_configuration_set: Option<String>,
     /// Monthly sending quota; null = unlimited.
     pub allocated_quota: Option<i32>,
     pub used_quota: i32,
@@ -53,6 +56,12 @@ impl From<apps::Model> for BrandOut {
             default_double_opt_in: b.opt_in.unwrap_or(0) == 1,
             smtp_host: b.smtp_host,
             smtp_port: b.smtp_port,
+            send_method: if b.send_method == crate::services::mailer::SEND_METHOD_SES {
+                "ses".into()
+            } else {
+                "smtp".into()
+            },
+            ses_configuration_set: b.ses_configuration_set,
             allocated_quota: q.allocated,
             used_quota: q.used,
         }
