@@ -30,6 +30,7 @@ pub mod templates;
 pub mod campaigns;
 pub mod content_versions;
 pub mod reports;
+pub mod ws;
 
 use async_graphql::{
     ErrorExtensionValues, MergedObject, MergedSubscription, Schema, ServerError, Value,
@@ -265,6 +266,28 @@ fn error_response(status: StatusCode, e: &AppError) -> Response {
         .body(body.to_string())
 }
 
+/// Whether a socket's credential still resolves to an actor: the
+/// `connection_init` API key if one was sent, else the upgrade request's
+/// session cookie or API key header. Anonymous sockets stay anonymous (and
+/// valid) unless they were authenticated at connect time.
+async fn still_valid(
+    db: &sea_orm::DatabaseConnection,
+    headers: &poem::http::HeaderMap,
+    init_key: Option<&str>,
+    connected_as: Option<i32>,
+) -> crate::utils::errors::AppResult<bool> {
+    if let Some(key) = init_key {
+        return Ok(crate::services::api_keys::actor_for_key(db, key)
+            .await?
+            .is_some());
+    }
+    match crate::auth::request::resolve_actor(db, headers).await {
+        Ok(Some(a)) => Ok(connected_as == Some(a.user_id)),
+        Ok(None) | Err(AppError::Unauthorized) => Ok(connected_as.is_none()),
+        Err(e) => Err(e),
+    }
+}
+
 /// `GET /graphql/ws` — GraphQL subscriptions over WebSocket
 /// (`graphql-transport-ws` / `graphql-ws`).
 ///
@@ -317,24 +340,132 @@ pub async fn graphql_ws(
     };
     let schema = schema.clone();
     let db = state.db.clone();
+    let headers = headers.clone();
+    let connected_as = base.actor.as_ref().map(|a| a.user_id);
     websocket
         .protocols(async_graphql::http::ALL_WEBSOCKET_PROTOCOLS)
-        .on_upgrade(move |stream| {
-            async_graphql_poem::GraphQLWebSocket::new(stream, schema, protocol)
+        .on_upgrade(move |stream| async move {
+            // API key sent in `connection_init`, kept for re-validation.
+            let init_key = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+            let init_key_w = init_key.clone();
+            let init_db = db.clone();
+            let serve = async_graphql_poem::GraphQLWebSocket::new(stream, schema, protocol)
                 .on_connection_init(move |payload: serde_json::Value| async move {
                     let mut ctx = base;
                     if let Some(key) = payload.get("apiKey").and_then(|v| v.as_str()) {
-                        let actor = crate::services::api_keys::actor_for_key(&db, key)
+                        let actor = crate::services::api_keys::actor_for_key(&init_db, key)
                             .await
                             .map_err(|_| async_graphql::Error::new("Internal server error"))?
                             .ok_or_else(|| async_graphql::Error::new("Invalid API key"))?;
                         ctx.actor = Some(actor);
+                        *init_key_w.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some(key.to_string());
                     }
                     let mut data = async_graphql::Data::default();
                     data.insert(ctx);
                     Ok(data)
                 })
-                .serve()
+                .serve();
+            // Close the socket (by dropping it) once its credential was
+            // revoked or expired.
+            let watch = async {
+                loop {
+                    tokio::time::sleep(ws::REVALIDATE_EVERY).await;
+                    let key = init_key.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    match still_valid(&db, &headers, key.as_deref(), connected_as).await {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            tracing::info!("closing GraphQL WebSocket: credential revoked");
+                            return;
+                        }
+                        Err(e) => tracing::warn!(error = %e, "WebSocket re-validation failed"),
+                    }
+                }
+            };
+            tokio::select! {
+                _ = serve => {}
+                _ = watch => {}
+            }
         })
         .into_response()
+}
+
+#[cfg(test)]
+mod ws_tests {
+    use super::*;
+    use crate::auth::sessions::{self, ClientInfo, SESSION_COOKIE};
+    use crate::database::entities::login;
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+    use sea_orm_migration::MigratorTrait;
+
+    /// A socket opened with a session stops validating once the session is
+    /// revoked. Needs `MAILER_TEST_DATABASE_URL`; skipped otherwise.
+    #[tokio::test]
+    async fn db_socket_credentials_are_revalidated() {
+        let Ok(url) = std::env::var("MAILER_TEST_DATABASE_URL") else {
+            eprintln!("MAILER_TEST_DATABASE_URL unset; skipping");
+            return;
+        };
+        let db = sea_orm::Database::connect(&url).await.unwrap();
+        crate::database::migrations::Migrator::up(&db, None)
+            .await
+            .unwrap();
+        let user = login::ActiveModel {
+            username: Set(Some(format!(
+                "ws-{}@example.com",
+                chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+            ))),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let token = sessions::create(
+            &db,
+            user.id,
+            &ClientInfo {
+                ip: None,
+                user_agent: None,
+            },
+        )
+        .await
+        .unwrap();
+        let mut headers = poem::http::HeaderMap::new();
+        headers.insert(
+            header::COOKIE,
+            format!("{SESSION_COOKIE}={token}").parse().unwrap(),
+        );
+        assert!(
+            still_valid(&db, &headers, None, Some(user.id))
+                .await
+                .unwrap()
+        );
+        // Someone else's socket can't ride on it, an anonymous one stays valid.
+        assert!(
+            !still_valid(&db, &headers, None, Some(user.id + 1))
+                .await
+                .unwrap()
+        );
+        assert!(
+            still_valid(&db, &poem::http::HeaderMap::new(), None, None)
+                .await
+                .unwrap()
+        );
+        sessions::revoke_token(&db, &token).await.unwrap();
+        assert!(
+            !still_valid(&db, &headers, None, Some(user.id))
+                .await
+                .unwrap()
+        );
+        // A revoked/unknown connection_init key.
+        assert!(
+            !still_valid(&db, &headers, Some("mlr_nope"), Some(user.id))
+                .await
+                .unwrap()
+        );
+        login::Entity::delete_by_id(user.id)
+            .exec(&db)
+            .await
+            .unwrap();
+    }
 }

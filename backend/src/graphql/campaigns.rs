@@ -867,12 +867,15 @@ impl CampaignsSubscription {
         let first = svc::get(&db, &actor, id.raw())
             .await
             .map_err(public_error)?;
+        // Held by the stream: released when it ends or the socket closes.
+        let slot = super::ws::SubscriptionSlot::acquire(&actor).map_err(public_error)?;
         let first = CampaignProgress::of(&first);
         let raw = id.raw();
         Ok(stream::unfold(
             (Some(first), None::<CampaignProgress>, false),
             move |(pending, last, done)| {
                 let db = db.clone();
+                let _slot = &slot;
                 async move {
                     if done {
                         return None;
