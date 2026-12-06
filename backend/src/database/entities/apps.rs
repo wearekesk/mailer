@@ -52,6 +52,8 @@ pub struct Model {
     pub send_method: String,
     /// SES configuration set used for event publishing (`mailer-<brand>`).
     pub ses_configuration_set: Option<String>,
+    /// SNS topic of the SES event setup (webhook topic allowlist).
+    pub ses_topic_arn: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

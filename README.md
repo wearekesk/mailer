@@ -131,6 +131,11 @@ verified server-side for the hosted form and for embedded HTML forms.
 **SES:** store the SES credentials under *Account*, choose *Amazon SES API* as
 the brand's sending method, then *Set up SES events*. SNS posts to
 `{APP_URL}/webhooks/sns/events`, and every message's signature is verified.
+The SNS webhooks only accept (and only confirm subscriptions for) topics they
+know: the topic created by a brand's SES event setup, or one listed in
+`SNS_TOPIC_ARNS` (comma-separated ARNs, for bounce/complaint topics you set up
+by hand on `/webhooks/sns/bounce` and `/webhooks/sns/complaint`). Messages from
+any other topic get a 403 and are logged.
 
 ---
 

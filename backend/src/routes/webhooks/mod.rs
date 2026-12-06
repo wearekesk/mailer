@@ -7,9 +7,13 @@
 //! and [`mark_complaint`](crate::services::subscribers::mark_complaint).
 //!
 //! Authentication:
-//! - **SNS**: every message's signature is verified ([`sns`]) before it is
-//!   processed. `SubscriptionConfirmation` messages are confirmed only after
-//!   verification, and only by GET-ting an `https://sns.<region>.amazonaws.com`
+//! - **SNS**: the `TopicArn` must be allowlisted: a topic created by a
+//!   brand's SES event setup (`apps.ses_topic_arn`) or one listed in
+//!   `SNS_TOPIC_ARNS`. Anything else is rejected (403) and never confirmed,
+//!   since any AWS account can sign messages for its own topics. Then every
+//!   message's signature is verified ([`sns`]) before it is processed.
+//!   `SubscriptionConfirmation` messages are confirmed only after both
+//!   checks, and only by GET-ting an `https://sns.<region>.amazonaws.com`
 //!   `SubscribeURL`.
 //! - **SendGrid / Mailjet / Elastic Email**: when `WEBHOOK_SECRET` is set,
 //!   requests must carry it as `?token=…`, an `X-Webhook-Token` header, or
@@ -29,7 +33,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::AppState;
-use crate::services::{deliveries, subscribers};
+use crate::services::{deliveries, ses_events, subscribers};
 use crate::utils::opaque_id::{List, OpaqueId};
 
 /// Default threshold before soft-bounces are promoted to hard-bounce.
@@ -121,13 +125,34 @@ enum SnsOutcome {
     Reject(StatusCode),
 }
 
-/// Parse + verify the SNS envelope; complete the subscription handshake
-/// when appropriate.
-async fn authenticate_sns(body: &str) -> SnsOutcome {
+/// Parse + allowlist + verify the SNS envelope; complete the subscription
+/// handshake when appropriate.
+async fn authenticate_sns(state: &AppState, body: &str) -> SnsOutcome {
     let msg = match sns::SnsMessage::parse(body) {
         Ok(m) => m,
         Err(_) => return SnsOutcome::Reject(StatusCode::BAD_REQUEST),
     };
+    let known = match ses_events::is_known_topic(&state.db, &msg.topic_arn).await {
+        Ok(k) => k,
+        Err(e) => {
+            tracing::error!(error = ?e, "SNS topic lookup failed");
+            return SnsOutcome::Reject(StatusCode::SERVICE_UNAVAILABLE);
+        }
+    };
+    authenticate_parsed(msg, known).await
+}
+
+/// [`authenticate_sns`] once the topic lookup is done.
+async fn authenticate_parsed(msg: sns::SnsMessage, known_topic: bool) -> SnsOutcome {
+    if !known_topic {
+        tracing::warn!(
+            topic = %msg.topic_arn,
+            kind = %msg.kind,
+            "SNS message from a topic that isn't allowlisted rejected \
+             (run the brand's SES event setup or add it to SNS_TOPIC_ARNS)"
+        );
+        return SnsOutcome::Reject(StatusCode::FORBIDDEN);
+    }
     if let Err(e) = sns::verify(&msg).await {
         tracing::warn!(error = %e, topic = %msg.topic_arn, "SNS message rejected");
         return SnsOutcome::Reject(match e {
@@ -180,7 +205,7 @@ async fn confirm_subscription(url: &str) {
 /// text/plain`, so the body is read as a string.
 #[handler]
 pub async fn sns_bounce(body: String, Data(state): Data<&AppState>) -> StatusCode {
-    let message = match authenticate_sns(&body).await {
+    let message = match authenticate_sns(state, &body).await {
         SnsOutcome::Notification(m) => m,
         SnsOutcome::Done => return StatusCode::OK,
         SnsOutcome::Reject(s) => return s,
@@ -230,7 +255,7 @@ pub async fn sns_bounce(body: String, Data(state): Data<&AppState>) -> StatusCod
 /// `POST /webhooks/sns/complaint`
 #[handler]
 pub async fn sns_complaint(body: String, Data(state): Data<&AppState>) -> StatusCode {
-    let message = match authenticate_sns(&body).await {
+    let message = match authenticate_sns(state, &body).await {
         SnsOutcome::Notification(m) => m,
         SnsOutcome::Done => return StatusCode::OK,
         SnsOutcome::Reject(s) => return s,
@@ -274,7 +299,7 @@ async fn attribute_legacy(state: &AppState, message: &Value) {
 /// subscriber flags exactly as `/bounce` and `/complaint` do.
 #[handler]
 pub async fn sns_events(body: String, Data(state): Data<&AppState>) -> StatusCode {
-    let message = match authenticate_sns(&body).await {
+    let message = match authenticate_sns(state, &body).await {
         SnsOutcome::Notification(m) => m,
         SnsOutcome::Done => return StatusCode::OK,
         SnsOutcome::Reject(s) => return s,
@@ -295,8 +320,8 @@ pub async fn sns_events(body: String, Data(state): Data<&AppState>) -> StatusCod
 /// `POST /webhooks/sns/confirm` — explicit endpoint for the topic
 /// subscription handshake (the bounce/complaint endpoints handle it too).
 #[handler]
-pub async fn sns_confirm(body: String) -> StatusCode {
-    match authenticate_sns(&body).await {
+pub async fn sns_confirm(body: String, Data(state): Data<&AppState>) -> StatusCode {
+    match authenticate_sns(state, &body).await {
         SnsOutcome::Reject(s) => s,
         _ => StatusCode::OK,
     }
@@ -525,20 +550,54 @@ mod tests {
         assert!(!authorized(Some("k"), &[]));
     }
 
+    const CONFIRMATION_V2: &str =
+        include_str!("../../../tests/fixtures/sns/subscription_confirmation_v2.json");
+    const NOTIFICATION_V2: &str = include_str!("../../../tests/fixtures/sns/notification_v2.json");
+    const CERT: &str = include_str!("../../../tests/fixtures/sns/signing-cert.pem");
+
+    fn parsed(raw: &str) -> sns::SnsMessage {
+        sns::SnsMessage::parse(raw).unwrap()
+    }
+
     #[tokio::test]
-    async fn sns_rejects_garbage_and_untrusted_certs() {
+    async fn sns_rejects_untrusted_certs() {
+        let mut m = parsed(CONFIRMATION_V2);
+        m.signing_cert_url = "https://evil.example.com/cert.pem".into();
         assert!(matches!(
-            authenticate_sns("not json").await,
-            SnsOutcome::Reject(StatusCode::BAD_REQUEST)
-        ));
-        let mut v: Value = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/sns/subscription_confirmation_v2.json"
-        ))
-        .unwrap();
-        v["SigningCertURL"] = Value::String("https://evil.example.com/cert.pem".into());
-        assert!(matches!(
-            authenticate_sns(&v.to_string()).await,
+            authenticate_parsed(m, true).await,
             SnsOutcome::Reject(StatusCode::FORBIDDEN)
         ));
+    }
+
+    /// Validly signed messages from a topic that isn't allowlisted are
+    /// refused before any verification or confirmation.
+    #[tokio::test]
+    async fn sns_rejects_unknown_topics() {
+        for raw in [CONFIRMATION_V2, NOTIFICATION_V2] {
+            let m = parsed(raw);
+            // Signature is valid for the fixture certificate…
+            let key =
+                sns::public_key_from_pem(CERT.as_bytes(), std::time::SystemTime::now()).unwrap();
+            sns::verify_with_key(&m, &key).unwrap();
+            // …but the topic is unknown.
+            assert!(matches!(
+                authenticate_parsed(m, false).await,
+                SnsOutcome::Reject(StatusCode::FORBIDDEN)
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn sns_accepts_known_topics() {
+        let mut m = parsed(NOTIFICATION_V2);
+        // Unique, pre-cached certificate URL: no network.
+        m.signing_cert_url =
+            "https://sns.test-webhooks-1.amazonaws.com/SimpleNotificationService-t.pem".into();
+        let key = sns::public_key_from_pem(CERT.as_bytes(), std::time::SystemTime::now()).unwrap();
+        sns::cache_key(&m.signing_cert_url, &key);
+        match authenticate_parsed(m, true).await {
+            SnsOutcome::Notification(v) => assert_eq!(v["notificationType"], "Bounce"),
+            _ => panic!("expected the notification"),
+        }
     }
 }

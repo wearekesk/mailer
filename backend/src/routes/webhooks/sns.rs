@@ -202,7 +202,7 @@ fn cached_key(url: &str) -> Option<PublicKey> {
         .map(|(k, _)| k.clone())
 }
 
-fn cache_key(url: &str, key: &PublicKey) {
+pub(crate) fn cache_key(url: &str, key: &PublicKey) {
     if let Ok(mut cache) = CERT_CACHE.lock() {
         if cache.len() >= CERT_CACHE_MAX {
             cache.retain(|_, (_, at)| at.elapsed() < CERT_TTL);

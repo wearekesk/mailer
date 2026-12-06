@@ -82,6 +82,10 @@ spec:
             - name: TRUSTED_PROXIES
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.config.snsTopicArns }}
+            - name: SNS_TOPIC_ARNS
+              value: {{ . | quote }}
+            {{- end }}
             {{- range $k := list "DATABASE_URL" "SECRET_KEY" "MAILER_ADMIN_EMAIL" "MAILER_ADMIN_PASSWORD" }}
             - name: {{ $k }}
               valueFrom:

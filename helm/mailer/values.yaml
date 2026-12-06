@@ -45,6 +45,10 @@ config:
   # Peers whose X-Forwarded-For is trusted (comma-separated CIDRs). Empty =
   # loopback + private ranges (the frontend container and the gateway).
   trustedProxies: ""
+  # Extra SNS topic ARNs accepted by /webhooks/sns/* (comma-separated), for
+  # bounce/complaint topics set up by hand. Topics created by a brand's
+  # "Set up SES events" are allowed automatically.
+  snsTopicArns: ""
 
 # Secrets: either let the chart create them or reference an existing Secret
 # with keys DATABASE_URL, SECRET_KEY, MAILER_ADMIN_EMAIL, MAILER_ADMIN_PASSWORD

@@ -9,7 +9,10 @@
 //! (`login.s3_key` / `s3_secret` / `ses_endpoint`), as in `services::ses`.
 
 use async_trait::async_trait;
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, EntityTrait};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait,
+    QueryFilter,
+};
 
 use crate::auth::{Actor, Scope};
 use crate::database::entities::{apps, login};
@@ -242,6 +245,67 @@ pub async fn ensure(
     inspect_inner(api, config_set, webhook).await
 }
 
+// ── SNS topic allowlist ─────────────────────────────────────────────────────
+
+/// Environment variable with extra accepted SNS topic ARNs
+/// (comma-separated), for manual or legacy bounce/complaint topics.
+pub const SNS_TOPIC_ARNS_ENV: &str = "SNS_TOPIC_ARNS";
+
+/// Parse an `SNS_TOPIC_ARNS` value (commas, whitespace or semicolons).
+pub fn parse_topic_arns(raw: &str) -> Vec<String> {
+    raw.split([',', ';', ' ', '\n', '\t'])
+        .map(str::trim)
+        .filter(|s| s.starts_with("arn:"))
+        .map(str::to_string)
+        .collect()
+}
+
+fn configured_topic_arns() -> &'static [String] {
+    static ARNS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+        parse_topic_arns(&std::env::var(SNS_TOPIC_ARNS_ENV).unwrap_or_default())
+    });
+    &ARNS
+}
+
+/// Whether SNS messages from `topic_arn` may be acted on: a topic created by
+/// a brand's SES event setup, or one listed in `SNS_TOPIC_ARNS`.
+pub async fn is_known_topic<C: ConnectionTrait>(db: &C, topic_arn: &str) -> AppResult<bool> {
+    is_known_topic_with(db, configured_topic_arns(), topic_arn).await
+}
+
+pub(crate) async fn is_known_topic_with<C: ConnectionTrait>(
+    db: &C,
+    extra: &[String],
+    topic_arn: &str,
+) -> AppResult<bool> {
+    let arn = topic_arn.trim();
+    if arn.is_empty() {
+        return Ok(false);
+    }
+    if extra.iter().any(|a| a == arn) {
+        return Ok(true);
+    }
+    Ok(apps::Entity::find()
+        .filter(apps::Column::SesTopicArn.eq(arn))
+        .count(db)
+        .await?
+        > 0)
+}
+
+/// Store the brand's topic ARN (when it changed).
+async fn remember_topic<C: ConnectionTrait>(
+    db: &C,
+    brand: &apps::Model,
+    topic_arn: &str,
+) -> AppResult<()> {
+    if brand.ses_topic_arn.as_deref() != Some(topic_arn) {
+        let mut a: apps::ActiveModel = brand.clone().into();
+        a.ses_topic_arn = Set(Some(topic_arn.to_string()));
+        a.update(db).await?;
+    }
+    Ok(())
+}
+
 // ── Credentials & authorized entry points ───────────────────────────────────
 
 /// SES credentials of the brand owner, if configured.
@@ -287,7 +351,13 @@ pub async fn status<C: ConnectionTrait>(
     else {
         return Ok(SetupStatus::bare(SetupState::NotConfigured, &webhook));
     };
-    Ok(inspect(&AwsSesEventsApi::new(&creds), &cs, &webhook).await)
+    let status = inspect(&AwsSesEventsApi::new(&creds), &cs, &webhook).await;
+    // Backfill the allowlisted topic for setups made before it was stored
+    // (read from the owner's own AWS account, so it is trustworthy).
+    if let Some(arn) = status.topic_arn.as_deref() {
+        remember_topic(db, &brand, arn).await?;
+    }
+    Ok(status)
 }
 
 /// Create/update the configuration set, SNS topic, subscription and event
@@ -322,12 +392,18 @@ pub(crate) async fn setup_with<C: ConnectionTrait>(
         ));
     }
     let cs = configuration_set_name(brand.id);
-    let status = ensure(api, &cs, &webhook)
-        .await
-        .map_err(|e| AppError::BadRequest(format!("Amazon SES setup failed: {e}")))?;
-    if brand.ses_configuration_set.as_deref() != Some(cs.as_str()) {
+    let failed = |e: anyhow::Error| AppError::BadRequest(format!("Amazon SES setup failed: {e}"));
+    // Allowlist the topic before subscribing: SNS posts the subscription
+    // confirmation right away, and unknown topics are never confirmed.
+    let topic_arn = api.create_topic(&cs).await.map_err(failed)?;
+    remember_topic(db, &brand, &topic_arn).await?;
+    let status = ensure(api, &cs, &webhook).await.map_err(failed)?;
+    if brand.ses_configuration_set.as_deref() != Some(cs.as_str())
+        || brand.ses_topic_arn.as_deref() != Some(topic_arn.as_str())
+    {
         let mut a: apps::ActiveModel = brand.into();
         a.ses_configuration_set = Set(Some(cs));
+        a.ses_topic_arn = Set(Some(topic_arn));
         a.update(db).await?;
     }
     Ok(status)
@@ -719,5 +795,65 @@ pub(crate) mod tests {
             webhook_url("https://x.example/"),
             HOOK.replace("mail.example.com", "x.example")
         );
+    }
+
+    #[test]
+    fn topic_arn_env_parsing() {
+        assert_eq!(
+            parse_topic_arns(" arn:aws:sns:us-east-1:1:a, arn:aws:sns:eu-west-1:2:b;junk ,,"),
+            vec!["arn:aws:sns:us-east-1:1:a", "arn:aws:sns:eu-west-1:2:b"]
+        );
+        assert!(parse_topic_arns("").is_empty());
+    }
+
+    /// Setup stores the topic ARN; only stored or configured topics are
+    /// known. Needs `MAILER_TEST_DATABASE_URL`; skipped otherwise.
+    #[tokio::test]
+    async fn db_setup_allowlists_its_topic() {
+        use sea_orm_migration::MigratorTrait;
+        let Ok(url) = std::env::var("MAILER_TEST_DATABASE_URL") else {
+            eprintln!("MAILER_TEST_DATABASE_URL unset; skipping");
+            return;
+        };
+        crate::utils::crypto::init_secret("test-secret-key-for-unit-tests-32b");
+        let db = sea_orm::Database::connect(&url).await.unwrap();
+        crate::database::migrations::Migrator::up(&db, None)
+            .await
+            .unwrap();
+        let brand = apps::ActiveModel {
+            app_name: Set(Some("SNS".into())),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let api = MockApi::default();
+        let topic = format!(
+            "arn:aws:sns:us-east-1:1:{}",
+            configuration_set_name(brand.id)
+        );
+        assert!(!is_known_topic_with(&db, &[], &topic).await.unwrap());
+        setup_with(&db, &api, "https://mail.example.com", brand.clone())
+            .await
+            .unwrap();
+        let stored = apps::Entity::find_by_id(brand.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.ses_topic_arn.as_deref(), Some(topic.as_str()));
+        assert!(is_known_topic_with(&db, &[], &topic).await.unwrap());
+        let other = "arn:aws:sns:us-east-1:999999999999:attacker";
+        assert!(!is_known_topic_with(&db, &[], other).await.unwrap());
+        assert!(!is_known_topic_with(&db, &[], "").await.unwrap());
+        assert!(
+            is_known_topic_with(&db, &[other.to_string()], other)
+                .await
+                .unwrap()
+        );
+        apps::Entity::delete_by_id(brand.id)
+            .exec(&db)
+            .await
+            .unwrap();
     }
 }
