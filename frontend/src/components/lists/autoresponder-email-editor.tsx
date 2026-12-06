@@ -208,6 +208,7 @@ function EditorScreen({ brandId, listId, email }: { brandId: string; listId: str
       {/* 3.5rem app header + 3.5rem editor bar. No overflow-hidden/transform ancestors here. */}
       <TabsContent value="design" keepMounted className="h-[calc(100svh-7rem)] min-h-[32rem]">
         <EmailEditorLazy
+          editorDocument={{ kind: "aresEmail", id: email.id }}
           brandId={brandId}
           listId={listId}
           templateJson={email.templateJson}

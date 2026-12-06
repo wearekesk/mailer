@@ -240,6 +240,7 @@ export function ContentStep({
       {/* Definite height: viewport − site header (56px) − stepper (57px) − toolbar (49px). */}
       <TabsContent value="design" keepMounted className="h-[calc(100svh-162px)] min-h-[480px]">
         <EmailEditorLazy
+          editorDocument={{ kind: "campaign", id: campaign.id }}
           key={doc.version}
           ref={editorRef}
           brandId={brandId}

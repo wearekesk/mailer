@@ -2851,6 +2851,15 @@ export type CreateCampaignInput = {
   title: string;
 };
 
+/** Exactly one owner id. */
+export type CreateContentVersionInput = {
+  aresEmailId?: string | null | undefined;
+  campaignId?: string | null | undefined;
+  /** Name of the checkpoint (≤ 200 characters). */
+  label?: string | null | undefined;
+  templateId?: string | null | undefined;
+};
+
 export type CreateListInput = {
   doubleOptIn?: boolean | null | undefined;
   name: string;
@@ -3943,6 +3952,53 @@ export type PreviewSubscriberSearchQueryVariables = Exact<{
 
 export type PreviewSubscriberSearchQuery = { list: { id: string, subscribers: { nodes: Array<{ id: string, email: string, name: string | null }> } } | null };
 
+export type ContentVersionSummaryFragment = { id: string, createdAt: string, isAutomatic: boolean, label: string | null, author: { id: string, name: string | null } | null };
+
+export type CampaignVersionsQueryVariables = Exact<{
+  id: string;
+  first?: number | null | undefined;
+}>;
+
+
+export type CampaignVersionsQuery = { campaign: { id: string, versions: { nodes: Array<{ id: string, createdAt: string, isAutomatic: boolean, label: string | null, author: { id: string, name: string | null } | null }> } } | null };
+
+export type TemplateVersionsQueryVariables = Exact<{
+  id: string;
+  first?: number | null | undefined;
+}>;
+
+
+export type TemplateVersionsQuery = { template: { id: string, versions: { nodes: Array<{ id: string, createdAt: string, isAutomatic: boolean, label: string | null, author: { id: string, name: string | null } | null }> } } | null };
+
+export type AresEmailVersionsQueryVariables = Exact<{
+  id: string;
+  first?: number | null | undefined;
+}>;
+
+
+export type AresEmailVersionsQuery = { autoresponderEmail: { id: string, versions: { nodes: Array<{ id: string, createdAt: string, isAutomatic: boolean, label: string | null, author: { id: string, name: string | null } | null }> } } | null };
+
+export type ContentVersionQueryVariables = Exact<{
+  id: string;
+}>;
+
+
+export type ContentVersionQuery = { contentVersion: { id: string, content: unknown, html: string | null } | null };
+
+export type CreateContentVersionMutationVariables = Exact<{
+  input: CreateContentVersionInput;
+}>;
+
+
+export type CreateContentVersionMutation = { createContentVersion: { id: string, createdAt: string, isAutomatic: boolean, label: string | null, author: { id: string, name: string | null } | null } };
+
+export type RestoreContentVersionMutationVariables = Exact<{
+  id: string;
+}>;
+
+
+export type RestoreContentVersionMutation = { restoreContentVersion: { id: string, createdAt: string, content: unknown, html: string | null } };
+
 export type ImportJobFieldsFragment = { id: string, mode: ImportMode, status: ImportStatus, filename: string | null, totalRows: number | null, processedRows: number, affected: number, skipped: number, error: string | null, skippedRowsUrl: string | null, startedAt: string, finishedAt: string | null };
 
 export type ImportsLatestQueryVariables = Exact<{
@@ -4567,6 +4623,18 @@ export const PersonalizationFieldsFragmentDoc = `
     after
     group
     description
+  }
+}
+    `;
+export const ContentVersionSummaryFragmentDoc = `
+    fragment ContentVersionSummary on ContentVersion {
+  id
+  createdAt
+  isAutomatic
+  label
+  author {
+    id
+    name
   }
 }
     `;
@@ -6269,6 +6337,104 @@ export const PreviewSubscriberSearchDocument = `
   }
 }
     `;
+export const CampaignVersionsDocument = `
+    query CampaignVersions($id: CampaignId!, $first: Int) {
+  campaign(id: $id) {
+    id
+    versions(first: $first) {
+      nodes {
+        ...ContentVersionSummary
+      }
+    }
+  }
+}
+    fragment ContentVersionSummary on ContentVersion {
+  id
+  createdAt
+  isAutomatic
+  label
+  author {
+    id
+    name
+  }
+}`;
+export const TemplateVersionsDocument = `
+    query TemplateVersions($id: TemplateId!, $first: Int) {
+  template(id: $id) {
+    id
+    versions(first: $first) {
+      nodes {
+        ...ContentVersionSummary
+      }
+    }
+  }
+}
+    fragment ContentVersionSummary on ContentVersion {
+  id
+  createdAt
+  isAutomatic
+  label
+  author {
+    id
+    name
+  }
+}`;
+export const AresEmailVersionsDocument = `
+    query AresEmailVersions($id: AresEmailId!, $first: Int) {
+  autoresponderEmail(id: $id) {
+    id
+    versions(first: $first) {
+      nodes {
+        ...ContentVersionSummary
+      }
+    }
+  }
+}
+    fragment ContentVersionSummary on ContentVersion {
+  id
+  createdAt
+  isAutomatic
+  label
+  author {
+    id
+    name
+  }
+}`;
+export const ContentVersionDocument = `
+    query ContentVersion($id: ContentVersionId!) {
+  contentVersion(id: $id) {
+    id
+    content
+    html
+  }
+}
+    `;
+export const CreateContentVersionDocument = `
+    mutation CreateContentVersion($input: CreateContentVersionInput!) {
+  createContentVersion(input: $input) {
+    ...ContentVersionSummary
+  }
+}
+    fragment ContentVersionSummary on ContentVersion {
+  id
+  createdAt
+  isAutomatic
+  label
+  author {
+    id
+    name
+  }
+}`;
+export const RestoreContentVersionDocument = `
+    mutation RestoreContentVersion($id: ContentVersionId!) {
+  restoreContentVersion(id: $id) {
+    id
+    createdAt
+    content
+    html
+  }
+}
+    `;
 export const ImportsLatestDocument = `
     query ImportsLatest($listId: ListId!) {
   list(id: $listId) {
@@ -7332,6 +7498,24 @@ export function getSdk(client: GraphQLClient, withWrapper: SdkFunctionWrapper = 
     },
     PreviewSubscriberSearch(variables: PreviewSubscriberSearchQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<PreviewSubscriberSearchQuery> {
       return withWrapper((wrappedRequestHeaders) => client.request<PreviewSubscriberSearchQuery>({ document: PreviewSubscriberSearchDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'PreviewSubscriberSearch', 'query', variables);
+    },
+    CampaignVersions(variables: CampaignVersionsQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<CampaignVersionsQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<CampaignVersionsQuery>({ document: CampaignVersionsDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'CampaignVersions', 'query', variables);
+    },
+    TemplateVersions(variables: TemplateVersionsQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<TemplateVersionsQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<TemplateVersionsQuery>({ document: TemplateVersionsDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'TemplateVersions', 'query', variables);
+    },
+    AresEmailVersions(variables: AresEmailVersionsQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<AresEmailVersionsQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<AresEmailVersionsQuery>({ document: AresEmailVersionsDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'AresEmailVersions', 'query', variables);
+    },
+    ContentVersion(variables: ContentVersionQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<ContentVersionQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<ContentVersionQuery>({ document: ContentVersionDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'ContentVersion', 'query', variables);
+    },
+    CreateContentVersion(variables: CreateContentVersionMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<CreateContentVersionMutation> {
+      return withWrapper((wrappedRequestHeaders) => client.request<CreateContentVersionMutation>({ document: CreateContentVersionDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'CreateContentVersion', 'mutation', variables);
+    },
+    RestoreContentVersion(variables: RestoreContentVersionMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<RestoreContentVersionMutation> {
+      return withWrapper((wrappedRequestHeaders) => client.request<RestoreContentVersionMutation>({ document: RestoreContentVersionDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'RestoreContentVersion', 'mutation', variables);
     },
     ImportsLatest(variables: ImportsLatestQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<ImportsLatestQuery> {
       return withWrapper((wrappedRequestHeaders) => client.request<ImportsLatestQuery>({ document: ImportsLatestDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'ImportsLatest', 'query', variables);

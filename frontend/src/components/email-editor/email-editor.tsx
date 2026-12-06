@@ -30,8 +30,16 @@ export interface EmailEditorHandle {
   getContent: () => Promise<EmailContent>
 }
 
+/** The stored document this editor opens (one per page). */
+export interface EditorDocument {
+  kind: "campaign" | "template" | "aresEmail"
+  id: string
+}
+
 export interface EmailEditorProps {
   brandId: string
+  /** Drives the `templates` provider (load/save) and `versionHistory`. */
+  editorDocument: EditorDocument
   /** Stored editor JSON. Preferred over `legacyHtml`. */
   templateJson?: unknown
   /** HTML-only legacy content, converted with @templatical/import-html. */
@@ -40,7 +48,7 @@ export interface EmailEditorProps {
   listId?: string | null
   /** Backend personalization (Liquid merge tags, logic tags, display conditions). */
   personalization: Personalization
-  /** Called (debounced by the editor) with JSON + compiled HTML. */
+  /** Persists JSON + compiled HTML; called by the `templates` provider's `save` (autosave, Cmd+S, restore prompt). */
   onSave?: (content: EmailContent) => Promise<void> | void
   onDirtyChange?: (dirty: boolean) => void
   onError?: (error: Error) => void
@@ -88,6 +96,30 @@ function patchPreviewChrome(container: HTMLElement) {
   root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet]
 }
 
+async function listVersions(doc: EditorDocument) {
+  const first = 50
+  const nodes =
+    doc.kind === "campaign"
+      ? (await sdk().CampaignVersions({ id: doc.id, first })).campaign?.versions.nodes
+      : doc.kind === "template"
+        ? (await sdk().TemplateVersions({ id: doc.id, first })).template?.versions.nodes
+        : (await sdk().AresEmailVersions({ id: doc.id, first })).autoresponderEmail?.versions.nodes
+  return (nodes ?? []).map((v) => ({
+    id: v.id,
+    createdAt: v.createdAt,
+    isAutomatic: v.isAutomatic,
+    label: v.label ?? undefined,
+    author: v.author ? { id: v.author.id, name: v.author.name ?? undefined } : undefined,
+  }))
+}
+
+/** A version's stored content; legacy HTML-only versions are converted like legacy documents. */
+function versionContent(v: { content?: unknown; html?: string | null } | null | undefined): TemplateContent {
+  const content = initialContent(v?.content, v?.html)
+  if (!content) throw new Error("This version has no content.")
+  return content
+}
+
 async function compileMjml(mjml: string): Promise<string> {
   return (await sdk().CompileMjml({ mjml })).compileMjml
 }
@@ -104,6 +136,7 @@ export const EmailEditor = React.forwardRef<EmailEditorHandle, EmailEditorProps>
     templateJson,
     legacyHtml,
     listId,
+    editorDocument,
     personalization,
     onSave,
     onDirtyChange,
@@ -119,9 +152,9 @@ export const EmailEditor = React.forwardRef<EmailEditorHandle, EmailEditorProps>
   const me = useMe()
 
   // Latest props for callbacks, without re-initialising the editor.
-  const latest = React.useRef({ onSave, onDirtyChange, onError, testEmail, brandId, listId })
+  const latest = React.useRef({ onSave, onDirtyChange, onError, testEmail, brandId, listId, editorDocument })
   React.useEffect(() => {
-    latest.current = { onSave, onDirtyChange, onError, testEmail, brandId, listId }
+    latest.current = { onSave, onDirtyChange, onError, testEmail, brandId, listId, editorDocument }
   })
 
   // Preview-mode example subscriber, chosen through our own dialog inside resolvePreview.
@@ -167,6 +200,7 @@ export const EmailEditor = React.forwardRef<EmailEditorHandle, EmailEditorProps>
       personalization,
       theme: resolvedTheme,
       defaultRecipient: testEmail?.defaultRecipient ?? me.email,
+      documentId: editorDocument.id,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     []
@@ -177,11 +211,12 @@ export const EmailEditor = React.forwardRef<EmailEditorHandle, EmailEditorProps>
     if (!container) return
     let cancelled = false
     let instance: TemplaticalEditor | null = null
+    // A new document opens on the editor's own blank template (captured right after init).
+    let blank: TemplateContent | undefined
 
     ;(async () => {
       const ed = await init({
         container,
-        content: initial.content,
         branding: false,
         // We render our own shadcn Alert below 768px instead.
         smallScreenNotice: false,
@@ -299,14 +334,59 @@ export const EmailEditor = React.forwardRef<EmailEditorHandle, EmailEditorProps>
           frequentlyUsed: false,
           storage: false,
         },
-        onChange: async () => {
-          const editor = editorRef.current
-          if (!editor || !latest.current.onSave) return
-          try {
-            await latest.current.onSave(await compile(editor))
-          } catch (error) {
-            latest.current.onError?.(error as Error)
-          }
+        // One known document per page: load/save through the host's content mutations.
+        templates: {
+          autoSave: true,
+          nameField: false, // pages manage names/subjects in their own chrome
+          load: async (id) => {
+            const content = initial.content ?? blank
+            if (!content) throw new Error("The editor isn't ready yet.")
+            return { id, content }
+          },
+          create: false,
+          save: async (id, patch) => {
+            const editor = editorRef.current
+            const content = patch.content ?? editor?.getContent()
+            if (!content) throw new Error("Nothing to save yet.")
+            // `toHtml()` renders the canvas, which is the patched content; MJML is compiled by the backend.
+            const html = editor ? await editor.toHtml() : ""
+            try {
+              await latest.current.onSave?.({ templateJson: content, html })
+            } catch (error) {
+              throw new Error(errorMessage(error))
+            }
+            return { id, content, updatedAt: new Date().toISOString() }
+          },
+        },
+        versionHistory: {
+          list: async () => ({ versions: await listVersions(latest.current.editorDocument) }),
+          get: async (_id, versionId) => versionContent((await sdk().ContentVersion({ id: versionId })).contentVersion),
+          create: async (_id, content, meta) => {
+            const doc = latest.current.editorDocument
+            // The backend versions the stored content: persist what is on the canvas first.
+            const html = (await editorRef.current?.toHtml()) ?? ""
+            await latest.current.onSave?.({ templateJson: content, html })
+            const { createContentVersion: v } = await sdk().CreateContentVersion({
+              input: {
+                campaignId: doc.kind === "campaign" ? doc.id : undefined,
+                templateId: doc.kind === "template" ? doc.id : undefined,
+                aresEmailId: doc.kind === "aresEmail" ? doc.id : undefined,
+                label: meta?.label,
+              },
+            })
+            return {
+              id: v.id,
+              createdAt: v.createdAt,
+              isAutomatic: v.isAutomatic,
+              label: v.label ?? undefined,
+              author: v.author ? { id: v.author.id, name: v.author.name ?? undefined } : undefined,
+            }
+          },
+          restore: async (id, versionId) => {
+            // Append-only on the server: the restored content becomes a new version.
+            const { restoreContentVersion: v } = await sdk().RestoreContentVersion({ id: versionId })
+            return { id, content: versionContent(v), updatedAt: v.createdAt }
+          },
         },
         onDirtyChange: (dirty) => latest.current.onDirtyChange?.(dirty),
         onError: (error) => latest.current.onError?.(error),
@@ -317,6 +397,8 @@ export const EmailEditor = React.forwardRef<EmailEditorHandle, EmailEditorProps>
       }
       instance = ed
       editorRef.current = ed
+      blank = ed.getContent()
+      await ed.load(initial.documentId)
       patchPreviewChrome(container)
     })()
 

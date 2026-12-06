@@ -222,6 +222,7 @@ function TemplateContentTabs({
     <>
       <TabsContent value="design" keepMounted className="h-[calc(100svh-105px)] min-h-[480px]">
           <EmailEditorLazy
+            editorDocument={{ kind: "template", id: template.id }}
             brandId={brandId}
             templateJson={template.templateJson}
             legacyHtml={template.html}
