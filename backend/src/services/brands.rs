@@ -122,10 +122,27 @@ pub struct BrandInput {
     pub custom_domain_protocol: Option<String>,
     pub custom_domain_enabled: Option<bool>,
     pub smtp: Option<SmtpInput>,
-    /// `None` keeps the stored method (SMTP on create).
+    /// `None` keeps the stored method (SMTP on create). Account owner only.
     pub send_method: Option<SendMethod>,
-    /// `None` = unlimited.
-    pub allocated_quota: Option<i32>,
+    /// Monthly quota. `None` keeps the stored value (unlimited on create);
+    /// `Some(None)` or a negative value = unlimited. Account owner only.
+    pub allocated_quota: Option<Option<i32>>,
+}
+
+/// Stored quota in canonical form (`-1` = unlimited).
+fn canonical_quota(q: Option<i32>) -> i32 {
+    q.filter(|q| *q >= 0).unwrap_or(-1)
+}
+
+/// Whether `input` changes a field only the account owner may set
+/// (sending method, quota). Unchanged values are fine, so full-form saves
+/// by team members keep working.
+fn changes_owner_fields(row: &apps::Model, input: &BrandInput) -> bool {
+    let method = input.send_method.is_some_and(|m| m != SendMethod::of(row));
+    let quota = input
+        .allocated_quota
+        .is_some_and(|q| canonical_quota(q) != canonical_quota(row.allocated_quota));
+    method || quota
 }
 
 fn nonempty(v: Option<String>) -> Option<String> {
@@ -153,7 +170,7 @@ fn validate_input(input: &BrandInput) -> AppResult<String> {
     if name.len() > 100 {
         return Err(AppError::validation("name", "Brand name is too long"));
     }
-    if let Some(q) = input.allocated_quota
+    if let Some(Some(q)) = input.allocated_quota
         && q < -1
     {
         return Err(AppError::validation(
@@ -234,9 +251,16 @@ fn apply(a: &mut apps::ActiveModel, input: BrandInput, name: String) -> AppResul
     if let Some(m) = input.send_method {
         a.send_method = Set(m.as_db().to_string());
     }
-    let quota = input.allocated_quota.filter(|q| *q >= 0).unwrap_or(-1);
     let had_quota =
         matches!(&a.allocated_quota, sea_orm::ActiveValue::Unchanged(Some(q)) if *q >= 0);
+    let quota = match input.allocated_quota {
+        Some(q) => canonical_quota(q),
+        // Keep the stored value; unlimited for a new brand.
+        None => match &a.allocated_quota {
+            sea_orm::ActiveValue::Unchanged(q) => canonical_quota(*q),
+            _ => -1,
+        },
+    };
     a.allocated_quota = Set(Some(quota));
     if quota >= 0 && !had_quota {
         // Start a monthly cycle today.
@@ -346,6 +370,9 @@ pub async fn update<C: ConnectionTrait>(
     actor.require(Scope::BrandsWrite)?;
     let row = authz::brand(db, actor, id).await?;
     let name = validate_input(&input)?;
+    if changes_owner_fields(&row, &input) {
+        actor.require_main_user()?;
+    }
     check_send_method(db, row.user_id, input.send_method).await?;
     let mut a: apps::ActiveModel = row.into();
     apply(&mut a, input, name)?;
@@ -369,6 +396,9 @@ pub async fn duplicate<C: ConnectionTrait>(
     a.current_quota = Set(Some(0));
     // The logo file belongs to the original brand.
     a.brand_logo_filename = Set(None);
+    // SES event publishing is per brand: the copy runs its own setup.
+    a.ses_configuration_set = Set(None);
+    a.ses_topic_arn = Set(None);
     Ok(a.insert(db).await?)
 }
 
@@ -958,5 +988,128 @@ mod tests {
             validate_input(&bad),
             Err(AppError::Validation { field, .. }) if field == "smtp.port"
         ));
+    }
+
+    #[test]
+    fn owner_only_fields() {
+        let row = apps::Model {
+            send_method: SendMethod::Smtp.as_db().into(),
+            allocated_quota: Some(500),
+            ..Default::default()
+        };
+        let input = |m: Option<SendMethod>, q: Option<Option<i32>>| BrandInput {
+            send_method: m,
+            allocated_quota: q,
+            ..Default::default()
+        };
+        assert!(!changes_owner_fields(&row, &input(None, None)));
+        assert!(!changes_owner_fields(
+            &row,
+            &input(Some(SendMethod::Smtp), Some(Some(500)))
+        ));
+        assert!(changes_owner_fields(
+            &row,
+            &input(Some(SendMethod::SesApi), None)
+        ));
+        assert!(changes_owner_fields(&row, &input(None, Some(Some(501)))));
+        assert!(changes_owner_fields(&row, &input(None, Some(None))));
+        let unlimited = apps::Model {
+            allocated_quota: Some(-1),
+            ..row
+        };
+        assert!(!changes_owner_fields(&unlimited, &input(None, Some(None))));
+        assert!(!changes_owner_fields(
+            &unlimited,
+            &input(None, Some(Some(-1)))
+        ));
+    }
+
+    /// Team members can't change the quota or send method; omitting the
+    /// quota keeps it. Needs `MAILER_TEST_DATABASE_URL`; skipped otherwise.
+    #[tokio::test]
+    async fn db_quota_and_send_method_are_owner_only() {
+        use crate::auth::{ActorKind, BrandScope, ScopeSet};
+        use crate::database::entities::login;
+        use sea_orm_migration::MigratorTrait;
+        let Ok(url) = std::env::var("MAILER_TEST_DATABASE_URL") else {
+            eprintln!("MAILER_TEST_DATABASE_URL unset; skipping");
+            return;
+        };
+        let db = sea_orm::Database::connect(&url).await.unwrap();
+        crate::database::migrations::Migrator::up(&db, None)
+            .await
+            .unwrap();
+        let owner = login::ActiveModel {
+            username: Set(Some(format!(
+                "quota-{}@example.com",
+                chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+            ))),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let session = ActorKind::Session {
+            session_id: "s".into(),
+        };
+        let owner_actor = Actor::from_user(&owner, session.clone());
+        let member = Actor {
+            user_id: owner.id + 100_000,
+            owner_id: owner.id,
+            kind: session,
+            scope: BrandScope::Owned,
+            scopes: ScopeSet::all(),
+            account_owner: false,
+        };
+        let base = |q: Option<Option<i32>>| BrandInput {
+            name: "Quota".into(),
+            allocated_quota: q,
+            ..Default::default()
+        };
+        let b = create(&db, &owner_actor, base(Some(Some(1000))))
+            .await
+            .unwrap();
+        assert_eq!(b.allocated_quota, Some(1000));
+
+        // Member: raising the quota or switching method is refused…
+        assert!(matches!(
+            update(&db, &member, b.id, base(Some(Some(1_000_000)))).await,
+            Err(AppError::Forbidden)
+        ));
+        assert!(matches!(
+            update(&db, &member, b.id, base(Some(None))).await,
+            Err(AppError::Forbidden)
+        ));
+        assert!(matches!(
+            update(
+                &db,
+                &member,
+                b.id,
+                BrandInput {
+                    send_method: Some(SendMethod::SesApi),
+                    ..base(None)
+                }
+            )
+            .await,
+            Err(AppError::Forbidden)
+        ));
+        // …but saving other settings (quota omitted or unchanged) works and
+        // keeps the quota.
+        let u = update(&db, &member, b.id, base(None)).await.unwrap();
+        assert_eq!(u.allocated_quota, Some(1000));
+        let u = update(&db, &member, b.id, base(Some(Some(1000))))
+            .await
+            .unwrap();
+        assert_eq!(u.allocated_quota, Some(1000));
+        // Owner may change it.
+        let u = update(&db, &owner_actor, b.id, base(Some(None)))
+            .await
+            .unwrap();
+        assert_eq!(u.allocated_quota, Some(-1));
+        apps::Entity::delete_by_id(b.id).exec(&db).await.unwrap();
+        login::Entity::delete_by_id(owner.id)
+            .exec(&db)
+            .await
+            .unwrap();
     }
 }

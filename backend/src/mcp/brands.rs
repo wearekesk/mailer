@@ -109,7 +109,8 @@ pub struct BrandFields {
     pub smtp_username: Option<String>,
     /// Omit to keep the stored password.
     pub smtp_password: Option<String>,
-    /// Monthly quota; omit for unlimited.
+    /// Monthly quota (account owner only); -1 = unlimited. Omit to keep
+    /// the stored value (unlimited for new brands).
     pub allocated_quota: Option<i32>,
 }
 
@@ -145,7 +146,7 @@ impl From<BrandFields> for svc::BrandInput {
                 username: f.smtp_username,
                 password: f.smtp_password,
             }),
-            allocated_quota: f.allocated_quota,
+            allocated_quota: f.allocated_quota.map(Some),
             ..Default::default()
         }
     }

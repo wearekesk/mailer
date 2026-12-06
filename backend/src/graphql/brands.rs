@@ -839,10 +839,12 @@ pub struct BrandInput {
     pub custom_domain_protocol: Option<String>,
     pub custom_domain_enabled: Option<bool>,
     pub smtp: Option<SmtpInput>,
-    /// Omit to keep the stored method (SMTP for new brands).
+    /// Omit to keep the stored method (SMTP for new brands). Changing it
+    /// needs the account owner.
     pub send_method: Option<SendMethod>,
-    /// Null = unlimited.
-    pub allocated_quota: Option<i32>,
+    /// Monthly quota. Omit to keep the stored value (unlimited for new
+    /// brands); null or -1 = unlimited. Changing it needs the account owner.
+    pub allocated_quota: async_graphql::MaybeUndefined<i32>,
 }
 
 impl From<BrandInput> for svc::BrandInput {
@@ -876,7 +878,11 @@ impl From<BrandInput> for svc::BrandInput {
                 password: s.password,
             }),
             send_method: i.send_method.map(Into::into),
-            allocated_quota: i.allocated_quota,
+            allocated_quota: match i.allocated_quota {
+                async_graphql::MaybeUndefined::Undefined => None,
+                async_graphql::MaybeUndefined::Null => Some(None),
+                async_graphql::MaybeUndefined::Value(q) => Some(Some(q)),
+            },
         }
     }
 }
