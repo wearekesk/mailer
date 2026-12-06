@@ -3,6 +3,9 @@
 import * as React from "react"
 import Link from "next/link"
 
+import { Skeleton } from "@/components/ui/skeleton"
+import { useSdkQuery } from "@/lib/graphql/hooks"
+import { brandHref } from "@/lib/routes"
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -13,7 +16,8 @@ import {
 } from "@/components/ui/breadcrumb"
 
 export interface Crumb {
-  label: string
+  /** `null` while the name is loading (renders a skeleton). */
+  label: string | null
   href?: string
 }
 
@@ -28,10 +32,14 @@ export function BreadcrumbsProvider({ children }: { children: React.ReactNode })
   return <BreadcrumbsContext.Provider value={value}>{children}</BreadcrumbsContext.Provider>
 }
 
-/** Render inside a page to set the header breadcrumbs. */
-export function SetBreadcrumbs({ items }: { items: Crumb[] }) {
+/**
+ * Render inside a page to set the header breadcrumbs. Pass `brandId` to
+ * prefix the brand crumb (named from the shell's brand list).
+ */
+export function SetBreadcrumbs({ items, brandId }: { items: Crumb[]; brandId?: string }) {
   const ctx = React.useContext(BreadcrumbsContext)
-  const serialized = JSON.stringify(items)
+  const brandCrumb = useBrandCrumb(brandId)
+  const serialized = JSON.stringify(brandId ? [brandCrumb, ...items] : items)
   React.useEffect(() => {
     ctx?.setCrumbs(JSON.parse(serialized) as Crumb[])
   }, [ctx?.setCrumbs, serialized]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -48,10 +56,12 @@ export function HeaderBreadcrumbs() {
         {crumbs.map((crumb, index) => {
           const last = index === crumbs.length - 1
           return (
-            <React.Fragment key={`${crumb.label}-${index}`}>
+            <React.Fragment key={index}>
               {index > 0 && <BreadcrumbSeparator className="hidden md:block" />}
               <BreadcrumbItem className={last ? undefined : "hidden md:block"}>
-                {last || !crumb.href ? (
+                {crumb.label === null ? (
+                  <Skeleton className="h-4 w-24" />
+                ) : last || !crumb.href ? (
                   <BreadcrumbPage className="max-w-48 truncate">{crumb.label}</BreadcrumbPage>
                 ) : (
                   <BreadcrumbLink render={<Link href={crumb.href} />}>{crumb.label}</BreadcrumbLink>
@@ -63,4 +73,14 @@ export function HeaderBreadcrumbs() {
       </BreadcrumbList>
     </Breadcrumb>
   )
+}
+
+/**
+ * The brand crumb, named from the shell's brand list (already loaded by the
+ * brand switcher), so it never depends on the page's own query.
+ */
+function useBrandCrumb(brandId?: string): Crumb {
+  const { data } = useSdkQuery("ShellBrands", undefined, { enabled: !!brandId })
+  const name = data?.brands.nodes.find((b) => b.id === brandId)?.name ?? null
+  return { label: name, href: brandId ? brandHref(brandId) : undefined }
 }

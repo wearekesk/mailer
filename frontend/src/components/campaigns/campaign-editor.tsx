@@ -86,9 +86,8 @@ export function CampaignEditor({ brandId, campaignId }: { brandId: string; campa
 
   return (
     <div className="flex flex-col">
-      <SetBreadcrumbs
+      <SetBreadcrumbs brandId={brandId}
         items={[
-          { label: campaign.brand.name, href: brandHref(brandId) },
           { label: "Campaigns", href: brandHref(brandId, "campaigns") },
           { label: campaign.title },
         ]}

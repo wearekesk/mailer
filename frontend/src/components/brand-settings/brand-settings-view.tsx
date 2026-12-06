@@ -16,7 +16,6 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useSdkQuery } from "@/lib/graphql/hooks"
-import { brandHref } from "@/lib/routes"
 import { BrandingTab } from "./branding-tab"
 import { GeneralTab } from "./general-tab"
 import { SendingTab } from "./sending-tab"
@@ -58,8 +57,8 @@ export function BrandSettingsView({ brandId, initialTab }: { brandId: string; in
 
   return (
     <PageBody>
-      <SetBreadcrumbs
-        items={[{ label: brand?.name ?? "Brand", href: brandHref(brandId) }, { label: "Settings" }]}
+      <SetBreadcrumbs brandId={brandId}
+        items={[{ label: "Settings" }]}
       />
       <PageHeader title="Brand settings" description="Sender identity, delivery, team access and branding." />
       {isPending || !brand ? (

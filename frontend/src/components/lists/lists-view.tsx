@@ -176,9 +176,8 @@ export function ListsView({ brandId }: { brandId: string }) {
 
   return (
     <PageBody>
-      <SetBreadcrumbs
+      <SetBreadcrumbs brandId={brandId}
         items={[
-          { label: data?.brand?.name ?? "Brand", href: brandHref(brandId) },
           { label: "Lists" },
         ]}
       />

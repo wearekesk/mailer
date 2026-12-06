@@ -5,18 +5,14 @@ import * as React from "react"
 import { PageBody, PageHeader } from "@/components/page-header"
 import { SetBreadcrumbs } from "@/components/shell/breadcrumbs"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { useSdkQuery } from "@/lib/graphql/hooks"
-import { brandHref } from "@/lib/routes"
 import { BlocklistPanel } from "./blocklist-panel"
 
 export function DeliverabilityView({ brandId, initialTab }: { brandId: string; initialTab?: string }) {
   const [tab, setTab] = React.useState(initialTab === "domains" ? "domains" : "suppression")
-  const brands = useSdkQuery("ShellBrands", undefined)
-  const brandName = brands.data?.brands.nodes.find((b) => b.id === brandId)?.name ?? "Brand"
 
   return (
     <PageBody>
-      <SetBreadcrumbs items={[{ label: brandName, href: brandHref(brandId) }, { label: "Deliverability" }]} />
+      <SetBreadcrumbs brandId={brandId} items={[{ label: "Deliverability" }]} />
       <PageHeader
         title="Deliverability"
         description="Keep your sender reputation healthy by blocking addresses and domains you must not email."

@@ -12,7 +12,7 @@ export function NewTemplatePage({ brandId }: { brandId: string }) {
   const router = useRouter()
   return (
     <PageBody className="max-w-xl">
-      <SetBreadcrumbs
+      <SetBreadcrumbs brandId={brandId}
         items={[{ label: "Templates", href: brandHref(brandId, "templates") }, { label: "New template" }]}
       />
       <Card>

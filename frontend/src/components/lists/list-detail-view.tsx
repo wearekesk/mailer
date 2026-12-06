@@ -58,11 +58,10 @@ export function ListDetailView({ brandId, listId }: { brandId: string; listId: s
 
   return (
     <PageBody>
-      <SetBreadcrumbs
+      <SetBreadcrumbs brandId={brandId}
         items={[
-          { label: list?.brand.name ?? "Brand", href: brandHref(brandId) },
           { label: "Lists", href: brandHref(brandId, "lists") },
-          { label: list?.name ?? "List" },
+          { label: list?.name ?? null },
         ]}
       />
       <PageHeader

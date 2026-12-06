@@ -73,8 +73,6 @@ function RuleEnabledSwitch({ rule }: { rule: Rule }) {
 
 export function AutomationView({ brandId }: { brandId: string }) {
   const { data, isPending } = useSdkQuery("AutomationOverview", { brandId })
-  const brands = useSdkQuery("ShellBrands", undefined)
-  const brandName = brands.data?.brands.nodes.find((b) => b.id === brandId)?.name ?? "Brand"
   const [editing, setEditing] = React.useState<Rule | null>(null)
   const [dialogOpen, setDialogOpen] = React.useState(false)
   const [toDelete, setToDelete] = React.useState<Rule | null>(null)
@@ -176,7 +174,7 @@ export function AutomationView({ brandId }: { brandId: string }) {
 
   return (
     <PageBody>
-      <SetBreadcrumbs items={[{ label: brandName, href: brandHref(brandId) }, { label: "Automation" }]} />
+      <SetBreadcrumbs brandId={brandId} items={[{ label: "Automation" }]} />
       <PageHeader
         title="Automation"
         description="Rules react to subscriber and campaign events. Autoresponders send email sequences."

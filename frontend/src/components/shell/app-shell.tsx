@@ -24,7 +24,11 @@ export function AppShell({
           <AppSidebar />
           <SidebarInset>
             <SiteHeader />
-            <div className="@container/main flex flex-1 flex-col">{children}</div>
+            {/* Query container for KPI grids. Dropped on editor pages: `container-type` makes this
+                the containing block for the Templatical editor's fixed dialogs, which then clip. */}
+            <div className="@container/main flex flex-1 flex-col has-[.email-editor]:[container-type:normal]">
+              {children}
+            </div>
           </SidebarInset>
         </SidebarProvider>
       </BreadcrumbsProvider>

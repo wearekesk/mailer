@@ -71,7 +71,7 @@ export function BrandDashboard({ brandId }: { brandId: string }) {
 
   return (
     <PageBody>
-      <SetBreadcrumbs items={[{ label: brand?.name ?? "Brand", href: brandHref(brandId) }, { label: "Overview" }]} />
+      <SetBreadcrumbs brandId={brandId} items={[{ label: "Overview" }]} />
       <PageHeader
         title={brand?.name ?? <Skeleton className="h-8 w-48" />}
         description="How your audience and campaigns are doing."

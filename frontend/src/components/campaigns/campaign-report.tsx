@@ -142,9 +142,8 @@ export function CampaignReport({ brandId, campaignId }: { brandId: string; campa
 
   return (
     <PageBody>
-      <SetBreadcrumbs
+      <SetBreadcrumbs brandId={brandId}
         items={[
-          { label: campaign.brand.name, href: brandHref(brandId) },
           { label: "Campaigns", href: brandHref(brandId, "campaigns") },
           { label: campaign.title },
         ]}
