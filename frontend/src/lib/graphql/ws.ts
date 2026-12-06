@@ -13,12 +13,14 @@ let client: Client | null = null
 function getClient() {
   if (!client) {
     const { protocol, host } = window.location
-    // The Next proxy can't upgrade WebSockets: in dev point this at the backend
-    // (NEXT_PUBLIC_GRAPHQL_WS_URL); in k8s the Gateway routes /graphql/ws.
+    // Same-origin /graphql/ws: in Kubernetes the Gateway routes it to the
+    // backend. The Next proxy can't upgrade WebSockets, so `next dev` may point
+    // at the backend with NEXT_PUBLIC_GRAPHQL_WS_URL (dev-only; ignored in
+    // production builds). Without a route, progress falls back to polling.
+    const devOverride =
+      process.env.NODE_ENV !== "production" ? process.env.NEXT_PUBLIC_GRAPHQL_WS_URL : undefined
     client = createClient({
-      url:
-        process.env.NEXT_PUBLIC_GRAPHQL_WS_URL ??
-        `${protocol === "https:" ? "wss" : "ws"}://${host}/graphql/ws`,
+      url: devOverride ?? `${protocol === "https:" ? "wss" : "ws"}://${host}/graphql/ws`,
       lazy: true,
       retryAttempts: 3,
       // Cookie auth travels with the upgrade request; the payload marks CSRF intent.

@@ -21,7 +21,9 @@ bun dev           # http://localhost:3000, proxies /graphql etc. to BACKEND_URL
 Checks: `bun run codegen && bun run lint && bunx tsc --noEmit && bun run build`.
 REST file endpoints (CSV exports, previews) are listed in `API_FILES.md`.
 
-- `NEXT_PUBLIC_GRAPHQL_WS_URL` (optional, dev) — WebSocket URL for
-  `campaignProgress` (e.g. `ws://localhost:8080/graphql/ws`). The Next proxy
-  can't upgrade WebSockets; in Kubernetes the Gateway routes `/graphql/ws` to
-  the backend and the default same-origin URL is used.
+- `NEXT_PUBLIC_GRAPHQL_WS_URL` (dev only, ignored in production builds) —
+  WebSocket URL for live `campaignProgress` under `bun dev`
+  (e.g. `ws://localhost:8080/graphql/ws`). Production always uses same-origin
+  `/graphql/ws`: in Kubernetes the Gateway routes it to the backend. The Next
+  proxy can't upgrade WebSockets, so under docker-compose (no Gateway) the
+  socket fails and the campaign progress card falls back to polling every 5s.

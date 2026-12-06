@@ -22,7 +22,10 @@ ENV NODE_ENV=production \
     HOSTNAME=0.0.0.0 \
     PORT=3000
 # BACKEND_URL is read at runtime by src/proxy.ts and the server SDK
-# (e.g. http://127.0.0.1:8080 in the shared Pod); nothing is baked in.
+# (e.g. http://127.0.0.1:8080 in the shared Pod); APP_URL (the public
+# origin) is required at runtime. Nothing is baked in. The campaign progress
+# WebSocket always uses same-origin /graphql/ws (routed by the Gateway in
+# Kubernetes); NEXT_PUBLIC_GRAPHQL_WS_URL is a dev-only override.
 
 RUN addgroup -S -g 10001 app && adduser -S -u 10001 -G app app
 
