@@ -1,5 +1,6 @@
 "use client"
 
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import * as React from "react"
 import {
   MergeTagTextarea,
@@ -10,7 +11,7 @@ import { useRouter } from "next/navigation"
 import { Controller, useForm, useWatch, type Control } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
-import { Trash2Icon } from "lucide-react"
+import { Trash2Icon, TriangleAlertIcon } from "lucide-react"
 
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Button } from "@/components/ui/button"
@@ -31,6 +32,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import type { ListSettingsQuery } from "@/gql/sdk"
+import { GraphQLRequestError } from "@/lib/graphql/errors"
 import { useSdkMutation, useSdkQuery } from "@/lib/graphql/hooks"
 import { brandHref } from "@/lib/routes"
 
@@ -177,18 +179,19 @@ function EmailSettingsFields({
             <Controller
               control={control}
               name={`${name}.subject`}
-              render={({ field }) => (
-                <Field>
+              render={({ field, fieldState }) => (
+                <Field data-invalid={fieldState.invalid || undefined}>
                   <FieldLabel htmlFor={`ls-${name}-subject`}>Subject</FieldLabel>
-                  <Input id={`ls-${name}-subject`} {...field} />
+                  <Input id={`ls-${name}-subject`} aria-invalid={fieldState.invalid || undefined} {...field} />
+                  <FieldError errors={[fieldState.error]} />
                 </Field>
               )}
             />
             <Controller
               control={control}
               name={`${name}.body`}
-              render={({ field }) => (
-                <Field>
+              render={({ field, fieldState }) => (
+                <Field data-invalid={fieldState.invalid || undefined}>
                   <FieldLabel htmlFor={`ls-${name}-body`}>Message (HTML)</FieldLabel>
                   <MergeTagTextarea
                     id={`ls-${name}-body`}
@@ -199,8 +202,10 @@ function EmailSettingsFields({
                     onValueChange={field.onChange}
                     onBlur={field.onBlur}
                     tags={tags}
+                    aria-invalid={fieldState.invalid || undefined}
                   />
                   <FieldDescription>Insert personalization (Liquid) tags with Personalize.</FieldDescription>
+                  <FieldError errors={[fieldState.error]} />
                 </Field>
               )}
             />
@@ -226,6 +231,13 @@ function SettingsForm({ brandId, list }: { brandId: string; list: ListSettings }
     invalidate: ["ListSettings", "ListDetail", "ListsIndex", "ShellBrands"],
     successMessage: "List settings saved",
     onSuccess: () => form.reset(form.getValues()),
+    // VALIDATION errors name fields like `confirmationEmail.body`; show them inline.
+    onError: (error) => {
+      if (!(error instanceof GraphQLRequestError)) return
+      for (const [field, message] of Object.entries(error.fieldErrors)) {
+        form.setError(field as Parameters<typeof form.setError>[0], { type: "server", message })
+      }
+    },
   })
   const remove = useSdkMutation("ListsDelete", {
     invalidate: ["ListsIndex", "ShellBrands"],
@@ -284,13 +296,23 @@ function SettingsForm({ brandId, list }: { brandId: string; list: ListSettings }
               label="Double opt-in"
               description="Send a confirmation email and only subscribe after the link is clicked."
             />
+            {doubleOptIn && list.confirmationEmail.missingConfirmationLink && (
+              <Alert variant="destructive">
+                <TriangleAlertIcon />
+                <AlertTitle>Confirmation link missing</AlertTitle>
+                <AlertDescription>
+                  The custom confirmation email has no <code className="font-mono">{"{{ links.confirm }}"}</code> tag, so
+                  new subscribers can&apos;t confirm. Insert “Confirmation link” from Personalize.
+                </AlertDescription>
+              </Alert>
+            )}
             {doubleOptIn && (
               <EmailSettingsFields
                 tags={tags}
                 control={control}
                 name="confirmationEmail"
                 legend="Confirmation email"
-                description="Sent to new signups; it must contain the confirmation link."
+                description="Sent to new signups. It must contain the Confirmation link tag ({{ links.confirm }}) from Personalize → Links."
                 watchEnabled
               />
             )}

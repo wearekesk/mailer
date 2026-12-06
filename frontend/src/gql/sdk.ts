@@ -4689,7 +4689,7 @@ export type ListSettingsQueryVariables = Exact<{
 }>;
 
 
-export type ListSettingsQuery = { list: { id: string, name: string, doubleOptIn: boolean, subscribedUrl: string | null, confirmUrl: string | null, alreadySubscribedUrl: string | null, unsubscribedUrl: string | null, noConsentUrl: string | null, reconsentSuccessUrl: string | null, unsubscribeFromAllLists: boolean, unsubscribeConfirm: boolean, gdprEnabled: boolean, marketingPermission: string | null, whatToExpect: string | null, confirmationEmail: { enabled: boolean, subject: string | null, body: string | null }, thankYouEmail: { enabled: boolean, subject: string | null, body: string | null }, goodbyeEmail: { enabled: boolean, subject: string | null, body: string | null } } | null };
+export type ListSettingsQuery = { list: { id: string, name: string, doubleOptIn: boolean, subscribedUrl: string | null, confirmUrl: string | null, alreadySubscribedUrl: string | null, unsubscribedUrl: string | null, noConsentUrl: string | null, reconsentSuccessUrl: string | null, unsubscribeFromAllLists: boolean, unsubscribeConfirm: boolean, gdprEnabled: boolean, marketingPermission: string | null, whatToExpect: string | null, confirmationEmail: { enabled: boolean, subject: string | null, body: string | null, missingConfirmationLink: boolean }, thankYouEmail: { enabled: boolean, subject: string | null, body: string | null }, goodbyeEmail: { enabled: boolean, subject: string | null, body: string | null } } | null };
 
 export type ListEmbedQueryVariables = Exact<{
   id: string;
@@ -7446,6 +7446,7 @@ export const ListSettingsDocument = `
       enabled
       subject
       body
+      missingConfirmationLink
     }
     thankYouEmail {
       enabled
