@@ -290,7 +290,7 @@ function SettingsForm({ brandId, list }: { brandId: string; list: ListSettings }
                 control={control}
                 name="confirmationEmail"
                 legend="Confirmation email"
-                description="Sent to new signups. Include the confirmation link tag (Personalize → Links)."
+                description="Sent to new signups; it must contain the confirmation link."
                 watchEnabled
               />
             )}
