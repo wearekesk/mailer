@@ -29,7 +29,8 @@ pub struct LinkStat {
 pub struct CountryStat {
     /// ISO 3166-1 alpha-2, `??` when unknown.
     pub country: String,
-    pub opens: i64,
+    /// Unique subscribers with a human open or click from this country.
+    pub subscribers: i64,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -204,7 +205,10 @@ impl From<ReportSummary> for ReportOut {
                 .countries
                 .into_iter()
                 .take(10)
-                .map(|(country, opens)| CountryStat { country, opens })
+                .map(|(country, subscribers)| CountryStat {
+                    country,
+                    subscribers,
+                })
                 .collect(),
             top_regions: r
                 .regions

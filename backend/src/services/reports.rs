@@ -87,7 +87,8 @@ pub struct ReportSummary {
     pub delivery: DeliveryCounts,
     /// Sorted by clicks, descending.
     pub links: Vec<LinkClicks>,
-    /// `(ISO country or "??", unique human openers/clickers)`, descending.
+    /// `(ISO country, unique human openers/clickers)`, descending; events
+    /// without a location are not counted.
     pub countries: Vec<(String, i64)>,
     /// `(region name, unique human openers/clickers)`, descending; known
     /// regions only.
@@ -740,7 +741,7 @@ pub(crate) async fn summarize<C: ConnectionTrait>(
 
     use tracking_events::Column as T;
     let devices = device_counts(breakdown(db, source, T::Device).await?);
-    let countries = named(breakdown(db, source, T::Country).await?, Some("??"));
+    let countries = named(breakdown(db, source, T::Country).await?, None);
     let regions = named(breakdown(db, source, T::Region).await?, None);
     let cities = named(breakdown(db, source, T::City).await?, None);
     let clients = breakdown(db, source, T::Client)
