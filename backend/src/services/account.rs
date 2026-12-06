@@ -663,15 +663,9 @@ mod security_tests {
     /// `MAILER_TEST_DATABASE_URL`; skipped otherwise.
     #[tokio::test]
     async fn db_email_change_requires_current_password() {
-        use sea_orm_migration::MigratorTrait;
-        let Ok(url) = std::env::var("MAILER_TEST_DATABASE_URL") else {
-            eprintln!("MAILER_TEST_DATABASE_URL unset; skipping");
+        let Some(db) = crate::database::test_db().await else {
             return;
         };
-        let db = sea_orm::Database::connect(&url).await.unwrap();
-        crate::database::migrations::Migrator::up(&db, None)
-            .await
-            .unwrap();
         let n = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
         let email = format!("acct-{n}@example.com");
         let user = login::ActiveModel {

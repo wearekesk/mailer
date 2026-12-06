@@ -396,20 +396,14 @@ mod ws_tests {
     use crate::auth::sessions::{self, ClientInfo, SESSION_COOKIE};
     use crate::database::entities::login;
     use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
-    use sea_orm_migration::MigratorTrait;
 
     /// A socket opened with a session stops validating once the session is
     /// revoked. Needs `MAILER_TEST_DATABASE_URL`; skipped otherwise.
     #[tokio::test]
     async fn db_socket_credentials_are_revalidated() {
-        let Ok(url) = std::env::var("MAILER_TEST_DATABASE_URL") else {
-            eprintln!("MAILER_TEST_DATABASE_URL unset; skipping");
+        let Some(db) = crate::database::test_db().await else {
             return;
         };
-        let db = sea_orm::Database::connect(&url).await.unwrap();
-        crate::database::migrations::Migrator::up(&db, None)
-            .await
-            .unwrap();
         let user = login::ActiveModel {
             username: Set(Some(format!(
                 "ws-{}@example.com",

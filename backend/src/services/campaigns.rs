@@ -1988,20 +1988,14 @@ mod tests {
 mod quota_tests {
     use super::*;
     use sea_orm::{ActiveModelTrait, ActiveValue::Set};
-    use sea_orm_migration::MigratorTrait;
 
     /// Concurrent sends can't overdraw the quota. Needs
     /// `MAILER_TEST_DATABASE_URL`; skipped otherwise.
     #[tokio::test]
     async fn db_quota_charge_is_atomic() {
-        let Ok(url) = std::env::var("MAILER_TEST_DATABASE_URL") else {
-            eprintln!("MAILER_TEST_DATABASE_URL unset; skipping");
+        let Some(db) = crate::database::test_db().await else {
             return;
         };
-        let db = sea_orm::Database::connect(&url).await.unwrap();
-        crate::database::migrations::Migrator::up(&db, None)
-            .await
-            .unwrap();
         let brand = |quota: i32| apps::ActiveModel {
             app_name: Set(Some("Quota".into())),
             allocated_quota: Set(Some(quota)),

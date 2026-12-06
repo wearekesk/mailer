@@ -810,16 +810,10 @@ pub(crate) mod tests {
     /// known. Needs `MAILER_TEST_DATABASE_URL`; skipped otherwise.
     #[tokio::test]
     async fn db_setup_allowlists_its_topic() {
-        use sea_orm_migration::MigratorTrait;
-        let Ok(url) = std::env::var("MAILER_TEST_DATABASE_URL") else {
-            eprintln!("MAILER_TEST_DATABASE_URL unset; skipping");
+        let Some(db) = crate::database::test_db().await else {
             return;
         };
         crate::utils::crypto::init_secret("test-secret-key-for-unit-tests-32b");
-        let db = sea_orm::Database::connect(&url).await.unwrap();
-        crate::database::migrations::Migrator::up(&db, None)
-            .await
-            .unwrap();
         let brand = apps::ActiveModel {
             app_name: Set(Some("SNS".into())),
             ..Default::default()

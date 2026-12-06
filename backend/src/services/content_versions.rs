@@ -555,16 +555,10 @@ mod tests {
         use crate::auth::{ActorKind, BrandScope, ScopeSet};
         use crate::database::entities::{apps, template};
         use crate::services::templates::{self as tpl, TemplateInput, TemplatePatch};
-        use sea_orm_migration::MigratorTrait;
 
-        let Ok(url) = std::env::var("MAILER_TEST_DATABASE_URL") else {
-            eprintln!("MAILER_TEST_DATABASE_URL unset; skipping");
+        let Some(db) = crate::database::test_db().await else {
             return;
         };
-        let db = sea_orm::Database::connect(&url).await.unwrap();
-        crate::database::migrations::Migrator::up(&db, None)
-            .await
-            .unwrap();
 
         let user = |n: &str| login::ActiveModel {
             name: Set(Some(n.into())),

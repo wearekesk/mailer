@@ -1030,15 +1030,9 @@ mod tests {
     async fn db_quota_and_send_method_are_owner_only() {
         use crate::auth::{ActorKind, BrandScope, ScopeSet};
         use crate::database::entities::login;
-        use sea_orm_migration::MigratorTrait;
-        let Ok(url) = std::env::var("MAILER_TEST_DATABASE_URL") else {
-            eprintln!("MAILER_TEST_DATABASE_URL unset; skipping");
+        let Some(db) = crate::database::test_db().await else {
             return;
         };
-        let db = sea_orm::Database::connect(&url).await.unwrap();
-        crate::database::migrations::Migrator::up(&db, None)
-            .await
-            .unwrap();
         let owner = login::ActiveModel {
             username: Set(Some(format!(
                 "quota-{}@example.com",
