@@ -5,7 +5,8 @@
 use argon2::password_hash::{PasswordHash, SaltString, rand_core::OsRng};
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait,
+    QueryFilter, sea_query::Expr,
 };
 use sha2::{Digest, Sha256};
 use totp_rs::{Algorithm, Builder, Secret, Totp};
@@ -118,10 +119,39 @@ fn build_totp(secret_base32: &str, account: &str, issuer: &str) -> Option<Totp> 
 }
 
 pub fn verify_totp(secret_base32: &str, code: &str) -> bool {
+    totp_step(secret_base32, code).is_some()
+}
+
+/// The time step `code` matches (current ±1), if any.
+pub fn totp_step(secret_base32: &str, code: &str) -> Option<u64> {
     let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
-    build_totp(secret_base32, "user", "Mailer")
-        .map(|t| t.check_current(&code).is_some())
-        .unwrap_or(false)
+    build_totp(secret_base32, "user", "Mailer")?.check_current(&code)
+}
+
+/// Verify `code` against `user`'s TOTP secret and consume its time step:
+/// each step is accepted at most once, so an observed code can't be
+/// replayed. The step is claimed with a conditional update, so concurrent
+/// uses of one code can't both succeed.
+pub async fn accept_totp<C: ConnectionTrait>(
+    db: &C,
+    user: &login::Model,
+    code: &str,
+) -> AppResult<bool> {
+    let Some(step) = totp_step(user.auth_key.as_deref().unwrap_or(""), code) else {
+        return Ok(false);
+    };
+    let step = i64::try_from(step).unwrap_or(i64::MAX);
+    let claimed = login::Entity::update_many()
+        .col_expr(login::Column::TotpLastStep, Expr::value(step))
+        .filter(login::Column::Id.eq(user.id))
+        .filter(
+            Condition::any()
+                .add(login::Column::TotpLastStep.is_null())
+                .add(login::Column::TotpLastStep.lt(step)),
+        )
+        .exec(db)
+        .await?;
+    Ok(claimed.rows_affected == 1)
 }
 
 pub fn generate_totp_secret() -> String {
@@ -238,5 +268,59 @@ mod tests {
     fn new_password_rules() {
         assert!(validate_new_password("short").is_err());
         assert!(validate_new_password("long-enough").is_ok());
+    }
+
+    /// A TOTP code (time step) is accepted once. Needs
+    /// `MAILER_TEST_DATABASE_URL`; skipped otherwise.
+    #[tokio::test]
+    async fn db_totp_codes_cannot_be_replayed() {
+        use sea_orm_migration::MigratorTrait;
+        let Ok(url) = std::env::var("MAILER_TEST_DATABASE_URL") else {
+            eprintln!("MAILER_TEST_DATABASE_URL unset; skipping");
+            return;
+        };
+        let db = sea_orm::Database::connect(&url).await.unwrap();
+        crate::database::migrations::Migrator::up(&db, None)
+            .await
+            .unwrap();
+        let secret = generate_totp_secret();
+        let user = login::ActiveModel {
+            username: Set(Some(format!(
+                "totp-{}@example.com",
+                chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+            ))),
+            auth_key: Set(Some(secret.clone())),
+            auth_enabled: Set(Some(1)),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let t = build_totp(&secret, "a@b.c", "Mailer").unwrap();
+        let now = t.generate_current().to_string();
+        assert!(!accept_totp(&db, &user, "000000").await.unwrap() || now == "000000");
+        assert!(accept_totp(&db, &user, &now).await.unwrap());
+        // Same code again (even with a stale user row): refused.
+        assert!(!accept_totp(&db, &user, &now).await.unwrap());
+        // An earlier step's code is refused too.
+        let step = t.step();
+        let sys = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let previous = t.generate(sys - step).to_string();
+        if previous != now {
+            assert!(!accept_totp(&db, &user, &previous).await.unwrap());
+        }
+        let stored = login::Entity::find_by_id(user.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.totp_last_step, Some((sys / step) as i64));
+        login::Entity::delete_by_id(user.id)
+            .exec(&db)
+            .await
+            .unwrap();
     }
 }

@@ -35,6 +35,8 @@ pub struct Model {
     pub brands_rows: Option<i32>,
     pub dark_mode: Option<i16>,
     pub strict_delete: Option<i16>,
+    /// Last accepted TOTP time step (codes can't be replayed).
+    pub totp_last_step: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

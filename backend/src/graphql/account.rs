@@ -403,7 +403,7 @@ impl AccountMutation {
         // Per user, not per pending token or IP: a fresh password login
         // must not reset the code budget.
         rate_limit::check(Bucket::TwoFactor, &rate_limit::user_key(user.id))?;
-        if !auth::verify_totp(user.auth_key.as_deref().unwrap_or(""), &code) {
+        if !auth::accept_totp(db(ctx), &user, &code).await? {
             return Err(AppError::validation("code", "That code is not valid").into());
         }
         sessions::take_pre_2fa(db(ctx), token).await?;

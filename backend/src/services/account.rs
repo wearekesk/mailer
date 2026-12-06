@@ -8,9 +8,7 @@ use sea_orm::{
 
 use crate::auth::{Actor, ActorKind, Scope, sessions};
 use crate::database::entities::{login, sessions as sessions_entity};
-use crate::services::auth::{
-    self, hash_password, validate_new_password, verify_password, verify_totp,
-};
+use crate::services::auth::{self, hash_password, validate_new_password, verify_password};
 use crate::services::authz;
 use crate::services::pagination::{Page, PageRequest};
 use crate::utils::errors::{AppError, AppResult};
@@ -181,6 +179,7 @@ pub async fn begin_totp<C: ConnectionTrait>(db: &C, actor: &Actor) -> AppResult<
     let mut active: login::ActiveModel = user.into();
     active.auth_key = Set(Some(secret.clone()));
     active.auth_enabled = Set(Some(0));
+    active.totp_last_step = Set(None);
     active.update(db).await?;
     Ok(TotpEnrollment {
         secret,
@@ -201,7 +200,7 @@ pub async fn confirm_totp<C: ConnectionTrait>(
             "Start two-factor enrolment first".into(),
         ));
     }
-    if !verify_totp(&secret, code) {
+    if !auth::accept_totp(db, &user, code).await? {
         return Err(AppError::validation("code", "That code is not valid"));
     }
     let mut active: login::ActiveModel = user.into();
@@ -219,7 +218,7 @@ pub async fn disable_totp<C: ConnectionTrait>(
     if !auth::two_factor_enabled(&user) {
         return Ok(user);
     }
-    if !verify_totp(user.auth_key.as_deref().unwrap_or(""), code) {
+    if !auth::accept_totp(db, &user, code).await? {
         return Err(AppError::validation("code", "That code is not valid"));
     }
     let mut active: login::ActiveModel = user.into();
