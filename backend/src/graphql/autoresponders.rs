@@ -167,6 +167,23 @@ impl AutoresponderEmail {
         self.0.template_json.clone().map(Json)
     }
 
+    /// Version history, newest first.
+    async fn versions(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
+    ) -> Result<super::connection::Conn<super::content_versions::ContentVersion>> {
+        super::content_versions::versions(
+            ctx,
+            crate::services::content_versions::Owner::ares_email(self.0.id),
+            super::connection::Args::new(after, before, first, last),
+        )
+        .await
+    }
+
     /// 0 = immediately.
     async fn delay_amount(&self) -> i32 {
         svc::parse_delay(self.0.time_condition.as_deref().unwrap_or("")).0

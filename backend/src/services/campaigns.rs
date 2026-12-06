@@ -27,11 +27,12 @@ use sea_orm::{
 
 use crate::auth::{Actor, Area};
 use crate::database::entities::{
-    apps, blocked_domains, campaigns, links, lists, queue, subscribers, suppression_list, template,
-    tracking_events,
+    apps, blocked_domains, campaigns, content_versions, links, lists, queue, subscribers,
+    suppression_list, template, tracking_events,
 };
 use crate::services::attachments::{self, Owner, StoredAttachment};
 use crate::services::authz;
+use crate::services::content_versions::{self as cvs, Snapshot, VersionMode};
 use crate::services::mailer::OutboundEmail;
 use crate::services::pagination::{self, Page, PageRequest};
 use crate::services::personalization::{self, Context};
@@ -648,12 +649,27 @@ pub async fn update<C: ConnectionTrait>(
     Ok(a.update(db).await?)
 }
 
-pub async fn update_content<C: ConnectionTrait>(
-    db: &C,
+pub async fn update_content(
+    db: &DatabaseConnection,
     actor: &Actor,
     id: i32,
     content: EmailContent,
 ) -> AppResult<campaigns::Model> {
+    Ok(
+        update_content_with(db, actor, id, content, VersionMode::Auto)
+            .await?
+            .0,
+    )
+}
+
+/// Save content and record a version (`mode`) in one transaction.
+pub async fn update_content_with(
+    db: &DatabaseConnection,
+    actor: &Actor,
+    id: i32,
+    content: EmailContent,
+    mode: VersionMode,
+) -> AppResult<(campaigns::Model, content_versions::Model)> {
     actor.require(Area::Campaigns)?;
     let row = authz::campaign(db, actor, id).await?;
     ensure_editable(&row)?;
@@ -670,7 +686,24 @@ pub async fn update_content<C: ConnectionTrait>(
     a.template_json = Set(content.template_json);
     // Edited content must be re-checked.
     a.ignore_checks = Set(Some(0));
-    Ok(a.update(db).await?)
+    let txn = db.begin().await?;
+    let row = a.update(&txn).await?;
+    let version = crate::services::content_versions::record(
+        &txn,
+        actor,
+        cvs::Owner::campaign(row.id),
+        row.app.unwrap_or_default(),
+        Snapshot {
+            template_json: row.template_json.clone(),
+            html: row.html_text.clone(),
+            plain_text: row.plain_text.clone(),
+            subject: row.subject.clone(),
+        },
+        mode,
+    )
+    .await?;
+    txn.commit().await?;
+    Ok((row, version))
 }
 
 pub async fn update_audience<C: ConnectionTrait>(
@@ -781,6 +814,7 @@ pub async fn delete(
         .filter(tracking_events::Column::CampaignId.eq(id))
         .exec(&txn)
         .await?;
+    crate::services::content_versions::delete_for(&txn, cvs::Owner::campaign(id)).await?;
     campaigns::Entity::delete_by_id(id).exec(&txn).await?;
     txn.commit().await?;
     attachments::delete_all(uploads, Owner::Campaign(id)).await;
@@ -1045,8 +1079,8 @@ pub async fn stop<C: ConnectionTrait>(
 }
 
 /// Save the campaign's content as a new template of the same brand.
-pub async fn save_as_template<C: ConnectionTrait>(
-    db: &C,
+pub async fn save_as_template(
+    db: &DatabaseConnection,
     actor: &Actor,
     id: i32,
     name: &str,

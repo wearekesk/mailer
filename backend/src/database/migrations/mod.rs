@@ -23,6 +23,7 @@ mod m20261206_000020_sessions_and_template_json;
 mod m20261206_000030_tracking_events;
 mod m20261207_000030_media_assets;
 mod m20261208_000040_captcha_provider;
+mod m20261209_000050_content_versions;
 
 pub struct Migrator;
 
@@ -53,6 +54,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261206_000030_tracking_events::Migration),
             Box::new(m20261207_000030_media_assets::Migration),
             Box::new(m20261208_000040_captcha_provider::Migration),
+            Box::new(m20261209_000050_content_versions::Migration),
         ]
     }
 }

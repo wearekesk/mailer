@@ -15,6 +15,8 @@ use sea_orm::{
     EntityTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
 
+use crate::services::content_versions::{self as cvs, Snapshot, VersionMode};
+
 use crate::auth::{Actor, Area};
 use crate::database::entities::{
     ares, ares_email_sends, ares_emails, links, lists, seg, tracking_events,
@@ -282,6 +284,9 @@ async fn delete_email_rows<C: ConnectionTrait>(db: &C, ids: &[i32]) -> AppResult
     if ids.is_empty() {
         return Ok(());
     }
+    for id in ids {
+        cvs::delete_for(db, cvs::Owner::ares_email(*id)).await?;
+    }
     links::Entity::delete_many()
         .filter(links::Column::AresEmailsId.is_in(ids.iter().copied()))
         .exec(db)
@@ -451,8 +456,33 @@ async fn apply_input<C: ConnectionTrait>(
 
 /// Create an email (disabled until explicitly enabled, so the owner can
 /// review it first).
-pub async fn create_email<C: ConnectionTrait>(
+/// Record an automatic version of an email's content (in the caller's
+/// transaction).
+async fn record_version<C: ConnectionTrait>(
     db: &C,
+    actor: &Actor,
+    e: &ares_emails::Model,
+    brand_id: i32,
+    mode: VersionMode,
+) -> AppResult<crate::database::entities::content_versions::Model> {
+    cvs::record(
+        db,
+        actor,
+        cvs::Owner::ares_email(e.id),
+        brand_id,
+        Snapshot {
+            template_json: e.template_json.clone(),
+            html: e.html_text.clone(),
+            plain_text: e.plain_text.clone(),
+            subject: e.title.clone(),
+        },
+        mode,
+    )
+    .await
+}
+
+pub async fn create_email(
+    db: &DatabaseConnection,
     actor: &Actor,
     ares_id: i32,
     input: EmailInput,
@@ -467,31 +497,77 @@ pub async fn create_email<C: ConnectionTrait>(
         wysiwyg: Set(Some(1)),
         ..Default::default()
     };
+    let has_content = input.content.is_some();
     apply_input(db, &list, &mut a, input).await?;
-    Ok(a.insert(db).await?)
+    let txn = db.begin().await?;
+    let row = a.insert(&txn).await?;
+    if has_content {
+        record_version(
+            &txn,
+            actor,
+            &row,
+            list.app.unwrap_or_default(),
+            VersionMode::Auto,
+        )
+        .await?;
+    }
+    txn.commit().await?;
+    Ok(row)
 }
 
-pub async fn update_email<C: ConnectionTrait>(
-    db: &C,
+pub async fn update_email(
+    db: &DatabaseConnection,
     actor: &Actor,
     id: i32,
     input: EmailInput,
 ) -> AppResult<ares_emails::Model> {
     actor.require(Area::Lists)?;
     let (row, _, list) = authz::autoresponder_email(db, actor, id).await?;
+    let has_content = input.content.is_some();
     let mut a: ares_emails::ActiveModel = row.into();
     apply_input(db, &list, &mut a, input).await?;
-    Ok(a.update(db).await?)
+    let txn = db.begin().await?;
+    let row = a.update(&txn).await?;
+    if has_content {
+        record_version(
+            &txn,
+            actor,
+            &row,
+            list.app.unwrap_or_default(),
+            VersionMode::Auto,
+        )
+        .await?;
+    }
+    txn.commit().await?;
+    Ok(row)
 }
 
-pub async fn update_email_content<C: ConnectionTrait>(
-    db: &C,
+pub async fn update_email_content(
+    db: &DatabaseConnection,
     actor: &Actor,
     id: i32,
     content: EmailContent,
 ) -> AppResult<ares_emails::Model> {
+    Ok(
+        update_email_content_with(db, actor, id, content, VersionMode::Auto)
+            .await?
+            .0,
+    )
+}
+
+/// Save an email's content and record a version (`mode`) in one transaction.
+pub async fn update_email_content_with(
+    db: &DatabaseConnection,
+    actor: &Actor,
+    id: i32,
+    content: EmailContent,
+    mode: VersionMode,
+) -> AppResult<(
+    ares_emails::Model,
+    crate::database::entities::content_versions::Model,
+)> {
     actor.require(Area::Lists)?;
-    let (row, _, _) = authz::autoresponder_email(db, actor, id).await?;
+    let (row, _, list) = authz::autoresponder_email(db, actor, id).await?;
     if content.html.len() > crate::services::remote_fetch::MAX_BODY_BYTES {
         return Err(AppError::validation("html", "Content is too large"));
     }
@@ -507,7 +583,11 @@ pub async fn update_email_content<C: ConnectionTrait>(
     )));
     a.html_text = Set(Some(content.html));
     a.template_json = Set(content.template_json);
-    Ok(a.update(db).await?)
+    let txn = db.begin().await?;
+    let row = a.update(&txn).await?;
+    let version = record_version(&txn, actor, &row, list.app.unwrap_or_default(), mode).await?;
+    txn.commit().await?;
+    Ok((row, version))
 }
 
 pub async fn set_email_enabled<C: ConnectionTrait>(

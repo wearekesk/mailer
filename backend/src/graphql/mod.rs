@@ -27,6 +27,7 @@ pub mod subscribers;
 pub mod templates;
 
 pub mod campaigns;
+pub mod content_versions;
 pub mod reports;
 
 use async_graphql::{
@@ -58,6 +59,7 @@ pub struct Query(
     campaigns::CampaignsQuery,
     autoresponders::AutorespondersQuery,
     personalization::PersonalizationQuery,
+    content_versions::ContentVersionsQuery,
 );
 
 #[derive(MergedObject, Default)]
@@ -73,6 +75,7 @@ pub struct Mutation(
     public::PublicMutation,
     campaigns::CampaignsMutation,
     autoresponders::AutorespondersMutation,
+    content_versions::ContentVersionsMutation,
 );
 
 #[derive(MergedSubscription, Default)]

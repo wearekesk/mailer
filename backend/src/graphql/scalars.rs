@@ -43,6 +43,7 @@ opaque_scalar!(BlockedDomain, "BlockedDomainId", "blocked domain");
 opaque_scalar!(User, "UserId", "user");
 opaque_scalar!(ImportJob, "ImportJobId", "import job");
 opaque_scalar!(MediaAsset, "MediaAssetId", "media asset");
+opaque_scalar!(ContentVersion, "ContentVersionId", "content version");
 
 /// Calendar date, YYYY-MM-DD.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

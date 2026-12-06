@@ -6,6 +6,7 @@ pub mod autoresponders;
 pub mod brands;
 pub mod campaigns;
 pub mod captcha;
+pub mod content_versions;
 pub mod deliverability;
 pub mod embed;
 pub mod geo;

@@ -357,6 +357,23 @@ impl Campaign {
         self.0.template_json.clone().map(Json)
     }
 
+    /// Version history, newest first.
+    async fn versions(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
+    ) -> Result<super::connection::Conn<super::content_versions::ContentVersion>> {
+        super::content_versions::versions(
+            ctx,
+            crate::services::content_versions::Owner::campaign(self.0.id),
+            super::connection::Args::new(after, before, first, last),
+        )
+        .await
+    }
+
     async fn query_string(&self) -> Option<&str> {
         self.0.query_string.as_deref().filter(|s| !s.is_empty())
     }

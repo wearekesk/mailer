@@ -3,10 +3,14 @@
 //! Every public operation takes the calling [`Actor`]; ownership is enforced
 //! through [`authz`] and the sub-user area via [`Area::Templates`].
 
+use sea_orm::DatabaseConnection;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
-    QueryOrder,
+    QueryOrder, TransactionTrait,
 };
+
+use crate::database::entities::content_versions;
+use crate::services::content_versions::{Owner, Snapshot, VersionMode};
 
 use crate::auth::{Actor, Area};
 use crate::database::entities::{campaigns, template};
@@ -73,8 +77,17 @@ pub async fn get<C: ConnectionTrait>(db: &C, actor: &Actor, id: i32) -> AppResul
     authz::template(db, actor, id).await
 }
 
-pub async fn create<C: ConnectionTrait>(
-    db: &C,
+fn snapshot(t: &template::Model) -> Snapshot {
+    Snapshot {
+        template_json: t.template_json.clone(),
+        html: t.html_text.clone(),
+        plain_text: t.plain_text.clone(),
+        subject: None,
+    }
+}
+
+pub async fn create(
+    db: &DatabaseConnection,
     actor: &Actor,
     brand_id: i32,
     input: TemplateInput,
@@ -87,7 +100,9 @@ pub async fn create<C: ConnectionTrait>(
         input.plain_text.as_deref(),
         None,
     )?;
-    Ok(template::ActiveModel {
+    let has_content = input.html_text.is_some() || input.template_json.is_some();
+    let txn = db.begin().await?;
+    let row = template::ActiveModel {
         user_id: Set(Some(actor.owner_id)),
         app: Set(Some(brand_id)),
         template_name: Set(Some(name)),
@@ -102,16 +117,43 @@ pub async fn create<C: ConnectionTrait>(
         reply_to: Set(input.reply_to),
         ..Default::default()
     }
-    .insert(db)
-    .await?)
+    .insert(&txn)
+    .await?;
+    if has_content {
+        crate::services::content_versions::record(
+            &txn,
+            actor,
+            Owner::template(row.id),
+            brand_id,
+            snapshot(&row),
+            VersionMode::Auto,
+        )
+        .await?;
+    }
+    txn.commit().await?;
+    Ok(row)
 }
 
-pub async fn update<C: ConnectionTrait>(
-    db: &C,
+pub async fn update(
+    db: &DatabaseConnection,
     actor: &Actor,
     id: i32,
     patch: TemplatePatch,
 ) -> AppResult<template::Model> {
+    Ok(update_with(db, actor, id, patch, VersionMode::Auto)
+        .await?
+        .0)
+}
+
+/// Update a template; when the patch carries content a version (`mode`) is
+/// recorded in the same transaction.
+pub async fn update_with(
+    db: &DatabaseConnection,
+    actor: &Actor,
+    id: i32,
+    patch: TemplatePatch,
+    mode: VersionMode,
+) -> AppResult<(template::Model, Option<content_versions::Model>)> {
     actor.require(Area::Templates)?;
     let row = authz::template(db, actor, id).await?;
     crate::services::personalization::validate_email(
@@ -119,6 +161,8 @@ pub async fn update<C: ConnectionTrait>(
         patch.plain_text.as_deref(),
         None,
     )?;
+    let has_content =
+        patch.html_text.is_some() || patch.plain_text.is_some() || patch.template_json.is_some();
     let mut active: template::ActiveModel = row.into();
     if let Some(name) = patch.name {
         active.template_name = Set(Some(validate_name(&name)?));
@@ -146,13 +190,32 @@ pub async fn update<C: ConnectionTrait>(
     if let Some(v) = patch.reply_to {
         active.reply_to = Set(Some(v));
     }
-    Ok(active.update(db).await?)
+    let txn = db.begin().await?;
+    let row = active.update(&txn).await?;
+    let version = if has_content {
+        Some(
+            crate::services::content_versions::record(
+                &txn,
+                actor,
+                Owner::template(row.id),
+                row.app.unwrap_or_default(),
+                snapshot(&row),
+                mode,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
+    txn.commit().await?;
+    Ok((row, version))
 }
 
 pub async fn delete<C: ConnectionTrait>(db: &C, actor: &Actor, id: i32) -> AppResult<()> {
     actor.require(Area::Templates)?;
     authz::template(db, actor, id).await?;
     template::Entity::delete_by_id(id).exec(db).await?;
+    crate::services::content_versions::delete_for(db, Owner::template(id)).await?;
     Ok(())
 }
 

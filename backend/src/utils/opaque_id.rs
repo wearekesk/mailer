@@ -93,6 +93,10 @@ define_tag!(
     /// Tag for `media_assets` rows.
     MediaAsset => "media_asset"
 );
+define_tag!(
+    /// Tag for `content_versions` rows.
+    ContentVersion => "content_version"
+);
 
 /// Opaque public identifier for a resource of type `Tag`.
 #[derive(Default)]
