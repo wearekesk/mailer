@@ -941,6 +941,58 @@ fn ensure_content(c: &campaigns::Model) -> AppResult<()> {
     Ok(())
 }
 
+/// Charge `to_send` against the brand's monthly quota, or fail with a
+/// VALIDATION error when it would exceed it. Atomic: the check and the
+/// increment are one conditional UPDATE.
+pub(crate) async fn charge_quota<C: ConnectionTrait>(
+    db: &C,
+    brand_id: i32,
+    to_send: i32,
+) -> AppResult<()> {
+    use sea_orm::sea_query::{Expr, ExprTrait, Func};
+
+    // Check and charge the quota in one conditional UPDATE, so concurrent
+    // sends can't both pass the check. Unlimited brands (NULL or negative
+    // quota) match no row and aren't charged.
+    let used_expr = || {
+        Expr::expr(Func::coalesce([
+            Expr::col(apps::Column::CurrentQuota),
+            Expr::val(0),
+        ]))
+    };
+    let charged = apps::Entity::update_many()
+        .col_expr(apps::Column::CurrentQuota, used_expr().add(to_send))
+        .filter(apps::Column::Id.eq(brand_id))
+        .filter(apps::Column::AllocatedQuota.gte(0))
+        .filter(
+            used_expr()
+                .add(to_send)
+                .lte(Expr::col(apps::Column::AllocatedQuota)),
+        )
+        .exec(db)
+        .await?
+        .rows_affected
+        == 1;
+    if !charged {
+        let fresh = apps::Entity::find_by_id(brand_id)
+            .one(db)
+            .await?
+            .ok_or_else(|| AppError::not_found("brand"))?;
+        let allocated = fresh.allocated_quota.unwrap_or(-1);
+        if allocated >= 0 {
+            let used = fresh.current_quota.unwrap_or(0);
+            return Err(AppError::validation(
+                "listIds",
+                format!(
+                    "Sending to {to_send} recipients exceeds the brand's monthly quota ({} left)",
+                    std::cmp::max(allocated - used, 0)
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Claim a DRAFT/SCHEDULED campaign for sending: atomically flip it to
 /// SENDING with `to_send` recipients and charge the brand quota, in one
 /// transaction. Returns `Conflict` if another caller started it first.
@@ -952,40 +1004,12 @@ pub(crate) async fn begin_send(
     to_send: i32,
     keep_schedule: bool,
 ) -> AppResult<()> {
-    use sea_orm::sea_query::{Expr, ExprTrait, Func};
+    use sea_orm::sea_query::Expr;
 
     let now = Utc::now().timestamp();
     let txn = db.begin().await?;
 
-    let allocated = brand.allocated_quota.unwrap_or(-1);
-    if allocated >= 0 {
-        let fresh = apps::Entity::find_by_id(brand.id)
-            .one(&txn)
-            .await?
-            .ok_or_else(|| AppError::not_found("brand"))?;
-        let used = fresh.current_quota.unwrap_or(0);
-        if used + to_send > allocated {
-            return Err(AppError::validation(
-                "listIds",
-                format!(
-                    "Sending to {to_send} recipients exceeds the brand's monthly quota ({} left)",
-                    std::cmp::max(allocated - used, 0)
-                ),
-            ));
-        }
-        apps::Entity::update_many()
-            .col_expr(
-                apps::Column::CurrentQuota,
-                Expr::expr(Func::coalesce([
-                    Expr::col(apps::Column::CurrentQuota),
-                    Expr::val(0),
-                ]))
-                .add(to_send),
-            )
-            .filter(apps::Column::Id.eq(brand.id))
-            .exec(&txn)
-            .await?;
-    }
+    charge_quota(&txn, brand.id, to_send).await?;
 
     let mut update = campaigns::Entity::update_many()
         .col_expr(Col::Sent, Expr::value(now.to_string()))
@@ -1953,5 +1977,73 @@ mod tests {
         .unwrap();
         assert!(html.contains("Hi"));
         assert!(compile_mjml(&a, "<mjml><mj-body><mj-nope>").is_err());
+    }
+}
+
+#[cfg(test)]
+mod quota_tests {
+    use super::*;
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+    use sea_orm_migration::MigratorTrait;
+
+    /// Concurrent sends can't overdraw the quota. Needs
+    /// `MAILER_TEST_DATABASE_URL`; skipped otherwise.
+    #[tokio::test]
+    async fn db_quota_charge_is_atomic() {
+        let Ok(url) = std::env::var("MAILER_TEST_DATABASE_URL") else {
+            eprintln!("MAILER_TEST_DATABASE_URL unset; skipping");
+            return;
+        };
+        let db = sea_orm::Database::connect(&url).await.unwrap();
+        crate::database::migrations::Migrator::up(&db, None)
+            .await
+            .unwrap();
+        let brand = |quota: i32| apps::ActiveModel {
+            app_name: Set(Some("Quota".into())),
+            allocated_quota: Set(Some(quota)),
+            current_quota: Set(Some(0)),
+            ..Default::default()
+        };
+        let limited = brand(10).insert(&db).await.unwrap();
+        let results = futures_join(
+            (0..8)
+                .map(|_| {
+                    let db = db.clone();
+                    tokio::spawn(async move { charge_quota(&db, limited.id, 3).await })
+                })
+                .collect(),
+        )
+        .await;
+        let ok = results.iter().filter(|r| r.is_ok()).count();
+        assert_eq!(ok, 3, "{results:?}");
+        assert!(
+            results
+                .iter()
+                .filter_map(|r| r.as_ref().err())
+                .all(|e| matches!(e, AppError::Validation { .. }))
+        );
+        let fresh = apps::Entity::find_by_id(limited.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(fresh.current_quota, Some(9));
+
+        // Unlimited brands are never refused (nor charged).
+        let unlimited = brand(-1).insert(&db).await.unwrap();
+        charge_quota(&db, unlimited.id, 1_000_000).await.unwrap();
+        for id in [limited.id, unlimited.id] {
+            apps::Entity::delete_by_id(id).exec(&db).await.unwrap();
+        }
+    }
+
+    async fn futures_join(
+        handles: Vec<tokio::task::JoinHandle<AppResult<()>>>,
+    ) -> Vec<AppResult<()>> {
+        let mut out = Vec::new();
+        for h in handles {
+            out.push(h.await.unwrap());
+        }
+        out
     }
 }
