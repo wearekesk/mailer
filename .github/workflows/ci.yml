@@ -135,6 +135,7 @@ jobs:
           bun run codegen
           git diff --exit-code -- src/gql
       - run: bun run lint
+      - run: bun run test
       - run: bunx tsc --noEmit
       - run: bun run build
         env:
