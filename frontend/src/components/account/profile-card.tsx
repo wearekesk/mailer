@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Controller, useForm } from "react-hook-form"
+import { Controller, useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
 
@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import type { AccountMeFieldsFragment } from "@/gql/sdk"
+import { GraphQLRequestError } from "@/lib/graphql/errors"
 import { useSdkMutation } from "@/lib/graphql/hooks"
 
 const TIMEZONES: string[] =
@@ -32,6 +33,7 @@ const schema = z.object({
   timezone: z.string(),
   sendRate: z.string().regex(/^\d*$/, "Whole number of emails per second"),
   strictDelete: z.boolean(),
+  currentPassword: z.string(),
 })
 type Values = z.infer<typeof schema>
 
@@ -45,14 +47,28 @@ export function ProfileCard({ me }: { me: AccountMeFieldsFragment }) {
       timezone: me.timezone ?? "",
       sendRate: me.sendRate != null ? String(me.sendRate) : "",
       strictDelete: me.strictDelete,
+      currentPassword: "",
     },
   })
+  const email = useWatch({ control: form.control, name: "email" })
+  // Changing the sign-in email requires the current password (backend VALIDATION on `currentPassword`).
+  const emailChanged = email.trim().toLowerCase() !== me.email.toLowerCase()
   const update = useSdkMutation("AccountUpdateProfile", {
     invalidate: ["AccountMe", "Me"],
     successMessage: "Profile saved",
+    onError: (error) => {
+      if (!(error instanceof GraphQLRequestError)) return
+      for (const [field, message] of Object.entries(error.fieldErrors)) {
+        if (field in form.getValues()) form.setError(field as keyof Values, { type: "server", message })
+      }
+    },
   })
 
   async function onSubmit(values: Values) {
+    if (emailChanged && !values.currentPassword) {
+      form.setError("currentPassword", { type: "manual", message: "Enter your current password to change your email." })
+      return
+    }
     await update.mutateAsync({
       input: {
         name: values.name || null,
@@ -61,9 +77,10 @@ export function ProfileCard({ me }: { me: AccountMeFieldsFragment }) {
         timezone: values.timezone || null,
         sendRate: values.sendRate ? Number(values.sendRate) : null,
         strictDelete: values.strictDelete,
+        ...(emailChanged ? { currentPassword: values.currentPassword } : {}),
       },
     })
-    form.reset(values)
+    form.reset({ ...values, currentPassword: "" })
   }
 
   return (
@@ -109,6 +126,26 @@ export function ProfileCard({ me }: { me: AccountMeFieldsFragment }) {
                 </Field>
               )}
             />
+            {emailChanged && (
+              <Controller
+                control={form.control}
+                name="currentPassword"
+                render={({ field, fieldState }) => (
+                  <Field data-invalid={fieldState.invalid || undefined}>
+                    <FieldLabel htmlFor="current-password">Current password</FieldLabel>
+                    <Input
+                      id="current-password"
+                      type="password"
+                      autoComplete="current-password"
+                      aria-invalid={fieldState.invalid || undefined}
+                      {...field}
+                    />
+                    <FieldDescription>Required to change the email you sign in with.</FieldDescription>
+                    <FieldError errors={[fieldState.error]} />
+                  </Field>
+                )}
+              />
+            )}
             <div className="grid gap-6 md:grid-cols-2">
               <Controller
                 control={form.control}
