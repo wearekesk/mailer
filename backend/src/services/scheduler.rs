@@ -446,7 +446,7 @@ async fn send_batch(
             if Instant::now() >= deadline {
                 break 'outer;
             }
-            if processed % 20 == 0 && is_stopped(db, c.id).await {
+            if processed.is_multiple_of(20) && is_stopped(db, c.id).await {
                 tracing::info!(campaign = c.id, "campaign stopped mid-send");
                 break 'outer;
             }
