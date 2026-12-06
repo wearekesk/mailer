@@ -7,6 +7,7 @@ import {
   CalendarClockIcon,
   CalendarIcon,
   CircleAlertIcon,
+  TriangleAlertIcon,
   CircleCheckIcon,
   CircleXIcon,
   LinkIcon,
@@ -45,7 +46,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { formatDate, formatDateTime, formatNumber } from "@/lib/format"
+import { formatCount, formatDate, formatDateTime } from "@/lib/format"
 import { useSdkMutation, useSdkQuery } from "@/lib/graphql/hooks"
 import { brandHref } from "@/lib/routes"
 import { allTimeZones, browserTimeZone, utcToZoned, zonedToUtcIso } from "./timezone"
@@ -259,7 +260,7 @@ function ScheduleCard({
         {ready && (
           <CardAction>
             <Badge variant="secondary" className="tabular-nums">
-              {formatNumber(size.data?.audienceSize ?? 0)} recipients
+              {formatCount(size.data?.audienceSize ?? 0, "recipient", "recipients")}
             </Badge>
           </CardAction>
         )}
@@ -339,7 +340,7 @@ function ScheduleCard({
             </Button>
           }
           title="Send this campaign now?"
-          description={`It goes out immediately to ${formatNumber(size.data?.audienceSize ?? 0)} recipients. This can't be undone.`}
+          description={`It goes out immediately to ${formatCount(size.data?.audienceSize ?? 0, "recipient", "recipients")}. This can't be undone.`}
           confirmLabel="Send now"
           destructive={false}
           onConfirm={() => sendNow.mutateAsync({ id: campaign.id, audience })}
@@ -370,6 +371,9 @@ export function ReviewStep({
   if (audience.listIds.length + audience.segmentIds.length === 0)
     problems.push({ label: "Choose at least one list or segment", step: "audience" })
   const ready = problems.length === 0
+  // Liquid tag, or the legacy [unsubscribe] / <unsubscribe> forms.
+  const content = `${campaign.html ?? ""}\n${campaign.templateJson ? JSON.stringify(campaign.templateJson) : ""}`
+  const hasUnsubscribe = /\{\{-?\s*links\.unsubscribe\b|\[unsubscribe\]|<unsubscribe>/i.test(content)
 
   return (
     <div className="mx-auto grid w-full max-w-6xl gap-6 p-4 md:p-6 lg:grid-cols-[1fr_22rem] lg:p-8">
@@ -388,6 +392,21 @@ export function ReviewStep({
                   </li>
                 ))}
               </ul>
+            </AlertDescription>
+          </Alert>
+        )}
+        {campaign.html && !hasUnsubscribe && (
+          <Alert>
+            <TriangleAlertIcon />
+            <AlertTitle>No unsubscribe link</AlertTitle>
+            <AlertDescription>
+              <p>
+                This email has no unsubscribe link. Add one with Personalize → Links in the{" "}
+                <Button variant="link" className="h-auto p-0" onClick={() => goTo("content")}>
+                  content editor
+                </Button>
+                . Recipients can still unsubscribe through their mail app.
+              </p>
             </AlertDescription>
           </Alert>
         )}
