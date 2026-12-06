@@ -145,6 +145,11 @@ pub async fn record_open(
     subscriber_id: i32,
     req: &RequestInfo,
 ) -> AppResult<()> {
+    if let Some(id) = ares_emails_id
+        && ares_emails::Entity::find_by_id(id).one(db).await?.is_none()
+    {
+        return Err(AppError::NotFound(format!("autoresponder email {id}")));
+    }
     let meta = event_meta(db, campaign_id, ares_emails_id, subscriber_id, req).await;
     record_event(
         db,
@@ -273,5 +278,70 @@ mod tests {
         assert!(!link_matches(&link(None, Some(3)), 7));
         // Legacy autoresponder links stored under campaign 0.
         assert!(link_matches(&link(Some(0), None), 0));
+    }
+
+    /// Autoresponder opens land on the autoresponder email (and show in its
+    /// report); legacy campaign-0 pixels still record. Needs
+    /// `MAILER_TEST_DATABASE_URL`; skipped otherwise.
+    #[tokio::test]
+    async fn db_autoresponder_opens_are_attributed() {
+        use crate::services::reports::{ReportSource, summarize};
+        let Some(db) = crate::database::test_db().await else {
+            return;
+        };
+        let email = ares_emails::ActiveModel {
+            from_name: Set(Some("Welcome".into())),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let sub = subscribers::ActiveModel {
+            email: Set(Some("ares-open@example.com".into())),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let req = RequestInfo {
+            user_agent: Some(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+                 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+                    .into(),
+            ),
+            ip: None,
+            is_head: false,
+        };
+        let before = summarize(&db, ReportSource::AresEmail(email.id))
+            .await
+            .unwrap()
+            .unique_opens;
+        record_open(&db, 0, Some(email.id), sub.id, &req)
+            .await
+            .unwrap();
+        let after = summarize(&db, ReportSource::AresEmail(email.id))
+            .await
+            .unwrap();
+        assert_eq!(after.unique_opens, before + 1);
+        // Unknown autoresponder email: nothing recorded.
+        assert!(matches!(
+            record_open(&db, 0, Some(i32::MAX), sub.id, &req).await,
+            Err(AppError::NotFound(_))
+        ));
+        // Old `/o/<campaign 0>/…` pixels keep working.
+        record_open(&db, 0, None, sub.id, &req).await.unwrap();
+        tracking_events::Entity::delete_many()
+            .filter(tracking_events::Column::SubscriberId.eq(sub.id))
+            .exec(&db)
+            .await
+            .unwrap();
+        subscribers::Entity::delete_by_id(sub.id)
+            .exec(&db)
+            .await
+            .unwrap();
+        ares_emails::Entity::delete_by_id(email.id)
+            .exec(&db)
+            .await
+            .unwrap();
     }
 }

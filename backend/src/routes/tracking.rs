@@ -8,7 +8,7 @@
 //! a leaked URL cannot be reverse-engineered to internal row ids.
 
 use poem::{
-    IntoResponse, Request, Response, handler,
+    Request, Response, handler,
     http::{Method, StatusCode, header},
     web::{Data, Path},
 };
@@ -16,7 +16,7 @@ use poem::{
 use crate::AppState;
 use crate::services::user_agent::RequestInfo;
 use crate::services::{campaigns, tracking};
-use crate::utils::opaque_id::{Campaign, Link, OpaqueId, Subscriber};
+use crate::utils::opaque_id::{AresEmail, Campaign, Link, OpaqueId, Subscriber};
 
 /// 1×1 transparent GIF returned for open-pixel requests.
 static PIXEL_GIF: &[u8] = &[
@@ -81,17 +81,53 @@ pub async fn link_click(
 }
 
 /// `GET|HEAD /o/:campaign/:subscriber` — return the 1×1 GIF and record an open.
+/// (Autoresponder emails sent before `/o/ar/…` existed carry campaign 0.)
 #[handler]
 pub async fn open_pixel(
     req: &Request,
     Path((campaign_token, subscriber_token)): Path<(OpaqueId<Campaign>, OpaqueId<Subscriber>)>,
     Data(state): Data<&AppState>,
-) -> impl IntoResponse {
-    if let Err(e) = tracking::record_open(
-        &state.db,
+) -> Response {
+    pixel(
+        state,
+        req,
         campaign_token.raw(),
         None,
         subscriber_token.raw(),
+    )
+    .await
+}
+
+/// `GET|HEAD /o/ar/:ares_email/:subscriber` — open pixel of an autoresponder
+/// email; the open is recorded against the autoresponder email.
+#[handler]
+pub async fn ares_open_pixel(
+    req: &Request,
+    Path((ares_token, subscriber_token)): Path<(OpaqueId<AresEmail>, OpaqueId<Subscriber>)>,
+    Data(state): Data<&AppState>,
+) -> Response {
+    pixel(
+        state,
+        req,
+        0,
+        Some(ares_token.raw()),
+        subscriber_token.raw(),
+    )
+    .await
+}
+
+async fn pixel(
+    state: &AppState,
+    req: &Request,
+    campaign_id: i32,
+    ares_email_id: Option<i32>,
+    subscriber_id: i32,
+) -> Response {
+    if let Err(e) = tracking::record_open(
+        &state.db,
+        campaign_id,
+        ares_email_id,
+        subscriber_id,
         &request_info(req),
     )
     .await

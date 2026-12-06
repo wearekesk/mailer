@@ -1271,12 +1271,20 @@ fn is_trackable(url: &str) -> bool {
 /// Insert a 1×1 open-tracking pixel just before `</body>` (or at the end if
 /// there is no body close tag).
 pub fn insert_open_pixel(html: &str, ctx: &Context) -> String {
-    let pixel_url = format!(
-        "{}/o/{}/{}",
-        trim_slash(&ctx.app_url),
-        OpaqueId::<Campaign>::new(ctx.campaign_id),
-        OpaqueId::<Subscriber>::new(ctx.subscriber_id),
-    );
+    let subscriber = OpaqueId::<Subscriber>::new(ctx.subscriber_id);
+    let pixel_url = match ctx.ares_email_id {
+        // Autoresponder emails: `/o/ar/:ares_email/:subscriber`.
+        Some(id) => format!(
+            "{}/o/ar/{}/{subscriber}",
+            trim_slash(&ctx.app_url),
+            OpaqueId::<crate::utils::opaque_id::AresEmail>::new(id),
+        ),
+        None => format!(
+            "{}/o/{}/{subscriber}",
+            trim_slash(&ctx.app_url),
+            OpaqueId::<Campaign>::new(ctx.campaign_id),
+        ),
+    };
     let img =
         format!(r#"<img src="{pixel_url}" alt="" width="1" height="1" style="display:none;" />"#);
     if let Some(idx) = html.to_ascii_lowercase().rfind("</body>") {
@@ -1583,6 +1591,36 @@ mod tests {
                 .display_conditions
                 .iter()
                 .all(|d| d.group.as_deref() == Some("Subscriber"))
+        );
+    }
+}
+
+#[cfg(test)]
+mod pixel_tests {
+    use super::*;
+
+    #[test]
+    fn autoresponder_pixels_carry_the_email() {
+        crate::utils::crypto::init_secret("test-secret-key-for-unit-tests-32b");
+        let ctx = Context {
+            subscriber_id: 9,
+            campaign_id: 0,
+            app_url: "https://m.example.com/".into(),
+            ..Default::default()
+        };
+        let sub = OpaqueId::<Subscriber>::new(9);
+        let campaign = insert_open_pixel("<body></body>", &ctx);
+        assert!(campaign.contains(&format!(
+            "https://m.example.com/o/{}/{sub}\"",
+            OpaqueId::<Campaign>::new(0)
+        )));
+        let ares = insert_open_pixel("<body></body>", &ctx.with_ares_email(4));
+        assert!(
+            ares.contains(&format!(
+                "https://m.example.com/o/ar/{}/{sub}\"",
+                OpaqueId::<crate::utils::opaque_id::AresEmail>::new(4)
+            )),
+            "{ares}"
         );
     }
 }

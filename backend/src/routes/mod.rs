@@ -27,6 +27,10 @@ pub fn build(state: AppState) -> impl poem::Endpoint {
             get(tracking::open_pixel).head(tracking::open_pixel),
         )
         .at(
+            "/o/ar/:ares_email_token/:subscriber_token",
+            get(tracking::ares_open_pixel).head(tracking::ares_open_pixel),
+        )
+        .at(
             "/w/:campaign_token/:subscriber_token",
             get(tracking::web_version),
         )
