@@ -19,11 +19,11 @@ pub fn build(state: AppState) -> impl poem::Endpoint {
         // ── Tracking ────────────────────────────────────────────────────────
         .at(
             "/t/:link_token/:subscriber_token/:campaign_token",
-            get(tracking::link_click),
+            get(tracking::link_click).head(tracking::link_click),
         )
         .at(
             "/o/:campaign_token/:subscriber_token",
-            get(tracking::open_pixel),
+            get(tracking::open_pixel).head(tracking::open_pixel),
         )
         .at(
             "/w/:campaign_token/:subscriber_token",
@@ -39,6 +39,7 @@ pub fn build(state: AppState) -> impl poem::Endpoint {
         .at("/webhooks/sns/bounce", post(webhooks::sns_bounce))
         .at("/webhooks/sns/complaint", post(webhooks::sns_complaint))
         .at("/webhooks/sns/confirm", post(webhooks::sns_confirm))
+        .at("/webhooks/sns/events", post(webhooks::sns_events))
         .at("/webhooks/elasticemail", post(webhooks::elasticemail))
         .at("/webhooks/mailjet", post(webhooks::mailjet))
         .at("/webhooks/sendgrid", post(webhooks::sendgrid))

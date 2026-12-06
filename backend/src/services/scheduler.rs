@@ -33,8 +33,12 @@ use crate::database::entities::{
     apps, ares, ares_email_sends, ares_emails, campaigns, lists, login, queue, subscribers,
 };
 use crate::services::campaigns::{self as camp, Audience, CampaignStatus};
-use crate::services::mailer::{EmailProvider, OutboundEmail, SmtpConfig, SmtpMailer, StubMailer};
+use crate::services::deliveries;
+use crate::services::mailer::{
+    EmailProvider, OutboundEmail, SEND_METHOD_SES, SesApiMailer, SmtpConfig, SmtpMailer, StubMailer,
+};
 use crate::services::personalization::{self, Context};
+use crate::services::reports::ReportSource;
 use crate::services::{attachments, autoresponders, lists as lists_svc};
 use crate::utils::config::Config;
 use crate::utils::errors::{AppError, AppResult};
@@ -58,11 +62,16 @@ pub fn wake() {
 }
 
 /// The brand's SMTP mailer, or the fallback mailer when the brand has no
-/// (working) SMTP configuration.
+/// (working) SMTP configuration. Ignores the brand's sending method; use
+/// [`mailer_for`] to honour SES API sending.
 pub fn brand_mailer(brand: Option<&apps::Model>) -> Arc<dyn EmailProvider> {
     if let Some(cfg) = brand.and_then(SmtpConfig::from_brand) {
         match SmtpMailer::new(&cfg) {
-            Ok(m) => return Arc::new(m),
+            Ok(m) => {
+                return Arc::new(m.with_ses_configuration_set(
+                    brand.and_then(|b| b.ses_configuration_set.clone()),
+                ));
+            }
             Err(e) => {
                 tracing::warn!(error = ?e, brand = brand.map(|b| b.id), "SMTP init failed; using fallback mailer")
             }
@@ -72,6 +81,33 @@ pub fn brand_mailer(brand: Option<&apps::Model>) -> Arc<dyn EmailProvider> {
         .get()
         .cloned()
         .unwrap_or_else(|| Arc::new(StubMailer))
+}
+
+/// The brand's mailer honouring its sending method: the SES v2 API (with
+/// the owner's SES credentials and the brand's configuration set) when
+/// `send_method = 'ses'`, else [`brand_mailer`].
+pub async fn mailer_for<C: ConnectionTrait>(
+    db: &C,
+    brand: Option<&apps::Model>,
+) -> Arc<dyn EmailProvider> {
+    if let Some(b) = brand.filter(|b| b.send_method == SEND_METHOD_SES) {
+        match crate::services::ses_events::credentials(db, b.user_id).await {
+            Ok(Some(creds)) => {
+                return Arc::new(SesApiMailer::new(
+                    creds.sesv2(),
+                    b.ses_configuration_set.clone(),
+                ));
+            }
+            Ok(None) => {
+                tracing::warn!(
+                    brand = b.id,
+                    "SES API sending without SES credentials; using SMTP"
+                )
+            }
+            Err(e) => tracing::warn!(error = %e, brand = b.id, "SES credential lookup failed"),
+        }
+    }
+    brand_mailer(brand)
 }
 
 /// Spawn the scheduler loop.
@@ -340,7 +376,7 @@ async fn send_batch(
         .filter(|id| !done.contains(id))
         .collect();
 
-    let mailer = brand_mailer(Some(&brand));
+    let mailer = mailer_for(db, Some(&brand)).await;
     let files = attachments::load(
         std::path::Path::new(&config.uploads_dir),
         attachments::Owner::Campaign(c.id),
@@ -397,10 +433,22 @@ async fn send_batch(
                     html: h,
                     plain: p,
                     attachments: files.clone(),
+                    tags: deliveries::message_tags(ReportSource::Campaign(c.id), brand.id, sub.id),
+                    ..Default::default()
                 })
                 .await;
             let ok = match result {
-                Ok(_) => true,
+                Ok(message_id) => {
+                    deliveries::record_sent(
+                        db,
+                        ReportSource::Campaign(c.id),
+                        sub.id,
+                        brand.id,
+                        Some(message_id),
+                    )
+                    .await;
+                    true
+                }
                 Err(e) => {
                     tracing::warn!(error = ?e, campaign = c.id, subscriber = sub.id, "send failed");
                     failed.push(sub.id);
@@ -648,7 +696,7 @@ async fn send_autoresponder(
         exclude.extend(camp::segment_members(db, *s).await?);
     }
 
-    let mailer = brand_mailer(brand.as_ref());
+    let mailer = mailer_for(db, brand.as_ref()).await;
     let files = attachments::load(
         std::path::Path::new(&config.uploads_dir),
         attachments::Owner::AresEmail(email.id),
@@ -695,7 +743,9 @@ async fn send_autoresponder(
             email.opens_tracking.unwrap_or(1) != 0,
         )
         .await;
-        if let Err(e) = mailer
+        let brand_id = brand.as_ref().map(|b| b.id).unwrap_or(0);
+        let source = ReportSource::AresEmail(email.id);
+        match mailer
             .send(OutboundEmail {
                 from_name: from_name.clone(),
                 from_email: from_email.clone(),
@@ -706,11 +756,18 @@ async fn send_autoresponder(
                 html: h,
                 plain: p,
                 attachments: files.clone(),
+                tags: deliveries::message_tags(source, brand_id, sub.id),
+                ..Default::default()
             })
             .await
         {
-            tracing::warn!(error = ?e, ares_email = email.id, subscriber = sub.id, "autoresponder send failed");
-            continue;
+            Ok(message_id) => {
+                deliveries::record_sent(db, source, sub.id, brand_id, Some(message_id)).await
+            }
+            Err(e) => {
+                tracing::warn!(error = ?e, ares_email = email.id, subscriber = sub.id, "autoresponder send failed");
+                continue;
+            }
         }
         ares_email_sends::Entity::insert(ares_email_sends::ActiveModel {
             ares_email_id: Set(email.id),

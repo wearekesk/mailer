@@ -44,14 +44,56 @@ impl From<SdkStatus> for VerificationStatus {
 /// Build an SES client from explicit static credentials so each brand can
 /// use its own AWS keys (no global config dependence).
 fn client(access_key: &str, secret_key: &str, region: &str) -> Client {
+    client_with_endpoint(access_key, secret_key, region, None)
+}
+
+/// [`client`] with an optional endpoint override (tests point it at a local
+/// mock server).
+pub fn client_with_endpoint(
+    access_key: &str,
+    secret_key: &str,
+    region: &str,
+    endpoint_url: Option<&str>,
+) -> Client {
     let creds = Credentials::new(access_key, secret_key, None, None, "mailer-brand");
     let region_owned = region.to_string();
-    let cfg = SesConfigBuilder::new()
+    let mut cfg = SesConfigBuilder::new()
         .behavior_version(BehaviorVersion::latest())
         .credentials_provider(creds)
-        .region(Region::new(region_owned))
+        .region(Region::new(region_owned));
+    if let Some(url) = endpoint_url {
+        cfg = cfg.endpoint_url(url);
+    }
+    Client::from_conf(cfg.build())
+}
+
+/// SNS client with the same static credentials.
+pub fn sns_client(access_key: &str, secret_key: &str, region: &str) -> aws_sdk_sns::Client {
+    let creds = Credentials::new(access_key, secret_key, None, None, "mailer-brand");
+    let cfg = aws_sdk_sns::config::Builder::new()
+        .behavior_version(aws_sdk_sns::config::BehaviorVersion::latest())
+        .credentials_provider(creds)
+        .region(aws_sdk_sns::config::Region::new(region.to_string()))
         .build();
-    Client::from_conf(cfg)
+    aws_sdk_sns::Client::from_conf(cfg)
+}
+
+/// Owner SES credentials resolved for one brand.
+#[derive(Debug, Clone)]
+pub struct SesCredentials {
+    pub access_key: String,
+    pub secret_key: String,
+    pub region: String,
+}
+
+impl SesCredentials {
+    pub fn sesv2(&self) -> Client {
+        client(&self.access_key, &self.secret_key, &self.region)
+    }
+
+    pub fn sns(&self) -> aws_sdk_sns::Client {
+        sns_client(&self.access_key, &self.secret_key, &self.region)
+    }
 }
 
 /// Region encoded in an SES SMTP/API endpoint string. Defaults to

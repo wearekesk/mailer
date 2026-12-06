@@ -1454,7 +1454,7 @@ pub async fn send_test_email(
         .clone()
         .filter(|p| !p.trim().is_empty())
         .unwrap_or_else(|| "[TEST]".to_string());
-    let mailer = crate::services::scheduler::brand_mailer(Some(&brand));
+    let mailer = crate::services::scheduler::mailer_for(db, Some(&brand)).await;
     let plain = crate::services::plain_text::or_generate(t.plain_text, &t.html);
     for to in recipients {
         let sub = sample
@@ -1475,6 +1475,7 @@ pub async fn send_test_email(
             html: personalization::render(&t.html, &ctx),
             plain: personalization::render(&plain, &ctx),
             attachments: files.clone(),
+            ..Default::default()
         };
         mailer.send(email).await.map_err(|e| {
             tracing::warn!(error = %e, "test send failed");

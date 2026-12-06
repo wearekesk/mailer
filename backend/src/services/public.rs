@@ -566,6 +566,7 @@ pub async fn request_data_deletion(
             html,
             plain,
             attachments: Vec::new(),
+            ..Default::default()
         },
     )
     .await;

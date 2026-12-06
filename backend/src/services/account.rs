@@ -273,6 +273,7 @@ pub async fn send_password_reset<C: ConnectionTrait>(
             html,
             plain,
             attachments: Vec::new(),
+            ..Default::default()
         },
     )
     .await?;

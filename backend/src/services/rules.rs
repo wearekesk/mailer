@@ -429,6 +429,7 @@ async fn fire_notify<C: ConnectionTrait>(
         html: body,
         plain,
         attachments: Vec::new(),
+        ..Default::default()
     };
 
     let mailer: Box<dyn crate::services::mailer::EmailProvider> = brand

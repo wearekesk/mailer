@@ -8,12 +8,13 @@
 //! a leaked URL cannot be reverse-engineered to internal row ids.
 
 use poem::{
-    IntoResponse, Response, handler,
-    http::StatusCode,
+    IntoResponse, Request, Response, handler,
+    http::{Method, StatusCode, header},
     web::{Data, Path},
 };
 
 use crate::AppState;
+use crate::services::user_agent::RequestInfo;
 use crate::services::{campaigns, tracking};
 use crate::utils::opaque_id::{Campaign, Link, OpaqueId, Subscriber};
 
@@ -24,9 +25,24 @@ static PIXEL_GIF: &[u8] = &[
     0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3b,
 ];
 
-/// `GET /t/:link/:subscriber/:campaign` — record a click and redirect.
+/// User-Agent, client IP and method of a tracking request (for the
+/// device/client breakdown and bot/MPP rules).
+fn request_info(req: &Request) -> RequestInfo {
+    RequestInfo {
+        user_agent: req
+            .headers()
+            .get(header::USER_AGENT)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.chars().take(512).collect()),
+        ip: crate::graphql::client_ip(req),
+        is_head: req.method() == Method::HEAD,
+    }
+}
+
+/// `GET|HEAD /t/:link/:subscriber/:campaign` — record a click and redirect.
 #[handler]
 pub async fn link_click(
+    req: &Request,
     Path((link_token, subscriber_token, campaign_token)): Path<(
         OpaqueId<Link>,
         OpaqueId<Subscriber>,
@@ -39,6 +55,7 @@ pub async fn link_click(
         link_token.raw(),
         subscriber_token.raw(),
         campaign_token.raw(),
+        &request_info(req),
     )
     .await
     {
@@ -63,9 +80,10 @@ pub async fn link_click(
     }
 }
 
-/// `GET /o/:campaign/:subscriber` — return the 1×1 GIF and record an open.
+/// `GET|HEAD /o/:campaign/:subscriber` — return the 1×1 GIF and record an open.
 #[handler]
 pub async fn open_pixel(
+    req: &Request,
     Path((campaign_token, subscriber_token)): Path<(OpaqueId<Campaign>, OpaqueId<Subscriber>)>,
     Data(state): Data<&AppState>,
 ) -> impl IntoResponse {
@@ -74,6 +92,7 @@ pub async fn open_pixel(
         campaign_token.raw(),
         None,
         subscriber_token.raw(),
+        &request_info(req),
     )
     .await
     {
