@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import Link from "next/link"
 import { ArrowLeftIcon, CheckIcon, CircleAlertIcon, ExternalLinkIcon, SendIcon } from "lucide-react"
 
@@ -70,7 +71,15 @@ export function TemplateEditor({ brandId, templateId }: { brandId: string; templ
     toastOnError: false,
     invalidate: ["TemplatesGallery"],
   })
-  const rename = useSdkMutation("TemplatesRename", { invalidate: ["TemplatesGallery"] })
+  const queryClient = useQueryClient()
+  const rename = useSdkMutation("TemplatesRename", {
+    invalidate: ["TemplatesGallery"],
+    // Patch the name in place: refetching TemplatesEditor would reload content mid-edit.
+    onSuccess: (res) =>
+      queryClient.setQueryData<TemplatesEditorQuery>(["TemplatesEditor", { id: templateId }], (old) =>
+        old?.template ? { ...old, template: { ...old.template, name: res.updateTemplate.name } } : old
+      ),
+  })
   const useInCampaign = useSdkMutation("TemplatesUseInCampaign", {
     invalidate: ["CampaignList", "DashboardOverview"],
     onSuccess: (res) =>
