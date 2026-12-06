@@ -1,10 +1,12 @@
 "use client"
 
 import { zodResolver } from "@hookform/resolvers/zod"
-import { RefreshCwIcon, ShieldCheckIcon } from "lucide-react"
-import { Controller, useForm } from "react-hook-form"
+import { RadioTowerIcon, RefreshCwIcon, ShieldCheckIcon } from "lucide-react"
+import { Controller, useForm, useWatch } from "react-hook-form"
 import { z } from "zod"
 
+import { CopyButton } from "@/components/copy-button"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -26,14 +28,23 @@ import {
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import type { BrandSettingsFieldsFragment, SchemaSesIdentityStatus, SchemaSmtpSecurity } from "@/gql/sdk"
+import type {
+  BrandSettingsFieldsFragment,
+  SchemaSendMethod,
+  SchemaSesIdentityStatus,
+  SchemaSesSetupState,
+  SchemaSmtpSecurity,
+} from "@/gql/sdk"
 import { formatDate, formatNumber, ratio } from "@/lib/format"
+import { GraphQLRequestError } from "@/lib/graphql/errors"
 import { useSdkMutation } from "@/lib/graphql/hooks"
 import { nullable, toBrandInput } from "./brand-input"
 
 const schema = z.object({
+  sendMethod: z.enum(["SMTP", "SES_API"]),
   host: z.string(),
   port: z.string().regex(/^\d*$/, "Port must be a number"),
   security: z.enum(["NONE", "SSL", "TLS"]),
@@ -52,10 +63,130 @@ const SES_LABEL: Record<SchemaSesIdentityStatus, { label: string; variant: "seco
   TEMPORARY_FAILURE: { label: "Temporary failure", variant: "destructive" },
 }
 
+const SEND_METHODS: { label: string; value: SchemaSendMethod }[] = [
+  { label: "SMTP server", value: "SMTP" },
+  { label: "Amazon SES API", value: "SES_API" },
+]
+
+const SES_SETUP: Record<
+  SchemaSesSetupState,
+  { label: string; variant: "secondary" | "outline" | "destructive"; guidance: string }
+> = {
+  MISSING_CREDENTIALS: {
+    label: "No AWS credentials",
+    variant: "outline",
+    guidance: "Add your AWS access key and secret in Account → Amazon SES, then set up events here.",
+  },
+  NOT_CONFIGURED: {
+    label: "Not set up",
+    variant: "outline",
+    guidance:
+      "Set up events to create an SES configuration set and an SNS topic that report bounces, complaints and deliveries back to Mailer.",
+  },
+  PENDING_CONFIRMATION: {
+    label: "Waiting for SNS",
+    variant: "outline",
+    guidance:
+      "SNS hasn't confirmed the webhook subscription yet. Make sure the webhook URL below is reachable from the internet, then run setup again.",
+  },
+  INCOMPLETE: {
+    label: "Incomplete",
+    variant: "destructive",
+    guidance: "Some event types or resources are missing. Run setup again to repair the configuration.",
+  },
+  ACTIVE: {
+    label: "Active",
+    variant: "secondary",
+    guidance: "Bounces, complaints and deliveries flow back automatically and update reports and suppression.",
+  },
+  ERROR: {
+    label: "Error",
+    variant: "destructive",
+    guidance: "Setup failed. Check the error below and the IAM permissions of your AWS key, then try again.",
+  },
+}
+
+function SesEventsCard({ brand }: { brand: BrandSettingsFieldsFragment }) {
+  const status = brand.sesSetupStatus
+  const info = SES_SETUP[status.state as SchemaSesSetupState]
+  const setup = useSdkMutation("BrandSetupSesEvents", {
+    invalidate: ["BrandSettings"],
+    successMessage: (d) => `SES events: ${SES_SETUP[d.setupSesEvents.state as SchemaSesSetupState].label}`,
+  })
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>SES events</CardTitle>
+        <CardDescription>Bounce, complaint and delivery notifications via Amazon SNS.</CardDescription>
+        <CardAction>
+          <Badge variant={info.variant}>{info.label}</Badge>
+        </CardAction>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4 text-sm">
+        <p className="text-muted-foreground">{info.guidance}</p>
+        {status.error && (
+          <Alert variant="destructive">
+            <AlertTitle>AWS reported an error</AlertTitle>
+            <AlertDescription>{status.error}</AlertDescription>
+          </Alert>
+        )}
+        <dl className="grid gap-2 sm:grid-cols-[auto_1fr] sm:gap-x-4">
+          <dt className="text-muted-foreground">Webhook URL</dt>
+          <dd className="flex min-w-0 items-center gap-1">
+            <code className="truncate">{status.webhookUrl}</code>
+            <CopyButton value={status.webhookUrl} iconOnly variant="ghost" label="Copy webhook URL" />
+          </dd>
+          {status.configurationSet && (
+            <>
+              <dt className="text-muted-foreground">Configuration set</dt>
+              <dd className="truncate">
+                <code>{status.configurationSet}</code>
+              </dd>
+            </>
+          )}
+          {status.topicArn && (
+            <>
+              <dt className="text-muted-foreground">SNS topic</dt>
+              <dd className="truncate">
+                <code>{status.topicArn}</code>
+              </dd>
+            </>
+          )}
+          <dt className="text-muted-foreground">Events</dt>
+          <dd className="flex flex-wrap gap-1">
+            {status.eventTypes.length ? (
+              status.eventTypes.map((t) => (
+                <Badge key={t} variant="outline">
+                  {t.toLowerCase().replace(/_/g, " ")}
+                </Badge>
+              ))
+            ) : (
+              <span className="text-muted-foreground">None</span>
+            )}
+          </dd>
+          <dt className="text-muted-foreground">Subscription</dt>
+          <dd>{status.subscriptionConfirmed ? "Confirmed" : "Not confirmed"}</dd>
+        </dl>
+      </CardContent>
+      <CardFooter>
+        <Button
+          variant="outline"
+          onClick={() => setup.mutate({ brandId: brand.id })}
+          disabled={setup.isPending || status.state === "MISSING_CREDENTIALS"}
+        >
+          {setup.isPending ? <Spinner data-icon="inline-start" /> : <RadioTowerIcon data-icon="inline-start" />}
+          {status.state === "ACTIVE" ? "Re-run setup" : "Set up SES events"}
+        </Button>
+      </CardFooter>
+    </Card>
+  )
+}
+
 export function SendingTab({ brand }: { brand: BrandSettingsFieldsFragment }) {
   const form = useForm<Values>({
     resolver: zodResolver(schema),
     values: {
+      sendMethod: brand.sendMethod as SchemaSendMethod,
       host: brand.smtp.host ?? "",
       port: brand.smtp.port ? String(brand.smtp.port) : "",
       security: brand.smtp.security as SchemaSmtpSecurity,
@@ -67,7 +198,12 @@ export function SendingTab({ brand }: { brand: BrandSettingsFieldsFragment }) {
   const update = useSdkMutation("BrandSettingsUpdate", {
     invalidate: ["BrandSettings"],
     successMessage: "Sending settings saved",
+    onError: (error) => {
+      const message = error instanceof GraphQLRequestError ? error.fieldErrors.sendMethod : undefined
+      if (message) form.setError("sendMethod", { type: "server", message })
+    },
   })
+  const sendMethod = useWatch({ control: form.control, name: "sendMethod" })
   const verify = useSdkMutation("BrandSettingsVerifySes", {
     invalidate: ["BrandSettings"],
     successMessage: (d) => `SES identity: ${SES_LABEL[d.verifySesIdentity as SchemaSesIdentityStatus].label}`,
@@ -77,6 +213,7 @@ export function SendingTab({ brand }: { brand: BrandSettingsFieldsFragment }) {
     update.mutate({
       id: brand.id,
       input: toBrandInput(brand, {
+        sendMethod: v.sendMethod,
         smtp: {
           host: nullable(v.host),
           port: v.port ? Number(v.port) : null,
@@ -97,12 +234,40 @@ export function SendingTab({ brand }: { brand: BrandSettingsFieldsFragment }) {
       <form onSubmit={onSubmit}>
         <Card>
           <CardHeader>
-            <CardTitle>SMTP</CardTitle>
-            <CardDescription>
-              Send this brand&apos;s email through your own SMTP server. Leave the host empty to use Amazon SES.
-            </CardDescription>
+            <CardTitle>Delivery</CardTitle>
+            <CardDescription>How this brand&apos;s email leaves Mailer.</CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="flex flex-col gap-6">
+            <Controller
+              name="sendMethod"
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <Field data-invalid={fieldState.invalid || undefined}>
+                  <FieldLabel htmlFor="send-method">Send with</FieldLabel>
+                  <Select items={SEND_METHODS} value={field.value} onValueChange={(v) => v && field.onChange(v)}>
+                    <SelectTrigger id="send-method" className="w-full md:w-72" aria-invalid={fieldState.invalid || undefined}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {SEND_METHODS.map((m) => (
+                          <SelectItem key={m.value} value={m.value}>
+                            {m.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                  <FieldDescription>
+                    {field.value === "SES_API"
+                      ? "Sends through the Amazon SES API with the AWS credentials from Account → Amazon SES."
+                      : "Sends through your own SMTP server below."}
+                  </FieldDescription>
+                  <FieldError errors={[fieldState.error]} />
+                </Field>
+              )}
+            />
+            {sendMethod === "SMTP" && (
             <FieldGroup className="grid gap-4 md:grid-cols-2">
               <Controller
                 name="host"
@@ -173,6 +338,9 @@ export function SendingTab({ brand }: { brand: BrandSettingsFieldsFragment }) {
                   </Field>
                 )}
               />
+            </FieldGroup>
+            )}
+            <FieldGroup className="grid gap-4 md:grid-cols-2">
               <Controller
                 name="allocatedQuota"
                 control={form.control}
@@ -201,6 +369,8 @@ export function SendingTab({ brand }: { brand: BrandSettingsFieldsFragment }) {
           </CardFooter>
         </Card>
       </form>
+
+      <SesEventsCard brand={brand} />
 
       <div className="grid gap-6 md:grid-cols-2">
         <Card>
