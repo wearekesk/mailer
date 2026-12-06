@@ -150,6 +150,27 @@ impl Context {
         )
     }
 
+    /// RFC 2369 / RFC 8058 headers for bulk mail (campaigns and
+    /// autoresponders): `List-Unsubscribe` pointing at the one-click
+    /// endpoint (`POST /unsubscribe/:list/:subscriber`) under `base_url`
+    /// (the brand's custom domain when configured), and
+    /// `List-Unsubscribe-Post: List-Unsubscribe=One-Click`.
+    pub fn list_unsubscribe_headers(&self, base_url: &str) -> Vec<(String, String)> {
+        let url = format!(
+            "{}/unsubscribe/{}/{}",
+            trim_slash(base_url),
+            OpaqueId::<List>::new(self.list_id),
+            OpaqueId::<Subscriber>::new(self.subscriber_id),
+        );
+        vec![
+            ("List-Unsubscribe".into(), format!("<{url}>")),
+            (
+                "List-Unsubscribe-Post".into(),
+                "List-Unsubscribe=One-Click".into(),
+            ),
+        ]
+    }
+
     pub fn webversion_url(&self) -> String {
         format!(
             "{}/w/{}/{}",

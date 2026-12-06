@@ -430,6 +430,7 @@ async fn send_batch(
     let bodies = Bodies::new(&subject, &html, &plain);
     let mut segments = bodies.segment_cache();
     let brand_name = brand.app_name.clone().unwrap_or_default();
+    let public_base = crate::services::embed::effective_base_url(&brand, &config.app_url);
     let title = c.title.clone().unwrap_or_default();
 
     let mut processed = 0usize;
@@ -463,6 +464,7 @@ async fn send_batch(
             .with_list(list.and_then(|l| l.name.clone()).unwrap_or_default())
             .with_campaign(subject.clone(), title.clone())
             .with_segments(segments.segments_of(db, list_id, sub.id).await);
+            let headers = ctx.list_unsubscribe_headers(&public_base);
             let (s, h, p) = render_for(db, ctx, &bodies, track_links, track_opens).await;
             let result = mailer
                 .send(OutboundEmail {
@@ -476,7 +478,7 @@ async fn send_batch(
                     plain: p,
                     attachments: files.clone(),
                     tags: deliveries::message_tags(ReportSource::Campaign(c.id), brand.id, sub.id),
-                    ..Default::default()
+                    headers,
                 })
                 .await;
             let ok = match result {
@@ -739,6 +741,10 @@ async fn send_autoresponder(
     }
 
     let mailer = mailer_for(db, brand.as_ref()).await;
+    let public_base = brand.as_ref().map_or_else(
+        || config.app_url.clone(),
+        |b| crate::services::embed::effective_base_url(b, &config.app_url),
+    );
     let files = attachments::load(
         std::path::Path::new(&config.uploads_dir),
         attachments::Owner::AresEmail(email.id),
@@ -789,6 +795,7 @@ async fn send_autoresponder(
             .with_list(list.name.clone().unwrap_or_default())
             .with_campaign(subject.clone(), ar.name.clone().unwrap_or_default())
             .with_segments(segments.segments_of(db, list.id, sub.id).await);
+        let headers = ctx.list_unsubscribe_headers(&public_base);
         let (s, h, p) = render_for(
             db,
             ctx,
@@ -811,7 +818,7 @@ async fn send_autoresponder(
                 plain: p,
                 attachments: files.clone(),
                 tags: deliveries::message_tags(source, brand_id, sub.id),
-                ..Default::default()
+                headers,
             })
             .await
         {

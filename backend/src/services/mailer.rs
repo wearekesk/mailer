@@ -369,6 +369,65 @@ pub async fn send_via_brand(brand: &apps::Model, email: OutboundEmail) -> Result
 mod tests {
     use super::*;
 
+    /// Bulk sends carry RFC 8058 one-click unsubscribe headers pointing at
+    /// `POST /unsubscribe/:list/:subscriber`, on the brand's custom domain.
+    #[test]
+    fn list_unsubscribe_headers_are_in_the_mime() {
+        use crate::services::personalization::Context;
+        use crate::utils::opaque_id::{List, OpaqueId, Subscriber};
+        crate::utils::crypto::init_secret("test-secret-key-for-unit-tests-32b");
+        let ctx = Context {
+            list_id: 12,
+            subscriber_id: 345,
+            campaign_id: 6,
+            app_url: "https://mail.example.com".into(),
+            ..Default::default()
+        };
+        let brand = apps::Model {
+            custom_domain_enabled: Some(1),
+            custom_domain: Some("news.acme.io".into()),
+            ..Default::default()
+        };
+        let base = crate::services::embed::effective_base_url(&brand, &ctx.app_url);
+        let email = OutboundEmail {
+            from_name: "Acme".into(),
+            from_email: "news@acme.io".into(),
+            to_email: "bob@example.com".into(),
+            reply_to: "news@acme.io".into(),
+            subject: "Hi".into(),
+            html: "<p>Hi</p>".into(),
+            headers: ctx.list_unsubscribe_headers(&base),
+            ..Default::default()
+        };
+        let raw = String::from_utf8(
+            build_message(&email, "<id@example.com>", &[])
+                .unwrap()
+                .formatted(),
+        )
+        .unwrap();
+        let url = format!(
+            "https://news.acme.io/unsubscribe/{}/{}",
+            OpaqueId::<List>::new(12),
+            OpaqueId::<Subscriber>::new(345)
+        );
+        assert!(
+            raw.contains(&format!("List-Unsubscribe: <{url}>\r\n")),
+            "{raw}"
+        );
+        assert!(
+            raw.contains("List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n"),
+            "{raw}"
+        );
+        // Without a custom domain: APP_URL.
+        let plain =
+            crate::services::embed::effective_base_url(&apps::Model::default(), &ctx.app_url);
+        assert!(
+            ctx.list_unsubscribe_headers(&plain)[0]
+                .1
+                .starts_with("<https://mail.example.com/unsubscribe/")
+        );
+    }
+
     #[test]
     fn display_names_with_specials_are_encoded_not_parsed() {
         for name in [

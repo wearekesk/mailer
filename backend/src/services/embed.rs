@@ -137,7 +137,9 @@ impl EmbedSettings {
     }
 }
 
-fn effective_base_url(app: &apps::Model, default_url: &str) -> String {
+/// The brand's public base URL: its custom domain when enabled, else
+/// `default_url`.
+pub fn effective_base_url(app: &apps::Model, default_url: &str) -> String {
     if app.custom_domain_enabled.unwrap_or(0) == 1 {
         let host = app.custom_domain.clone().unwrap_or_default();
         let host = host.trim().trim_matches('/');

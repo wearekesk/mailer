@@ -1550,6 +1550,9 @@ pub async fn send_test_email(
         .with_segments(segs);
         let subject = personalization::render_text(&subject_tpl, &ctx);
         ctx = ctx.with_campaign(subject.clone(), title.clone());
+        // Same headers as a real send, so tests show what recipients get.
+        let headers = ctx
+            .list_unsubscribe_headers(&crate::services::embed::effective_base_url(&brand, app_url));
         let email = OutboundEmail {
             from_name: from_name.clone().unwrap_or_default(),
             from_email: from_email.clone(),
@@ -1560,6 +1563,7 @@ pub async fn send_test_email(
             html: personalization::render_prepared(&html_tpl, &ctx),
             plain: personalization::render_text(&plain_tpl, &ctx),
             attachments: files.clone(),
+            headers,
             ..Default::default()
         };
         mailer.send(email).await.map_err(|e| {
