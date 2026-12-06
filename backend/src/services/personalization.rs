@@ -977,8 +977,11 @@ pub async fn render_preview(
         None => None,
     };
 
+    // Real subscriber data needs `subscribers:read`; otherwise sample data.
+    let may_read = actor.can(crate::auth::Scope::SubscribersRead);
     let mut found: Option<subscribers_entity::Model> = None;
     if let Some(sid) = input.subscriber_id {
+        actor.require(crate::auth::Scope::SubscribersRead)?;
         let (s, l) = authz::subscriber(db, actor, sid).await?;
         if l.app != Some(brand.id) || list.as_ref().is_some_and(|x| x.id != l.id) {
             return Err(AppError::not_found("subscriber"));
@@ -989,7 +992,7 @@ pub async fn render_preview(
         .recipient_email
         .as_deref()
         .map(str::trim)
-        .filter(|e| crate::services::campaigns::is_valid_email(e))
+        .filter(|e| may_read && crate::services::campaigns::is_valid_email(e))
     {
         let mut q = subscribers_entity::Entity::find()
             .filter(subscribers_entity::Column::Email.eq(email))

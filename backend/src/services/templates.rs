@@ -1,7 +1,7 @@
 //! Email templates (per brand).
 //!
 //! Every public operation takes the calling [`Actor`]; ownership is enforced
-//! through [`authz`] and the sub-user area via [`Area::Templates`].
+//! through [`authz`] and the sub-user area via `templates:*` scopes.
 
 use sea_orm::DatabaseConnection;
 use sea_orm::{
@@ -12,7 +12,7 @@ use sea_orm::{
 use crate::database::entities::content_versions;
 use crate::services::content_versions::{Owner, Snapshot, VersionMode};
 
-use crate::auth::{Actor, Area};
+use crate::auth::{Actor, Scope};
 use crate::database::entities::{campaigns, template};
 use crate::services::authz;
 use crate::services::pagination::{self, Page, PageRequest};
@@ -61,7 +61,7 @@ pub async fn list<C: ConnectionTrait>(
     search: Option<&str>,
     page: PageRequest,
 ) -> AppResult<Page<template::Model>> {
-    actor.require(Area::Templates)?;
+    actor.require(Scope::TemplatesRead)?;
     authz::brand(db, actor, brand_id).await?;
     let mut select = template::Entity::find()
         .filter(template::Column::App.eq(brand_id))
@@ -73,7 +73,7 @@ pub async fn list<C: ConnectionTrait>(
 }
 
 pub async fn get<C: ConnectionTrait>(db: &C, actor: &Actor, id: i32) -> AppResult<template::Model> {
-    actor.require(Area::Templates)?;
+    actor.require(Scope::TemplatesRead)?;
     authz::template(db, actor, id).await
 }
 
@@ -92,7 +92,7 @@ pub async fn create(
     brand_id: i32,
     input: TemplateInput,
 ) -> AppResult<template::Model> {
-    actor.require(Area::Templates)?;
+    actor.require(Scope::TemplatesWrite)?;
     authz::brand(db, actor, brand_id).await?;
     let name = validate_name(&input.name)?;
     crate::services::personalization::validate_email(
@@ -154,7 +154,7 @@ pub async fn update_with(
     patch: TemplatePatch,
     mode: VersionMode,
 ) -> AppResult<(template::Model, Option<content_versions::Model>)> {
-    actor.require(Area::Templates)?;
+    actor.require(Scope::TemplatesWrite)?;
     let row = authz::template(db, actor, id).await?;
     crate::services::personalization::validate_email(
         patch.html_text.as_deref(),
@@ -212,7 +212,7 @@ pub async fn update_with(
 }
 
 pub async fn delete<C: ConnectionTrait>(db: &C, actor: &Actor, id: i32) -> AppResult<()> {
-    actor.require(Area::Templates)?;
+    actor.require(Scope::TemplatesWrite)?;
     authz::template(db, actor, id).await?;
     template::Entity::delete_by_id(id).exec(db).await?;
     crate::services::content_versions::delete_for(db, Owner::template(id)).await?;
@@ -225,7 +225,7 @@ pub async fn duplicate<C: ConnectionTrait>(
     actor: &Actor,
     id: i32,
 ) -> AppResult<template::Model> {
-    actor.require(Area::Templates)?;
+    actor.require(Scope::TemplatesWrite)?;
     let t = authz::template(db, actor, id).await?;
     let mut active: template::ActiveModel = t.clone().into();
     active.id = sea_orm::ActiveValue::NotSet;
@@ -243,8 +243,7 @@ pub async fn create_campaign_from<C: ConnectionTrait>(
     actor: &Actor,
     template_id: i32,
 ) -> AppResult<campaigns::Model> {
-    actor.require(Area::Templates)?;
-    actor.require(Area::Campaigns)?;
+    actor.require_all(&[Scope::TemplatesRead, Scope::CampaignsWrite])?;
     let t = authz::template(db, actor, template_id).await?;
     let brand = authz::brand(db, actor, t.app.unwrap_or_default()).await?;
     let name = t.template_name.clone().unwrap_or_default();

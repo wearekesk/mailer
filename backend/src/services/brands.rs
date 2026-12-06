@@ -1,12 +1,12 @@
 //! Brands (`apps` rows): CRUD, logo, SES identity, stats and dashboard.
 //!
 //! Each brand has its own sender identity, SMTP settings, quota, tracking
-//! preferences and sub-user restrictions; lists, campaigns, templates,
+//! preferences; lists, campaigns, templates,
 //! segments, rules and the suppression list all hang off a brand id.
 //!
 //! Every public operation takes the calling [`Actor`]. Reads are open to
 //! everyone who can see the brand ([`authz::brand_condition`]); writes are
-//! main-user only ([`Area::BrandAdmin`]).
+//! main-user only (`brands:write` scopes).
 
 use chrono::Datelike;
 use sea_orm::{
@@ -15,7 +15,7 @@ use sea_orm::{
     TransactionTrait,
 };
 
-use crate::auth::{Actor, Area};
+use crate::auth::{Actor, Scope};
 use crate::database::entities::{
     apps, blocked_domains, campaigns, links, lists, login, media_assets, queue, rules, seg,
     seg_cons, sessions, skipped_emails, subscribers, subscribers_seg, suppression_list, template,
@@ -93,13 +93,6 @@ pub struct SmtpInput {
     pub password: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Restrictions {
-    pub campaigns_only: bool,
-    pub templates_only: bool,
-    pub lists_only: bool,
-}
-
 /// Brand settings. Optional booleans/sections left `None` keep their stored
 /// value on update (defaults on create); optional strings are written as
 /// given (`None` clears).
@@ -133,7 +126,6 @@ pub struct BrandInput {
     pub send_method: Option<SendMethod>,
     /// `None` = unlimited.
     pub allocated_quota: Option<i32>,
-    pub restrictions: Option<Restrictions>,
 }
 
 fn nonempty(v: Option<String>) -> Option<String> {
@@ -253,11 +245,6 @@ fn apply(a: &mut apps::ActiveModel, input: BrandInput, name: String) -> AppResul
         a.month_of_next_reset = Set(Some(month.to_string()));
         a.year_of_next_reset = Set(Some(year.to_string()));
     }
-    if let Some(r) = input.restrictions {
-        a.campaigns_only = Set(flag(r.campaigns_only));
-        a.templates_only = Set(flag(r.templates_only));
-        a.lists_only = Set(flag(r.lists_only));
-    }
     Ok(())
 }
 
@@ -323,7 +310,8 @@ pub async fn create<C: ConnectionTrait>(
     actor: &Actor,
     input: BrandInput,
 ) -> AppResult<apps::Model> {
-    actor.require(Area::BrandAdmin)?;
+    actor.require_main_user()?;
+    actor.require(Scope::BrandsWrite)?;
     if actor.is_system() {
         return Err(AppError::Forbidden);
     }
@@ -342,9 +330,6 @@ pub async fn create<C: ConnectionTrait>(
         gdpr_only_ar: Set(Some(0)),
         gdpr_options: Set(Some(0)),
         custom_domain_enabled: Set(Some(0)),
-        campaigns_only: Set(Some(0)),
-        templates_only: Set(Some(0)),
-        lists_only: Set(Some(0)),
         smtp_ssl: Set(Some(String::new())),
         ..Default::default()
     };
@@ -358,7 +343,7 @@ pub async fn update<C: ConnectionTrait>(
     id: i32,
     input: BrandInput,
 ) -> AppResult<apps::Model> {
-    actor.require(Area::BrandAdmin)?;
+    actor.require(Scope::BrandsWrite)?;
     let row = authz::brand(db, actor, id).await?;
     let name = validate_input(&input)?;
     check_send_method(db, row.user_id, input.send_method).await?;
@@ -373,7 +358,8 @@ pub async fn duplicate<C: ConnectionTrait>(
     actor: &Actor,
     id: i32,
 ) -> AppResult<apps::Model> {
-    actor.require(Area::BrandAdmin)?;
+    actor.require_main_user()?;
+    actor.require(Scope::BrandsWrite)?;
     let row = authz::brand(db, actor, id).await?;
     let name = row.app_name.clone().unwrap_or_default();
     let mut a: apps::ActiveModel = row.into();
@@ -394,7 +380,8 @@ pub async fn delete(
     uploads_dir: &str,
     id: i32,
 ) -> AppResult<()> {
-    actor.require(Area::BrandAdmin)?;
+    actor.require_main_user()?;
+    actor.require(Scope::BrandsWrite)?;
     let brand = authz::brand(db, actor, id).await?;
     let txn = db.begin().await?;
 
@@ -500,15 +487,37 @@ pub async fn delete(
         .exec(&txn)
         .await?;
 
-    // Sub-users of this brand and their sessions.
-    let sub_users: Vec<i32> = login::Entity::find()
-        .select_only()
-        .column(login::Column::Id)
-        .filter(login::Column::App.eq(id))
-        .filter(login::Column::TiedTo.is_not_null())
-        .into_tuple()
+    // Team members: drop this brand from their access; members left with
+    // no brand are removed with their sessions and keys.
+    let mut sub_users: Vec<i32> = Vec::new();
+    for m in login::Entity::find()
+        .filter(login::Column::TiedTo.eq(brand.user_id.unwrap_or_default()))
         .all(&txn)
-        .await?;
+        .await?
+    {
+        let crate::auth::BrandScope::Some(ids) =
+            crate::auth::BrandScope::from_json(m.team_brand_ids.as_ref())
+        else {
+            continue;
+        };
+        if !ids.contains(&id) {
+            continue;
+        }
+        let rest: Vec<i32> = ids.into_iter().filter(|b| *b != id).collect();
+        if rest.is_empty() {
+            sub_users.push(m.id);
+        } else {
+            let mut a: login::ActiveModel = m.into();
+            a.team_brand_ids = Set(crate::auth::BrandScope::Some(rest).to_json());
+            a.update(&txn).await?;
+        }
+    }
+    if !sub_users.is_empty() {
+        crate::database::entities::api_keys::Entity::delete_many()
+            .filter(crate::database::entities::api_keys::Column::CreatedBy.is_in(sub_users.clone()))
+            .exec(&txn)
+            .await?;
+    }
     if !sub_users.is_empty() {
         sessions::Entity::delete_many()
             .filter(sessions::Column::UserId.is_in(sub_users.clone()))
@@ -561,7 +570,7 @@ pub async fn set_logo<C: ConnectionTrait>(
     id: i32,
     bytes: &[u8],
 ) -> AppResult<apps::Model> {
-    actor.require(Area::BrandAdmin)?;
+    actor.require(Scope::BrandsWrite)?;
     let row = authz::brand(db, actor, id).await?;
     let kind = media::validate_image("file", bytes)?;
     let name = media::store(uploads_dir, "logos", kind, bytes).await?;
@@ -581,7 +590,7 @@ pub async fn delete_logo<C: ConnectionTrait>(
     uploads_dir: &str,
     id: i32,
 ) -> AppResult<apps::Model> {
-    actor.require(Area::BrandAdmin)?;
+    actor.require(Scope::BrandsWrite)?;
     let row = authz::brand(db, actor, id).await?;
     let old = row.brand_logo_filename.clone();
     let mut a: apps::ActiveModel = row.into();
@@ -695,6 +704,7 @@ pub async fn stats<C: ConnectionTrait>(
     actor: &Actor,
     brand: &apps::Model,
 ) -> AppResult<BrandStats> {
+    actor.require(Scope::ReportsRead)?;
     authz::brand(db, actor, brand.id).await?;
     let list_count = lists::Entity::find()
         .filter(lists::Column::App.eq(brand.id))
@@ -737,6 +747,7 @@ pub async fn dashboard<C: ConnectionTrait>(
     brand: &apps::Model,
     days: i64,
 ) -> AppResult<Dashboard> {
+    actor.require(Scope::ReportsRead)?;
     authz::brand(db, actor, brand.id).await?;
     let today = chrono::Utc::now().date_naive();
     let mut buckets = day_buckets(days, today);
@@ -835,6 +846,7 @@ pub async fn ses_identity_status<C: ConnectionTrait>(
     brand: &apps::Model,
 ) -> AppResult<SesIdentityStatus> {
     use crate::services::ses::VerificationStatus as V;
+    actor.require(Scope::BrandsRead)?;
     authz::brand(db, actor, brand.id).await?;
     let Some(email) = brand.from_email.clone().filter(|e| !e.is_empty()) else {
         return Ok(SesIdentityStatus::NotConfigured);
@@ -859,7 +871,7 @@ pub async fn verify_ses_identity<C: ConnectionTrait>(
     actor: &Actor,
     id: i32,
 ) -> AppResult<SesIdentityStatus> {
-    actor.require(Area::BrandAdmin)?;
+    actor.require(Scope::BrandsWrite)?;
     let brand = authz::brand(db, actor, id).await?;
     let Some(email) = brand.from_email.clone().filter(|e| !e.is_empty()) else {
         return Err(AppError::validation(

@@ -1,7 +1,7 @@
 //! Housekeeping: bulk list clean-ups (purges, de-duplication) and
 //! cross-list conflict detection.
 //!
-//! Public operations take the calling [`Actor`] ([`Area::Lists`]) and run
+//! Public operations take the calling [`Actor`] (`lists:*` scopes) and run
 //! each clean-up in a transaction.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -11,7 +11,7 @@ use sea_orm::{
     QueryOrder, QuerySelect, TransactionTrait,
 };
 
-use crate::auth::{Actor, Area};
+use crate::auth::{Actor, Scope};
 use crate::database::entities::{campaigns, lists, subscribers, subscribers_seg, tracking_events};
 use crate::services::authz;
 use crate::services::pagination::{Page, PageRequest};
@@ -44,7 +44,7 @@ pub async fn run(
     action: Action,
     days: Option<i32>,
 ) -> AppResult<u64> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SubscribersWrite)?;
     let list = authz::list(db, actor, list_id).await?;
     let days = match days {
         Some(d) if !(1..=3650).contains(&d) => {
@@ -284,7 +284,7 @@ pub async fn conflicts<C: ConnectionTrait>(
     brand_id: i32,
     page: PageRequest,
 ) -> AppResult<Page<ConflictRow>> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SubscribersRead)?;
     authz::brand(db, actor, brand_id).await?;
     let names: HashMap<i32, String> = lists::Entity::find()
         .filter(lists::Column::App.eq(brand_id))

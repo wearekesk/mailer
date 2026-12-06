@@ -28,7 +28,7 @@ use sea_orm::{
 };
 use tokio::sync::Notify;
 
-use crate::auth::{Actor, Area};
+use crate::auth::Actor;
 use crate::database::entities::{
     apps, ares, ares_email_sends, ares_emails, campaigns, lists, login, queue, subscribers,
 };
@@ -204,10 +204,7 @@ async fn release_lock(db: &DatabaseConnection) -> AppResult<()> {
 
 /// Force-release a stuck lock (main users only).
 pub async fn reset_lock(db: &DatabaseConnection, actor: &Actor) -> AppResult<()> {
-    actor.require(Area::BrandAdmin)?;
-    if !actor.is_main_user() {
-        return Err(AppError::Forbidden);
-    }
+    actor.require_main_user()?;
     release_lock(db).await?;
     wake();
     Ok(())

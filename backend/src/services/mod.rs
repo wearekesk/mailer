@@ -1,4 +1,5 @@
 pub mod account;
+pub mod api_keys;
 pub mod attachments;
 pub mod auth;
 pub mod authz;

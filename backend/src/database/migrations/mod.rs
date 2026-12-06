@@ -26,6 +26,7 @@ mod m20261208_000040_captcha_provider;
 mod m20261208_000050_delivery_tracking;
 mod m20261208_000060_retire_legacy_csv;
 mod m20261209_000050_content_versions;
+mod m20261209_000060_permissions;
 
 pub struct Migrator;
 
@@ -59,6 +60,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261208_000050_delivery_tracking::Migration),
             Box::new(m20261208_000060_retire_legacy_csv::Migration),
             Box::new(m20261209_000050_content_versions::Migration),
+            Box::new(m20261209_000060_permissions::Migration),
         ]
     }
 }

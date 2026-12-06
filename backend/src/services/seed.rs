@@ -25,7 +25,6 @@ pub async fn seed_if_needed(db: &DatabaseConnection) -> anyhow::Result<()> {
         .unwrap_or_else(|_| "ChangeMe!2026".into());
 
     let hashed = auth::hash_password(&password)?;
-    let api_key = crate::utils::crypto::random_alphanumeric(40);
     let auth_salt = crate::utils::crypto::random_alphanumeric(16);
 
     let existing: Option<login::Model> = login::Entity::find()
@@ -43,7 +42,6 @@ pub async fn seed_if_needed(db: &DatabaseConnection) -> anyhow::Result<()> {
             let row = login::ActiveModel {
                 username: Set(Some(email.clone())),
                 password: Set(Some(hashed)),
-                api_key: Set(Some(api_key.clone())),
                 auth_salt: Set(Some(auth_salt)),
                 name: Set(Some("Admin".to_string())),
                 company: Set(Some("Mailer".to_string())),

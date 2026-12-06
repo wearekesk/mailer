@@ -2,7 +2,7 @@
 //! sending/sent) run an action (notification email or JSON webhook).
 //!
 //! CRUD operations take the calling [`Actor`]; ownership is enforced through
-//! [`authz`] and the sub-user area via [`Area::Rules`]. The `dispatch*`
+//! [`authz`] and the sub-user area via `rules:*` scopes. The `dispatch*`
 //! helpers are internal: they are called by the subscriber service and the
 //! scheduler as the system and never exposed to API callers.
 
@@ -15,7 +15,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::auth::{Actor, Area};
+use crate::auth::{Actor, Scope};
 use crate::database::entities::{apps, ares, campaigns, lists, rules, subscribers};
 use crate::services::authz;
 use crate::services::pagination::{self, Page, PageRequest};
@@ -213,7 +213,7 @@ pub async fn list<C: ConnectionTrait>(
     brand_id: i32,
     page: PageRequest,
 ) -> AppResult<Page<rules::Model>> {
-    actor.require(Area::Rules)?;
+    actor.require(Scope::RulesRead)?;
     authz::brand(db, actor, brand_id).await?;
     let select = rules::Entity::find()
         .filter(
@@ -228,7 +228,7 @@ pub async fn list<C: ConnectionTrait>(
 }
 
 pub async fn get<C: ConnectionTrait>(db: &C, actor: &Actor, id: i32) -> AppResult<rules::Model> {
-    actor.require(Area::Rules)?;
+    actor.require(Scope::RulesRead)?;
     authz::rule(db, actor, id).await
 }
 
@@ -239,7 +239,7 @@ pub async fn create<C: ConnectionTrait>(
     brand_id: i32,
     input: RuleInput,
 ) -> AppResult<rules::Model> {
-    actor.require(Area::Rules)?;
+    actor.require(Scope::RulesWrite)?;
     authz::brand(db, actor, brand_id).await?;
     let target = validate(db, actor, brand_id, &input).await?;
     Ok(rules::ActiveModel {
@@ -265,7 +265,7 @@ pub async fn update<C: ConnectionTrait>(
     id: i32,
     input: RuleInput,
 ) -> AppResult<rules::Model> {
-    actor.require(Area::Rules)?;
+    actor.require(Scope::RulesWrite)?;
     let row = authz::rule(db, actor, id).await?;
     let target = validate(db, actor, brand_of(&row), &input).await?;
     let mut active: rules::ActiveModel = row.into();
@@ -284,7 +284,7 @@ pub async fn set_enabled<C: ConnectionTrait>(
     id: i32,
     enabled: bool,
 ) -> AppResult<rules::Model> {
-    actor.require(Area::Rules)?;
+    actor.require(Scope::RulesWrite)?;
     let row = authz::rule(db, actor, id).await?;
     let mut active: rules::ActiveModel = row.into();
     active.enabled = Set(Some(i16::from(enabled)));
@@ -293,7 +293,7 @@ pub async fn set_enabled<C: ConnectionTrait>(
 
 /// Flip the enabled flag; returns the new state.
 pub async fn toggle<C: ConnectionTrait>(db: &C, actor: &Actor, id: i32) -> AppResult<bool> {
-    actor.require(Area::Rules)?;
+    actor.require(Scope::RulesWrite)?;
     let row = authz::rule(db, actor, id).await?;
     let enabled = !is_enabled(&row);
     set_enabled(db, actor, id, enabled).await?;
@@ -301,7 +301,7 @@ pub async fn toggle<C: ConnectionTrait>(db: &C, actor: &Actor, id: i32) -> AppRe
 }
 
 pub async fn delete<C: ConnectionTrait>(db: &C, actor: &Actor, id: i32) -> AppResult<()> {
-    actor.require(Area::Rules)?;
+    actor.require(Scope::RulesWrite)?;
     authz::rule(db, actor, id).await?;
     rules::Entity::delete_by_id(id).exec(db).await?;
     Ok(())

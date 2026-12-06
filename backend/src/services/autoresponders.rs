@@ -1,7 +1,7 @@
 //! Autoresponders (drip sequences attached to a list) and their emails.
 //!
 //! Every public operation takes the calling [`Actor`]; ownership goes
-//! through [`authz`] and the sub-user area is [`Area::Lists`].
+//! through [`authz`] and the sub-user area is `lists:*` scopes.
 //!
 //! Storage: `ares.type` 0 = relative to the subscribe date, 1 = relative to
 //! a DATE custom field (`ares.custom_field`). An email's delay is the legacy
@@ -17,7 +17,7 @@ use sea_orm::{
 
 use crate::services::content_versions::{self as cvs, Snapshot, VersionMode};
 
-use crate::auth::{Actor, Area};
+use crate::auth::{Actor, Scope};
 use crate::database::entities::{
     ares, ares_email_sends, ares_emails, links, lists, seg, tracking_events,
 };
@@ -180,7 +180,7 @@ pub async fn list_for_brand<C: ConnectionTrait>(
     page: PageRequest,
 ) -> AppResult<Page<ares::Model>> {
     use sea_orm::sea_query::{Expr, ExprTrait, Query};
-    actor.require(Area::Lists)?;
+    actor.require(Scope::AutorespondersRead)?;
     authz::brand(db, actor, brand_id).await?;
     let select = ares::Entity::find()
         .filter(
@@ -203,7 +203,7 @@ pub async fn list_for_list<C: ConnectionTrait>(
     list_id: i32,
     page: PageRequest,
 ) -> AppResult<Page<ares::Model>> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::AutorespondersRead)?;
     authz::list(db, actor, list_id).await?;
     let select = ares::Entity::find()
         .filter(ares::Column::List.eq(list_id))
@@ -216,7 +216,7 @@ pub async fn get<C: ConnectionTrait>(
     actor: &Actor,
     id: i32,
 ) -> AppResult<(ares::Model, lists::Model)> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::AutorespondersRead)?;
     authz::autoresponder(db, actor, id).await
 }
 
@@ -241,7 +241,7 @@ pub async fn create<C: ConnectionTrait>(
     actor: &Actor,
     input: CreateAutoresponder,
 ) -> AppResult<ares::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::AutorespondersWrite)?;
     let list = authz::list(db, actor, input.list_id).await?;
     let name = name_field("name", &input.name, 100)?;
     let kind = input.kind.unwrap_or(AresType::Signup);
@@ -272,7 +272,7 @@ pub async fn rename<C: ConnectionTrait>(
     id: i32,
     name: &str,
 ) -> AppResult<ares::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::AutorespondersWrite)?;
     let (row, _) = authz::autoresponder(db, actor, id).await?;
     let mut a: ares::ActiveModel = row.into();
     a.name = Set(Some(name_field("name", name, 100)?));
@@ -313,7 +313,7 @@ pub async fn delete(
     uploads: &Path,
     id: i32,
 ) -> AppResult<()> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::AutorespondersWrite)?;
     authz::autoresponder(db, actor, id).await?;
     let email_ids: Vec<i32> = ares_emails::Entity::find()
         .filter(ares_emails::Column::AresId.eq(id))
@@ -346,7 +346,7 @@ pub async fn list_emails<C: ConnectionTrait>(
     ares_id: i32,
     page: PageRequest,
 ) -> AppResult<Page<ares_emails::Model>> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::AutorespondersRead)?;
     authz::autoresponder(db, actor, ares_id).await?;
     let mut rows = ares_emails::Entity::find()
         .filter(ares_emails::Column::AresId.eq(ares_id))
@@ -362,7 +362,7 @@ pub async fn get_email<C: ConnectionTrait>(
     actor: &Actor,
     id: i32,
 ) -> AppResult<(ares_emails::Model, ares::Model, lists::Model)> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::AutorespondersRead)?;
     authz::autoresponder_email(db, actor, id).await
 }
 
@@ -487,7 +487,7 @@ pub async fn create_email(
     ares_id: i32,
     input: EmailInput,
 ) -> AppResult<ares_emails::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::AutorespondersWrite)?;
     let (ar, list) = authz::autoresponder(db, actor, ares_id).await?;
     let mut a = ares_emails::ActiveModel {
         ares_id: Set(Some(ar.id)),
@@ -521,7 +521,7 @@ pub async fn update_email(
     id: i32,
     input: EmailInput,
 ) -> AppResult<ares_emails::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::AutorespondersWrite)?;
     let (row, _, list) = authz::autoresponder_email(db, actor, id).await?;
     let has_content = input.content.is_some();
     let mut a: ares_emails::ActiveModel = row.into();
@@ -566,7 +566,7 @@ pub async fn update_email_content_with(
     ares_emails::Model,
     crate::database::entities::content_versions::Model,
 )> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::AutorespondersWrite)?;
     let (row, _, list) = authz::autoresponder_email(db, actor, id).await?;
     if content.html.len() > crate::services::remote_fetch::MAX_BODY_BYTES {
         return Err(AppError::validation("html", "Content is too large"));
@@ -596,7 +596,7 @@ pub async fn set_email_enabled<C: ConnectionTrait>(
     id: i32,
     enabled: bool,
 ) -> AppResult<ares_emails::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::AutorespondersWrite)?;
     let (row, _, _) = authz::autoresponder_email(db, actor, id).await?;
     if enabled && row.html_text.as_deref().unwrap_or("").trim().is_empty() {
         return Err(AppError::validation(
@@ -616,7 +616,7 @@ pub async fn duplicate_email<C: ConnectionTrait>(
     uploads: &Path,
     id: i32,
 ) -> AppResult<ares_emails::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::AutorespondersWrite)?;
     let (row, _, _) = authz::autoresponder_email(db, actor, id).await?;
     let copy = ares_emails::ActiveModel {
         ares_id: Set(row.ares_id),
@@ -656,7 +656,7 @@ pub async fn delete_email(
     uploads: &Path,
     id: i32,
 ) -> AppResult<()> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::AutorespondersWrite)?;
     authz::autoresponder_email(db, actor, id).await?;
     let txn = db.begin().await?;
     delete_email_rows(&txn, &[id]).await?;
@@ -673,7 +673,7 @@ pub async fn email_segments<C: ConnectionTrait>(
     excluded: bool,
     page: PageRequest,
 ) -> AppResult<Page<seg::Model>> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::AutorespondersRead)?;
     let (row, _, _) = authz::autoresponder_email(db, actor, id).await?;
     let ids = parse_ids(if excluded {
         row.segs_excl.as_deref()
@@ -697,7 +697,7 @@ pub async fn attachments<C: ConnectionTrait>(
     uploads: &Path,
     id: i32,
 ) -> AppResult<Vec<StoredAttachment>> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::AutorespondersRead)?;
     authz::autoresponder_email(db, actor, id).await?;
     Ok(attachments::list(uploads, Owner::AresEmail(id)).await)
 }
@@ -710,7 +710,7 @@ pub async fn upload_attachment<C: ConnectionTrait>(
     filename: &str,
     bytes: &[u8],
 ) -> AppResult<Vec<StoredAttachment>> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::AutorespondersWrite)?;
     let (_, _, list) = authz::autoresponder_email(db, actor, id).await?;
     let brand = authz::brand(db, actor, list.app.unwrap_or_default()).await?;
     let owner = Owner::AresEmail(id);
@@ -726,7 +726,7 @@ pub async fn delete_attachment<C: ConnectionTrait>(
     id: i32,
     filename: &str,
 ) -> AppResult<Vec<StoredAttachment>> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::AutorespondersWrite)?;
     authz::autoresponder_email(db, actor, id).await?;
     let owner = Owner::AresEmail(id);
     attachments::delete(uploads, owner, filename).await?;
@@ -740,7 +740,7 @@ pub async fn read_attachment<C: ConnectionTrait>(
     id: i32,
     filename: &str,
 ) -> AppResult<(Vec<u8>, String)> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::AutorespondersRead)?;
     authz::autoresponder_email(db, actor, id).await?;
     attachments::read(uploads, Owner::AresEmail(id), filename)
         .await

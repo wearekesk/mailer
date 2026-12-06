@@ -1,6 +1,6 @@
 use sea_orm::entity::prelude::*;
 
-#[derive(Clone, Debug, PartialEq, DeriveEntityModel, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, DeriveEntityModel, Eq)]
 #[sea_orm(table_name = "login")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = true)]
@@ -11,13 +11,15 @@ pub struct Model {
     pub password: Option<String>,
     pub s3_key: Option<String>,
     pub s3_secret: Option<String>,
-    pub api_key: Option<String>,
-    pub api_key_prev: Option<String>,
     pub license: Option<String>,
     pub timezone: Option<String>,
     pub db_updated: Option<String>,
     pub tied_to: Option<i32>,
-    pub app: Option<i32>,
+    /// Team members: brand ids they may access (JSON array; NULL = every
+    /// brand of the account).
+    pub team_brand_ids: Option<Json>,
+    /// Team members: granted scopes (JSON array of `area:read|write`).
+    pub team_scopes: Option<Json>,
     pub paypal: Option<String>,
     pub cron: Option<i16>,
     pub cron_ares: Option<i16>,

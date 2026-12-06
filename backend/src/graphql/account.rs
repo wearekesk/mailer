@@ -1,5 +1,5 @@
 //! Authentication (login, 2FA, logout, password reset) and account
-//! self-service (`me`, profile, API key, TOTP, sessions, SES credentials).
+//! self-service (`me`, profile, API keys, TOTP, sessions, SES credentials).
 
 use async_graphql::{Context, Enum, InputObject, Object, Result, SimpleObject};
 
@@ -9,7 +9,7 @@ use crate::auth::sessions::{
     self, PRE_2FA_COOKIE, PRE_2FA_TTL_SECS, SESSION_COOKIE, SESSION_TTL_SECS,
     SHORT_SESSION_TTL_SECS,
 };
-use crate::auth::{Actor, ActorKind, BrandScope, Restriction};
+use crate::auth::{Actor, ActorKind};
 use crate::database::entities::login;
 use crate::services::rate_limit::{self, Bucket};
 use crate::services::{account, auth};
@@ -20,27 +20,10 @@ use crate::utils::opaque_id::{Brand as BrandTag, OpaqueId, User as UserTag};
 
 #[derive(Enum, Copy, Clone, Eq, PartialEq)]
 pub enum UserKind {
-    /// Main account owner: all brands, settings, team management.
+    /// Main account owner: every brand and scope.
     Owner,
-    /// Brand sub-user: scoped to one brand with optional restrictions.
-    BrandUser,
-}
-
-#[derive(SimpleObject, Clone, Copy, Default)]
-pub struct UserRestrictions {
-    pub campaigns_only: bool,
-    pub templates_only: bool,
-    pub lists_only: bool,
-}
-
-impl From<Restriction> for UserRestrictions {
-    fn from(r: Restriction) -> Self {
-        Self {
-            campaigns_only: r == Restriction::CampaignsOnly,
-            templates_only: r == Restriction::TemplatesOnly,
-            lists_only: r == Restriction::ListsOnly,
-        }
-    }
+    /// Team member: the brands and scopes the owner granted.
+    TeamMember,
 }
 
 #[derive(SimpleObject)]
@@ -121,36 +104,65 @@ impl Me {
     }
 
     async fn kind(&self) -> UserKind {
-        if self.actor.is_main_user() {
+        if self.actor.account_owner {
             UserKind::Owner
         } else {
-            UserKind::BrandUser
+            UserKind::TeamMember
         }
     }
 
-    /// Null for OWNER (all brands). For BRAND_USER, the only brand they may access.
-    async fn brand_scope(&self) -> Option<OpaqueId<BrandTag>> {
-        match self.actor.scope {
-            BrandScope::Only(id) => Some(OpaqueId::new(id)),
-            _ => None,
-        }
+    /// Brands the caller may access; null = every brand of the account.
+    async fn brand_scope(&self) -> Option<Vec<OpaqueId<BrandTag>>> {
+        super::permissions::brand_ids_out(&self.actor.scope)
     }
 
-    async fn restrictions(&self) -> UserRestrictions {
-        self.actor.restriction.into()
+    /// Effective scopes of this request (an API key's are narrowed to the
+    /// key).
+    async fn scopes(&self) -> Vec<super::permissions::Scope> {
+        super::permissions::scopes_out(self.actor.scopes)
+    }
+
+    /// API keys you manage (the owner sees every key of the account).
+    /// Browser session only.
+    async fn api_keys(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
+    ) -> Result<Conn<super::permissions::ApiKey>> {
+        let db = db(ctx);
+        let actor = &self.actor;
+        paginate(Args::new(after, before, first, last), |page| async move {
+            Ok(crate::services::api_keys::list(db, actor, page)
+                .await?
+                .map(super::permissions::ApiKey))
+        })
+        .await
+    }
+
+    /// Team members of the account you can manage (needs `TEAM_READ`).
+    async fn team_members(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
+    ) -> Result<Conn<super::brands::TeamMember>> {
+        let db = db(ctx);
+        let actor = &self.actor;
+        paginate(Args::new(after, before, first, last), |page| async move {
+            Ok(account::list_members(db, actor, page)
+                .await?
+                .map(super::brands::TeamMember))
+        })
+        .await
     }
 
     async fn two_factor_enabled(&self) -> bool {
         auth::two_factor_enabled(&self.user)
-    }
-
-    /// Only for OWNER. Full key; the UI masks it until revealed.
-    async fn api_key(&self) -> Option<&str> {
-        if self.actor.is_main_user() {
-            self.user.api_key.as_deref()
-        } else {
-            None
-        }
     }
 
     async fn send_rate(&self) -> Option<i32> {
@@ -298,7 +310,7 @@ async fn start_session(ctx: &Context<'_>, user: &login::Model, remember: bool) -
     // Session cookie lives as long as the server-side session.
     set_cookie(ctx, SESSION_COOKIE, &token, ttl);
     let session_id = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(token.as_bytes()));
-    let actor = Actor::from_user(db(ctx), user, ActorKind::Session { session_id }).await?;
+    let actor = Actor::from_user(user, ActorKind::Session { session_id });
     Ok(Me {
         user: user.clone(),
         actor,
@@ -454,10 +466,6 @@ impl AccountMutation {
         rate_limit::check(Bucket::Login, &rate_key(ctx, &a.user_id.to_string()))?;
         account::change_password(db(ctx), a, &input.current_password, &input.new_password).await?;
         Ok(true)
-    }
-
-    async fn regenerate_api_key(&self, ctx: &Context<'_>) -> Result<String> {
-        Ok(account::regenerate_api_key(db(ctx), actor(ctx)?).await?)
     }
 
     async fn begin_totp_enrollment(&self, ctx: &Context<'_>) -> Result<TotpEnrollment> {

@@ -10,8 +10,8 @@
 //! - an explicit checkpoint ([`create`]) and a [`restore`] always add one;
 //! - at most [`MAX_VERSIONS`] are kept per owner, oldest pruned first.
 //!
-//! Access goes through the owner: [`Area::Campaigns`] / [`Area::Templates`]
-//! / [`Area::Lists`] plus `services::authz`; anything else is NOT_FOUND.
+//! Access goes through the owner: `campaigns:*` scopes / `templates:*` scopes
+//! / `lists:*` scopes plus `services::authz`; anything else is NOT_FOUND.
 
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
@@ -19,7 +19,7 @@ use sea_orm::{
 };
 use serde_json::Value as Json;
 
-use crate::auth::{Actor, Area};
+use crate::auth::{Actor, Scope};
 use crate::database::entities::{content_versions as cv, login};
 use crate::services::pagination::{self, Page, PageRequest};
 use crate::services::{authz, autoresponders, campaigns, templates};
@@ -250,10 +250,12 @@ async fn current<C: ConnectionTrait>(
     db: &C,
     actor: &Actor,
     owner: Owner,
+    write: bool,
 ) -> AppResult<(i32, Snapshot)> {
+    let pick = |r: Scope, w: Scope| if write { w } else { r };
     match owner.kind {
         OwnerKind::Campaign => {
-            actor.require(Area::Campaigns)?;
+            actor.require(pick(Scope::CampaignsRead, Scope::CampaignsWrite))?;
             let c = authz::campaign(db, actor, owner.id).await?;
             Ok((
                 c.app.unwrap_or_default(),
@@ -266,7 +268,7 @@ async fn current<C: ConnectionTrait>(
             ))
         }
         OwnerKind::Template => {
-            actor.require(Area::Templates)?;
+            actor.require(pick(Scope::TemplatesRead, Scope::TemplatesWrite))?;
             let t = authz::template(db, actor, owner.id).await?;
             Ok((
                 t.app.unwrap_or_default(),
@@ -279,7 +281,7 @@ async fn current<C: ConnectionTrait>(
             ))
         }
         OwnerKind::AresEmail => {
-            actor.require(Area::Lists)?;
+            actor.require(pick(Scope::AutorespondersRead, Scope::AutorespondersWrite))?;
             let (e, _, list) = authz::autoresponder_email(db, actor, owner.id).await?;
             Ok((
                 list.app.unwrap_or_default(),
@@ -333,7 +335,7 @@ pub async fn list<C: ConnectionTrait>(
     owner: Owner,
     page: PageRequest,
 ) -> AppResult<Page<VersionView>> {
-    current(db, actor, owner).await?;
+    current(db, actor, owner, false).await?;
     let select = owner_query(owner)
         .order_by_desc(cv::Column::CreatedAt)
         .order_by_desc(cv::Column::Id);
@@ -357,7 +359,7 @@ async fn load<C: ConnectionTrait>(db: &C, actor: &Actor, id: i32) -> AppResult<(
         kind,
         id: row.owner_id,
     };
-    match current(db, actor, owner).await {
+    match current(db, actor, owner, false).await {
         Ok((brand, _)) if brand == row.brand_id => Ok((row, owner)),
         Ok(_) | Err(AppError::NotFound(_)) => Err(AppError::not_found("content version")),
         Err(e) => Err(e),
@@ -391,7 +393,7 @@ pub async fn create(
 ) -> AppResult<VersionView> {
     let label = clean_label(label)?;
     let txn = db.begin().await?;
-    let (brand, snap) = current(&txn, actor, owner).await?;
+    let (brand, snap) = current(&txn, actor, owner, true).await?;
     let row = record(
         &txn,
         actor,
@@ -550,7 +552,7 @@ mod tests {
     /// empty database (migrations are applied). Skipped otherwise.
     #[tokio::test]
     async fn db_throttle_prune_restore_and_ownership() {
-        use crate::auth::{ActorKind, BrandScope, Restriction};
+        use crate::auth::{ActorKind, BrandScope, ScopeSet};
         use crate::database::entities::{apps, template};
         use crate::services::templates::{self as tpl, TemplateInput, TemplatePatch};
         use sea_orm_migration::MigratorTrait;
@@ -579,7 +581,8 @@ mod tests {
             owner_id: id,
             kind: ActorKind::ApiKey,
             scope: BrandScope::Owned,
-            restriction: Restriction::None,
+            scopes: ScopeSet::all(),
+            account_owner: true,
         };
         let (a, m) = (actor_of(alice.id), actor_of(mallory.id));
         let brand = apps::ActiveModel {

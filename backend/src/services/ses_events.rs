@@ -11,7 +11,7 @@
 use async_trait::async_trait;
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, EntityTrait};
 
-use crate::auth::{Actor, Area};
+use crate::auth::{Actor, Scope};
 use crate::database::entities::{apps, login};
 use crate::services::authz;
 use crate::services::ses::{SesCredentials, region_from_endpoint};
@@ -274,6 +274,7 @@ pub async fn status<C: ConnectionTrait>(
     app_url: &str,
     brand_id: i32,
 ) -> AppResult<SetupStatus> {
+    actor.require(Scope::BrandsRead)?;
     let brand = authz::brand(db, actor, brand_id).await?;
     let webhook = webhook_url(app_url);
     let Some(creds) = credentials(db, brand.user_id).await? else {
@@ -297,7 +298,7 @@ pub async fn setup<C: ConnectionTrait>(
     app_url: &str,
     brand_id: i32,
 ) -> AppResult<SetupStatus> {
-    actor.require(Area::BrandAdmin)?;
+    actor.require(Scope::BrandsWrite)?;
     let brand = authz::brand(db, actor, brand_id).await?;
     let Some(creds) = credentials(db, brand.user_id).await? else {
         return Err(AppError::Conflict(

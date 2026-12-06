@@ -1,5 +1,6 @@
 pub mod prelude;
 
+pub mod api_keys;
 pub mod apps;
 pub mod ares;
 pub mod ares_email_sends;

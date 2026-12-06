@@ -2,7 +2,7 @@
 //! blocked domains (signups from these domains are rejected).
 //!
 //! Every public operation takes the calling [`Actor`]; ownership is enforced
-//! through [`authz`] and the sub-user area via [`Area::Deliverability`].
+//! through [`authz`] and the sub-user area via `deliverability:*` scopes.
 //! Emails and domains are normalized (trimmed, lower-cased) and validated
 //! before they are stored; duplicates are skipped silently.
 
@@ -13,7 +13,7 @@ use sea_orm::{
     QuerySelect,
 };
 
-use crate::auth::{Actor, Area};
+use crate::auth::{Actor, Scope};
 use crate::database::entities::{blocked_domains, suppression_list};
 use crate::services::pagination::{self, Page, PageRequest};
 use crate::services::search::contains_ci;
@@ -164,8 +164,13 @@ fn date(ts: Option<i64>) -> String {
         .unwrap_or_default()
 }
 
-async fn require_brand<C: ConnectionTrait>(db: &C, actor: &Actor, brand_id: i32) -> AppResult<()> {
-    actor.require(Area::Deliverability)?;
+async fn require_brand<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    brand_id: i32,
+    scope: Scope,
+) -> AppResult<()> {
+    actor.require(scope)?;
     authz::brand(db, actor, brand_id).await?;
     Ok(())
 }
@@ -179,7 +184,7 @@ pub async fn list_suppressions<C: ConnectionTrait>(
     search: Option<&str>,
     page: PageRequest,
 ) -> AppResult<Page<suppression_list::Model>> {
-    require_brand(db, actor, brand_id).await?;
+    require_brand(db, actor, brand_id, Scope::DeliverabilityRead).await?;
     let mut select = suppression_list::Entity::find()
         .filter(suppression_list::Column::App.eq(brand_id))
         .order_by_desc(suppression_list::Column::Id);
@@ -242,7 +247,7 @@ pub async fn add_suppressions<C: ConnectionTrait>(
     brand_id: i32,
     emails: &[String],
 ) -> AppResult<u64> {
-    require_brand(db, actor, brand_id).await?;
+    require_brand(db, actor, brand_id, Scope::DeliverabilityWrite).await?;
     let emails = normalize_all(emails, normalize_email, "emails", "email address")?;
     insert_suppressions(db, brand_id, emails).await
 }
@@ -255,7 +260,7 @@ pub async fn import_suppressions<C: ConnectionTrait>(
     brand_id: i32,
     csv: &[u8],
 ) -> AppResult<u64> {
-    require_brand(db, actor, brand_id).await?;
+    require_brand(db, actor, brand_id, Scope::DeliverabilityWrite).await?;
     let (emails, skipped) = parse_csv(csv, "email", normalize_email);
     tracing::debug!(brand_id, skipped, "suppression import");
     insert_suppressions(db, brand_id, emails).await
@@ -266,7 +271,7 @@ pub async fn delete_suppression<C: ConnectionTrait>(
     actor: &Actor,
     id: i32,
 ) -> AppResult<()> {
-    actor.require(Area::Deliverability)?;
+    actor.require(Scope::DeliverabilityWrite)?;
     authz::suppression(db, actor, id).await?;
     suppression_list::Entity::delete_by_id(id).exec(db).await?;
     Ok(())
@@ -278,7 +283,7 @@ pub async fn clear_suppressions<C: ConnectionTrait>(
     actor: &Actor,
     brand_id: i32,
 ) -> AppResult<u64> {
-    require_brand(db, actor, brand_id).await?;
+    require_brand(db, actor, brand_id, Scope::DeliverabilityWrite).await?;
     Ok(suppression_list::Entity::delete_many()
         .filter(suppression_list::Column::App.eq(brand_id))
         .exec(db)
@@ -292,7 +297,7 @@ pub async fn export_suppressions_csv<C: ConnectionTrait>(
     actor: &Actor,
     brand_id: i32,
 ) -> AppResult<Vec<u8>> {
-    require_brand(db, actor, brand_id).await?;
+    require_brand(db, actor, brand_id, Scope::DeliverabilityRead).await?;
     let rows = suppression_list::Entity::find()
         .filter(suppression_list::Column::App.eq(brand_id))
         .order_by_asc(suppression_list::Column::Id)
@@ -319,7 +324,7 @@ pub async fn list_blocked_domains<C: ConnectionTrait>(
     search: Option<&str>,
     page: PageRequest,
 ) -> AppResult<Page<blocked_domains::Model>> {
-    require_brand(db, actor, brand_id).await?;
+    require_brand(db, actor, brand_id, Scope::DeliverabilityRead).await?;
     let mut select = blocked_domains::Entity::find()
         .filter(blocked_domains::Column::App.eq(brand_id))
         .order_by_desc(blocked_domains::Column::Id);
@@ -381,7 +386,7 @@ pub async fn add_blocked_domains<C: ConnectionTrait>(
     brand_id: i32,
     domains: &[String],
 ) -> AppResult<u64> {
-    require_brand(db, actor, brand_id).await?;
+    require_brand(db, actor, brand_id, Scope::DeliverabilityWrite).await?;
     let domains = normalize_all(domains, normalize_domain, "domains", "domain")?;
     insert_blocked_domains(db, brand_id, domains).await
 }
@@ -393,7 +398,7 @@ pub async fn import_blocked_domains<C: ConnectionTrait>(
     brand_id: i32,
     csv: &[u8],
 ) -> AppResult<u64> {
-    require_brand(db, actor, brand_id).await?;
+    require_brand(db, actor, brand_id, Scope::DeliverabilityWrite).await?;
     let (domains, skipped) = parse_csv(csv, "domain", normalize_domain);
     tracing::debug!(brand_id, skipped, "blocked-domain import");
     insert_blocked_domains(db, brand_id, domains).await
@@ -404,7 +409,7 @@ pub async fn delete_blocked_domain<C: ConnectionTrait>(
     actor: &Actor,
     id: i32,
 ) -> AppResult<()> {
-    actor.require(Area::Deliverability)?;
+    actor.require(Scope::DeliverabilityWrite)?;
     authz::blocked_domain(db, actor, id).await?;
     blocked_domains::Entity::delete_by_id(id).exec(db).await?;
     Ok(())
@@ -415,7 +420,7 @@ pub async fn clear_blocked_domains<C: ConnectionTrait>(
     actor: &Actor,
     brand_id: i32,
 ) -> AppResult<u64> {
-    require_brand(db, actor, brand_id).await?;
+    require_brand(db, actor, brand_id, Scope::DeliverabilityWrite).await?;
     Ok(blocked_domains::Entity::delete_many()
         .filter(blocked_domains::Column::App.eq(brand_id))
         .exec(db)
@@ -429,7 +434,7 @@ pub async fn export_blocked_domains_csv<C: ConnectionTrait>(
     actor: &Actor,
     brand_id: i32,
 ) -> AppResult<Vec<u8>> {
-    require_brand(db, actor, brand_id).await?;
+    require_brand(db, actor, brand_id, Scope::DeliverabilityRead).await?;
     let rows = blocked_domains::Entity::find()
         .filter(blocked_domains::Column::App.eq(brand_id))
         .order_by_asc(blocked_domains::Column::Id)

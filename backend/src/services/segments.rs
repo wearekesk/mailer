@@ -8,7 +8,7 @@
 //! `added_via`) are translated into a typed SQL WHERE clause. Custom fields
 //! are evaluated in memory after the SQL fetch.
 //!
-//! Authorized operations take the calling [`Actor`] ([`Area::Lists`]); the
+//! Authorized operations take the calling [`Actor`] (`lists:*` scopes); the
 //! matcher ([`get_matching_subscriber_ids`]) is also used by the scheduler.
 
 use std::collections::BTreeMap;
@@ -19,7 +19,7 @@ use sea_orm::{
     DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 
-use crate::auth::{Actor, Area};
+use crate::auth::{Actor, Scope};
 use crate::database::entities::{
     lists as lists_entity, seg, seg_cons, subscribers, subscribers_seg,
 };
@@ -221,7 +221,7 @@ pub async fn list_for_brand<C: ConnectionTrait>(
     brand_id: i32,
     page: PageRequest,
 ) -> AppResult<Page<seg::Model>> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SegmentsRead)?;
     authz::brand(db, actor, brand_id).await?;
     let select = seg::Entity::find()
         .filter(seg::Column::App.eq(brand_id))
@@ -235,7 +235,7 @@ pub async fn list_for_list<C: ConnectionTrait>(
     list_id: i32,
     page: PageRequest,
 ) -> AppResult<Page<seg::Model>> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SegmentsRead)?;
     authz::list(db, actor, list_id).await?;
     let select = seg::Entity::find()
         .filter(seg::Column::List.eq(list_id))
@@ -244,7 +244,7 @@ pub async fn list_for_list<C: ConnectionTrait>(
 }
 
 pub async fn get<C: ConnectionTrait>(db: &C, actor: &Actor, id: i32) -> AppResult<seg::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SegmentsRead)?;
     authz::segment(db, actor, id).await
 }
 
@@ -270,7 +270,7 @@ pub async fn create<C: ConnectionTrait>(
     list_id: i32,
     name: &str,
 ) -> AppResult<seg::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SegmentsWrite)?;
     let list = authz::list(db, actor, list_id).await?;
     Ok(seg::ActiveModel {
         name: Set(Some(validate_name(name)?)),
@@ -299,7 +299,7 @@ pub async fn fields_for<C: ConnectionTrait>(
     actor: &Actor,
     s: &seg::Model,
 ) -> AppResult<Vec<SegmentField>> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SegmentsRead)?;
     let custom = segment_list(db, s)
         .await?
         .map(|l| custom_fields_of(&l))
@@ -315,7 +315,7 @@ pub async fn update(
     name: &str,
     conditions: Vec<ConditionSpec>,
 ) -> AppResult<seg::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SegmentsWrite)?;
     let s = authz::segment(db, actor, id).await?;
     let name = validate_name(name)?;
     let fields = fields_for(db, actor, &s).await?;
@@ -358,7 +358,7 @@ pub async fn add_condition<C: ConnectionTrait>(
     segment_id: i32,
     spec: ConditionSpec,
 ) -> AppResult<seg_cons::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SegmentsWrite)?;
     let s = authz::segment(db, actor, segment_id).await?;
     let fields = fields_for(db, actor, &s).await?;
     let (field, value) = validate_condition(&fields, &spec)?;
@@ -383,7 +383,7 @@ pub async fn delete_condition<C: ConnectionTrait>(
     actor: &Actor,
     condition_id: i32,
 ) -> AppResult<()> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SegmentsWrite)?;
     let (c, s) = authz::segment_condition(db, actor, condition_id).await?;
     seg_cons::Entity::delete_by_id(c.id).exec(db).await?;
     touch(db, s.id).await
@@ -404,7 +404,7 @@ pub async fn conditions<C: ConnectionTrait>(
     segment_id: i32,
     page: PageRequest,
 ) -> AppResult<Page<seg_cons::Model>> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SegmentsRead)?;
     authz::segment(db, actor, segment_id).await?;
     let select = seg_cons::Entity::find()
         .filter(seg_cons::Column::SegId.eq(segment_id))
@@ -415,7 +415,7 @@ pub async fn conditions<C: ConnectionTrait>(
 
 /// Delete a segment with its conditions and cached members.
 pub async fn delete(db: &DatabaseConnection, actor: &Actor, id: i32) -> AppResult<()> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SegmentsWrite)?;
     authz::segment(db, actor, id).await?;
     let txn = db.begin().await?;
     seg_cons::Entity::delete_many()
@@ -437,7 +437,7 @@ pub async fn subscriber_count(
     actor: &Actor,
     s: &seg::Model,
 ) -> AppResult<i64> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SegmentsRead)?;
     let Some(list_id) = s.list else { return Ok(0) };
     Ok(get_matching_subscriber_ids(db, s.id, list_id).await?.len() as i64)
 }

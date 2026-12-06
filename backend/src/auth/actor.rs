@@ -1,7 +1,6 @@
 //! The authenticated caller of an operation.
 
-use sea_orm::{ConnectionTrait, EntityTrait};
-
+use super::scopes::{Scope, ScopeSet};
 use crate::database::entities::{apps, login};
 use crate::utils::errors::{AppError, AppResult};
 
@@ -21,63 +20,60 @@ pub enum ActorKind {
 pub enum BrandScope {
     /// Every brand owned by `Actor::owner_id`.
     Owned,
-    /// Sub-users are pinned to a single brand (`login.app`).
-    Only(i32),
+    /// Only these brands (still owned by `Actor::owner_id`): team members
+    /// and brand-limited API keys.
+    Some(Vec<i32>),
     /// System actor: every brand in the install.
     All,
 }
 
-/// Sub-user UI/API restriction configured on the brand
-/// (`apps.campaigns_only` / `templates_only` / `lists_only`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Restriction {
-    None,
-    CampaignsOnly,
-    TemplatesOnly,
-    ListsOnly,
-}
+impl BrandScope {
+    /// Brands allowed by both scopes.
+    pub fn intersect(&self, other: &BrandScope) -> BrandScope {
+        match (self, other) {
+            (BrandScope::All, x) | (x, BrandScope::All) => x.clone(),
+            (BrandScope::Owned, x) | (x, BrandScope::Owned) => x.clone(),
+            (BrandScope::Some(a), BrandScope::Some(b)) => {
+                BrandScope::Some(a.iter().copied().filter(|id| b.contains(id)).collect())
+            }
+        }
+    }
 
-impl Restriction {
-    pub fn from_brand(brand: &apps::Model) -> Self {
-        if brand.campaigns_only.unwrap_or(0) == 1 {
-            Self::CampaignsOnly
-        } else if brand.templates_only.unwrap_or(0) == 1 {
-            Self::TemplatesOnly
-        } else if brand.lists_only.unwrap_or(0) == 1 {
-            Self::ListsOnly
-        } else {
-            Self::None
+    /// From a stored JSON array of brand ids (`None` = every owned brand).
+    pub fn from_json(v: Option<&serde_json::Value>) -> BrandScope {
+        match v.and_then(|v| v.as_array()) {
+            None => BrandScope::Owned,
+            Some(a) => BrandScope::Some(
+                a.iter()
+                    .filter_map(|x| x.as_i64().and_then(|i| i32::try_from(i).ok()))
+                    .collect(),
+            ),
+        }
+    }
+
+    /// Stored form (`None` = every owned brand).
+    pub fn to_json(&self) -> Option<serde_json::Value> {
+        match self {
+            BrandScope::Some(ids) => Some(serde_json::json!(ids)),
+            _ => None,
         }
     }
 }
 
-/// Functional areas used for sub-user restrictions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Area {
-    /// Campaigns and their reports.
-    Campaigns,
-    Templates,
-    /// Lists, subscribers, segments, autoresponders, imports, housekeeping.
-    Lists,
-    /// Automation rules.
-    Rules,
-    /// Suppression list and blocked domains.
-    Deliverability,
-    /// Brand settings, SMTP/SES, logo, team — main users only.
-    BrandAdmin,
-}
-
 #[derive(Debug, Clone)]
 pub struct Actor {
-    /// The `login.id` of the caller.
+    /// The `login.id` of the caller (for an API key: the user who created it).
     pub user_id: i32,
     /// The account that owns the data: the main user's id (`tied_to` for
-    /// sub-users, the caller's own id otherwise).
+    /// team members, the caller's own id otherwise).
     pub owner_id: i32,
     pub kind: ActorKind,
     pub scope: BrandScope,
-    /// Only meaningful for sub-users (`BrandScope::Only`).
-    pub restriction: Restriction,
+    /// What the caller may do inside those brands.
+    pub scopes: ScopeSet,
+    /// The caller is (or acts for) the account owner rather than a team
+    /// member.
+    pub account_owner: bool,
 }
 
 impl Actor {
@@ -88,70 +84,76 @@ impl Actor {
             owner_id: 0,
             kind: ActorKind::System,
             scope: BrandScope::All,
-            restriction: Restriction::None,
+            scopes: ScopeSet::all(),
+            account_owner: true,
         }
     }
 
-    /// Build the actor for an authenticated `login` row.
-    pub async fn from_user<C: ConnectionTrait>(
-        db: &C,
-        user: &login::Model,
-        kind: ActorKind,
-    ) -> AppResult<Self> {
+    /// Build the actor for an authenticated `login` row: account owners get
+    /// every brand and scope; team members get their `team_brand_ids` and
+    /// `team_scopes`.
+    pub fn from_user(user: &login::Model, kind: ActorKind) -> Self {
         match user.tied_to {
-            None => Ok(Self {
+            None => Self {
                 user_id: user.id,
                 owner_id: user.id,
                 kind,
                 scope: BrandScope::Owned,
-                restriction: Restriction::None,
-            }),
-            Some(main_id) => {
-                let brand_id = user.app.ok_or(AppError::Unauthorized)?;
-                let brand = apps::Entity::find_by_id(brand_id)
-                    .one(db)
-                    .await?
-                    .ok_or(AppError::Unauthorized)?;
-                Ok(Self {
-                    user_id: user.id,
-                    owner_id: main_id,
-                    kind,
-                    scope: BrandScope::Only(brand_id),
-                    restriction: Restriction::from_brand(&brand),
-                })
-            }
+                scopes: ScopeSet::all(),
+                account_owner: true,
+            },
+            Some(main_id) => Self {
+                user_id: user.id,
+                owner_id: main_id,
+                kind,
+                scope: BrandScope::from_json(user.team_brand_ids.as_ref()),
+                scopes: ScopeSet::from_json(user.team_scopes.as_ref()),
+                account_owner: false,
+            },
         }
+    }
+
+    /// Narrow this (creator's) actor to an API key's brands and scopes.
+    pub fn narrowed(mut self, brands: &BrandScope, scopes: ScopeSet) -> Self {
+        self.scope = self.scope.intersect(brands);
+        self.scopes = self.scopes.intersect(scopes);
+        self.kind = ActorKind::ApiKey;
+        self
     }
 
     pub fn is_system(&self) -> bool {
         self.kind == ActorKind::System
     }
 
-    /// Main (non sub-) user or system.
+    /// The account owner with unrestricted brand access (account-level
+    /// settings: SES credentials, the scheduler lock, brand creation).
     pub fn is_main_user(&self) -> bool {
-        !matches!(self.scope, BrandScope::Only(_))
+        self.account_owner && !matches!(self.scope, BrandScope::Some(_))
     }
 
-    /// Whether the caller may use `area` at all (brand ownership is checked
-    /// separately by `services::authz`).
-    pub fn can(&self, area: Area) -> bool {
+    /// Whether the caller holds `scope` (brand access is checked separately
+    /// by `services::authz`).
+    pub fn can(&self, scope: Scope) -> bool {
+        self.scopes.contains(scope)
+    }
+
+    /// `Err(Forbidden)` unless the caller holds `scope`.
+    pub fn require(&self, scope: Scope) -> AppResult<()> {
+        if self.can(scope) {
+            Ok(())
+        } else {
+            Err(AppError::Forbidden)
+        }
+    }
+
+    /// `Err(Forbidden)` unless the caller holds every one of `scopes`.
+    pub fn require_all(&self, scopes: &[Scope]) -> AppResult<()> {
+        scopes.iter().try_for_each(|s| self.require(*s))
+    }
+
+    /// Account-level operations (main user with all brands).
+    pub fn require_main_user(&self) -> AppResult<()> {
         if self.is_main_user() {
-            return true;
-        }
-        if area == Area::BrandAdmin {
-            return false;
-        }
-        match self.restriction {
-            Restriction::None => true,
-            Restriction::CampaignsOnly => area == Area::Campaigns,
-            Restriction::TemplatesOnly => area == Area::Templates,
-            Restriction::ListsOnly => area == Area::Lists,
-        }
-    }
-
-    /// `Err(Forbidden)` unless [`Actor::can`] allows `area`.
-    pub fn require(&self, area: Area) -> AppResult<()> {
-        if self.can(area) {
             Ok(())
         } else {
             Err(AppError::Forbidden)
@@ -160,9 +162,11 @@ impl Actor {
 
     /// Whether this actor may see the brand row `brand` (ownership only).
     pub fn owns_brand(&self, brand: &apps::Model) -> bool {
-        match self.scope {
+        match &self.scope {
             BrandScope::All => true,
-            BrandScope::Only(id) => brand.id == id && brand.user_id == Some(self.owner_id),
+            BrandScope::Some(ids) => {
+                ids.contains(&brand.id) && brand.user_id == Some(self.owner_id)
+            }
             BrandScope::Owned => brand.user_id == Some(self.owner_id),
         }
     }
@@ -172,16 +176,6 @@ impl Actor {
 mod tests {
     use super::*;
 
-    fn sub(restriction: Restriction) -> Actor {
-        Actor {
-            user_id: 2,
-            owner_id: 1,
-            kind: ActorKind::ApiKey,
-            scope: BrandScope::Only(7),
-            restriction,
-        }
-    }
-
     fn brand(id: i32, owner: i32) -> apps::Model {
         apps::Model {
             id,
@@ -190,29 +184,78 @@ mod tests {
         }
     }
 
+    fn user(
+        id: i32,
+        tied_to: Option<i32>,
+        brands: Option<serde_json::Value>,
+        scopes: &[Scope],
+    ) -> login::Model {
+        login::Model {
+            id,
+            tied_to,
+            team_brand_ids: brands,
+            team_scopes: Some(scopes.iter().copied().collect::<ScopeSet>().to_json()),
+            ..Default::default()
+        }
+    }
+
     #[test]
-    fn main_user_can_everything() {
-        let a = Actor {
-            user_id: 1,
-            owner_id: 1,
-            kind: ActorKind::ApiKey,
-            scope: BrandScope::Owned,
-            restriction: Restriction::None,
-        };
-        assert!(a.can(Area::BrandAdmin));
+    fn owner_has_everything() {
+        let a = Actor::from_user(&user(1, None, None, &[]), ActorKind::ApiKey);
+        assert!(a.is_main_user());
+        assert!(Scope::ALL.iter().all(|s| a.can(*s)));
         assert!(a.owns_brand(&brand(3, 1)));
         assert!(!a.owns_brand(&brand(3, 9)));
     }
 
     #[test]
-    fn sub_user_is_pinned_and_restricted() {
-        let a = sub(Restriction::CampaignsOnly);
-        assert!(a.can(Area::Campaigns));
-        assert!(!a.can(Area::Lists));
-        assert!(!a.can(Area::BrandAdmin));
-        assert!(a.owns_brand(&brand(7, 1)));
-        assert!(!a.owns_brand(&brand(8, 1)));
+    fn team_member_is_limited_to_brands_and_scopes() {
+        let a = Actor::from_user(
+            &user(
+                2,
+                Some(1),
+                Some(serde_json::json!([7, 8])),
+                &[Scope::CampaignsRead],
+            ),
+            ActorKind::ApiKey,
+        );
+        assert!(!a.is_main_user());
+        assert!(a.require(Scope::CampaignsRead).is_ok());
+        assert!(matches!(
+            a.require(Scope::CampaignsWrite),
+            Err(AppError::Forbidden)
+        ));
+        assert!(a.owns_brand(&brand(7, 1)) && a.owns_brand(&brand(8, 1)));
+        assert!(!a.owns_brand(&brand(9, 1)));
         assert!(!a.owns_brand(&brand(7, 5)));
-        assert!(sub(Restriction::None).can(Area::Rules));
+        // NULL brand list = every brand of the account.
+        let all = Actor::from_user(&user(3, Some(1), None, &[]), ActorKind::ApiKey);
+        assert!(all.owns_brand(&brand(9, 1)) && !all.is_main_user());
+    }
+
+    #[test]
+    fn api_key_never_exceeds_its_creator() {
+        let member = Actor::from_user(
+            &user(
+                2,
+                Some(1),
+                Some(serde_json::json!([7, 8])),
+                &[Scope::ListsRead],
+            ),
+            ActorKind::Session {
+                session_id: "s".into(),
+            },
+        );
+        let key = member.narrowed(
+            &BrandScope::Some(vec![8, 9]),
+            [Scope::ListsRead, Scope::ListsWrite].into_iter().collect(),
+        );
+        assert_eq!(key.scope, BrandScope::Some(vec![8]));
+        assert!(key.can(Scope::ListsRead) && !key.can(Scope::ListsWrite));
+        assert_eq!(key.kind, ActorKind::ApiKey);
+        let owner = Actor::from_user(&user(1, None, None, &[]), ActorKind::ApiKey)
+            .narrowed(&BrandScope::Some(vec![4]), ScopeSet::all());
+        assert!(!owner.is_main_user());
+        assert!(owner.owns_brand(&brand(4, 1)) && !owner.owns_brand(&brand(5, 1)));
     }
 }

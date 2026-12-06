@@ -2,7 +2,7 @@
 //! delete, bulk actions, CSV export and asynchronous CSV import.
 //!
 //! Operations reachable from GraphQL/MCP take the calling [`Actor`] and check
-//! [`Area::Lists`] plus list ownership through [`authz`]. The internal
+//! `lists:*` scopes plus list ownership through [`authz`]. The internal
 //! helpers at the bottom (`subscribe`, `unsubscribe`, `mark_bounced`, …) run
 //! without an actor: they are used by the public subscription flow (after
 //! token validation) and by bounce/complaint webhooks.
@@ -16,7 +16,7 @@ use sea_orm::{
     TransactionTrait,
 };
 
-use crate::auth::{Actor, Area};
+use crate::auth::{Actor, Scope};
 use crate::database::entities::{
     blocked_domains, lists, subscribers, subscribers_seg, suppression_list,
 };
@@ -170,7 +170,7 @@ pub async fn list<C: ConnectionTrait>(
     search: Option<&str>,
     page: PageRequest,
 ) -> AppResult<Page<subscribers::Model>> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SubscribersRead)?;
     authz::list(db, actor, list_id).await?;
     let mut select = subscribers::Entity::find()
         .filter(subscribers::Column::List.eq(list_id))
@@ -193,7 +193,7 @@ pub async fn get<C: ConnectionTrait>(
     actor: &Actor,
     id: i32,
 ) -> AppResult<subscribers::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SubscribersRead)?;
     Ok(authz::subscriber(db, actor, id).await?.0)
 }
 
@@ -203,7 +203,7 @@ pub async fn get_with_list<C: ConnectionTrait>(
     actor: &Actor,
     id: i32,
 ) -> AppResult<(subscribers::Model, lists::Model)> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SubscribersRead)?;
     authz::subscriber(db, actor, id).await
 }
 
@@ -214,7 +214,7 @@ pub async fn status_by_email<C: ConnectionTrait>(
     list_id: i32,
     email: &str,
 ) -> AppResult<SubscriptionStatus> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SubscribersRead)?;
     authz::list(db, actor, list_id).await?;
     get_status(db, email, list_id).await
 }
@@ -225,7 +225,7 @@ pub async fn count_active<C: ConnectionTrait>(
     actor: &Actor,
     list_id: i32,
 ) -> AppResult<i64> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SubscribersRead)?;
     authz::list(db, actor, list_id).await?;
     active_count(db, list_id).await
 }
@@ -284,7 +284,7 @@ pub async fn add(
     list_id: i32,
     input: AddSubscriber,
 ) -> AppResult<subscribers::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SubscribersWrite)?;
     let list = authz::list(db, actor, list_id).await?;
     let email = normalize_email(&input.email)?;
     if email_taken(db, list_id, &email, None).await? {
@@ -327,7 +327,7 @@ pub async fn update<C: ConnectionTrait>(
     id: i32,
     input: UpdateSubscriber,
 ) -> AppResult<subscribers::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SubscribersWrite)?;
     let (row, list) = authz::subscriber(db, actor, id).await?;
     let email = normalize_email(&input.email)?;
     if email_taken(db, list.id, &email, Some(id)).await? {
@@ -362,7 +362,7 @@ pub async fn set_unsubscribed(
     id: i32,
     unsubscribed: bool,
 ) -> AppResult<subscribers::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SubscribersWrite)?;
     let (row, _) = authz::subscriber(db, actor, id).await?;
     if !unsubscribed && (row.bounced == Some(1) || row.complaint == Some(1)) {
         return Err(AppError::Conflict(
@@ -386,7 +386,7 @@ pub async fn set_unsubscribed(
 }
 
 pub async fn delete(db: &DatabaseConnection, actor: &Actor, id: i32) -> AppResult<()> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SubscribersWrite)?;
     authz::subscriber(db, actor, id).await?;
     let txn = db.begin().await?;
     delete_ids(&txn, &[id]).await?;
@@ -426,7 +426,7 @@ pub async fn bulk(
     ids: &[i32],
     action: BulkAction,
 ) -> AppResult<u64> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SubscribersWrite)?;
     authz::list(db, actor, list_id).await?;
     if ids.is_empty() {
         return Ok(0);
@@ -491,7 +491,7 @@ pub async fn api_subscribe(
     app_url: &str,
     mut params: SubscribeParams,
 ) -> AppResult<SubscribeOutcome> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SubscribersWrite)?;
     authz::list(db, actor, params.list_id).await?;
     if !is_valid_email(&params.email) {
         return Err(AppError::validation("email", "Enter a valid email address"));
@@ -507,7 +507,7 @@ pub async fn api_unsubscribe(
     list_id: i32,
     email: &str,
 ) -> AppResult<()> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SubscribersWrite)?;
     authz::list(db, actor, list_id).await?;
     unsubscribe(db, email, list_id).await
 }
@@ -518,7 +518,7 @@ pub async fn api_delete_by_email(
     list_id: i32,
     email: &str,
 ) -> AppResult<u64> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SubscribersWrite)?;
     authz::list(db, actor, list_id).await?;
     let email = email.trim().to_lowercase();
     let ids: Vec<i32> = subscribers::Entity::find()
@@ -602,7 +602,7 @@ pub async fn export_csv<C: ConnectionTrait>(
     actor: &Actor,
     list_id: i32,
 ) -> AppResult<(lists::Model, Vec<u8>)> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SubscribersRead)?;
     let list = authz::list(db, actor, list_id).await?;
     let rows = subscribers::Entity::find()
         .filter(subscribers::Column::List.eq(list_id))
@@ -741,7 +741,7 @@ pub async fn start_import(
     mode: ImportMode,
     has_header: bool,
 ) -> AppResult<JobSnapshot> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SubscribersWrite)?;
     let list = authz::list(db, actor, list_id).await?;
     if bytes.len() > 5 * 1024 * 1024 {
         return Err(AppError::validation(
@@ -973,7 +973,7 @@ pub async fn import_job<C: ConnectionTrait>(
     actor: &Actor,
     job_id: i32,
 ) -> AppResult<JobSnapshot> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SubscribersRead)?;
     let job = import_progress::get(job_id).ok_or_else(|| AppError::not_found("import job"))?;
     let snap = job.snapshot();
     authz::list(db, actor, snap.list_id)
@@ -984,7 +984,7 @@ pub async fn import_job<C: ConnectionTrait>(
 
 /// Most recent import of a list (already authorized by the caller's list).
 pub fn latest_import(actor: &Actor, list_id: i32) -> AppResult<Option<JobSnapshot>> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::SubscribersRead)?;
     Ok(import_progress::latest_for_list(list_id).map(|j| j.snapshot()))
 }
 

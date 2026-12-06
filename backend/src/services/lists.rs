@@ -2,7 +2,7 @@
 //! fields, visibility, counts and growth.
 //!
 //! Every public operation takes the calling [`Actor`]; ownership is enforced
-//! through [`authz`] and the sub-user area via [`Area::Lists`].
+//! through [`authz`] and the sub-user area via `lists:*` scopes.
 //!
 //! `lists.custom_fields` is stored in a packed format:
 //! `Field1:Type%s%Field2:Type` where `Type` is `Text` or `Date`. Subscriber
@@ -19,7 +19,7 @@ use sea_orm::{
     sea_query::{Expr, Func},
 };
 
-use crate::auth::{Actor, Area};
+use crate::auth::{Actor, Scope};
 use crate::database::entities::{
     apps, ares, ares_emails, lists, rules, seg, seg_cons, skipped_emails, subscribers,
     subscribers_seg, zapier,
@@ -319,7 +319,7 @@ pub async fn list_for_brand<C: ConnectionTrait>(
     search: Option<&str>,
     page: PageRequest,
 ) -> AppResult<Page<lists::Model>> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::ListsRead)?;
     authz::brand(db, actor, brand_id).await?;
     let mut select = lists::Entity::find()
         .filter(lists::Column::App.eq(brand_id))
@@ -350,7 +350,7 @@ pub fn like_contains(q: &str) -> String {
 }
 
 pub async fn get<C: ConnectionTrait>(db: &C, actor: &Actor, id: i32) -> AppResult<lists::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::ListsRead)?;
     authz::list(db, actor, id).await
 }
 
@@ -360,7 +360,7 @@ pub async fn counts<C: ConnectionTrait>(
     actor: &Actor,
     list: &lists::Model,
 ) -> AppResult<ListCounts> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::ListsRead)?;
     use subscribers::Column as S;
     let base = || subscribers::Entity::find().filter(S::List.eq(list.id));
     let total = base().count(db).await? as i64;
@@ -409,7 +409,7 @@ pub async fn growth<C: ConnectionTrait>(
     list: &lists::Model,
     days: i64,
 ) -> AppResult<Vec<DailyStat>> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::ListsRead)?;
     let today = chrono::Utc::now().date_naive();
     let mut buckets = day_buckets(days, today);
     let first = *buckets.keys().next().expect("at least one bucket");
@@ -471,7 +471,7 @@ pub async fn create<C: ConnectionTrait>(
     name: &str,
     double_opt_in: Option<bool>,
 ) -> AppResult<lists::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::ListsWrite)?;
     let brand = authz::brand(db, actor, brand_id).await?;
     let name = validate_list_name(name)?;
     let opt_in = double_opt_in.unwrap_or(brand.opt_in.unwrap_or(0) == 1);
@@ -503,7 +503,7 @@ pub async fn update<C: ConnectionTrait>(
     id: i32,
     input: ListUpdate,
 ) -> AppResult<lists::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::ListsWrite)?;
     let row = authz::list(db, actor, id).await?;
     let mut a: lists::ActiveModel = row.into();
     a.name = Set(Some(validate_list_name(&input.name)?));
@@ -568,7 +568,7 @@ pub async fn rename<C: ConnectionTrait>(
     name: &str,
     double_opt_in: Option<bool>,
 ) -> AppResult<lists::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::ListsWrite)?;
     let row = authz::list(db, actor, id).await?;
     let mut a: lists::ActiveModel = row.into();
     a.name = Set(Some(validate_list_name(name)?));
@@ -584,7 +584,7 @@ pub async fn set_hidden<C: ConnectionTrait>(
     id: i32,
     hidden: bool,
 ) -> AppResult<lists::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::ListsWrite)?;
     let row = authz::list(db, actor, id).await?;
     let mut a: lists::ActiveModel = row.into();
     a.hide = Set(flag(hidden));
@@ -594,7 +594,7 @@ pub async fn set_hidden<C: ConnectionTrait>(
 /// Delete a list with its subscribers, segments, autoresponders and
 /// list-scoped rules, atomically.
 pub async fn delete(db: &DatabaseConnection, actor: &Actor, id: i32) -> AppResult<()> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::ListsWrite)?;
     authz::list(db, actor, id).await?;
     let txn = db.begin().await?;
     delete_lists_in(&txn, &[id]).await?;
@@ -683,7 +683,7 @@ pub async fn add_custom_field<C: ConnectionTrait>(
     name: &str,
     kind: CustomFieldType,
 ) -> AppResult<lists::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::ListsWrite)?;
     let row = authz::list(db, actor, list_id).await?;
     let name = validate_field_name(name)?;
     let mut fields = custom_fields_of(&row);
@@ -706,7 +706,7 @@ pub async fn delete_custom_field(
     list_id: i32,
     name: &str,
 ) -> AppResult<lists::Model> {
-    actor.require(Area::Lists)?;
+    actor.require(Scope::ListsWrite)?;
     let row = authz::list(db, actor, list_id).await?;
     let fields = custom_fields_of(&row);
     let Some(idx) = fields
@@ -880,7 +880,7 @@ pub async fn locations<C: ConnectionTrait>(
     first: i32,
 ) -> AppResult<Vec<(String, i64)>> {
     use sea_orm::sea_query::ExprTrait;
-    actor.require(Area::Lists)?;
+    actor.require(Scope::ListsRead)?;
     authz::list(db, actor, list_id).await?;
     let rows: Vec<(Option<String>, i64)> = subscribers::Entity::find()
         .select_only()

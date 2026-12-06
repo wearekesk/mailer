@@ -25,7 +25,7 @@ use sea_orm::{
     QueryOrder, QuerySelect,
 };
 
-use crate::auth::{Actor, Area};
+use crate::auth::{Actor, Scope};
 use crate::database::entities::{
     ares, ares_emails, campaigns, links, lists, seg, subscribers, tracking_events,
 };
@@ -332,11 +332,11 @@ pub async fn authorize<C: ConnectionTrait>(
 ) -> AppResult<()> {
     match source {
         ReportSource::Campaign(id) => {
-            actor.require(Area::Campaigns)?;
+            actor.require(Scope::ReportsRead)?;
             authz::campaign(db, actor, id).await?;
         }
         ReportSource::AresEmail(id) => {
-            actor.require(Area::Lists)?;
+            actor.require(Scope::ReportsRead)?;
             authz::autoresponder_email(db, actor, id).await?;
         }
     }
@@ -1045,7 +1045,7 @@ pub async fn stats<C: ConnectionTrait>(
     actor: &Actor,
     campaign_id: i32,
 ) -> AppResult<(campaigns::Model, QuickStats)> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::ReportsRead)?;
     let c = authz::campaign(db, actor, campaign_id).await?;
     let s = quick_stats(db, &c).await?;
     Ok((c, s))

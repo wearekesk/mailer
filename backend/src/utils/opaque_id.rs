@@ -97,6 +97,10 @@ define_tag!(
     /// Tag for `content_versions` rows.
     ContentVersion => "content_version"
 );
+define_tag!(
+    /// Tag for `api_keys` rows.
+    ApiKey => "api_key"
+);
 
 /// Opaque public identifier for a resource of type `Tag`.
 #[derive(Default)]

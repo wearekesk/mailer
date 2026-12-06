@@ -3,8 +3,9 @@
 //!
 //! Every function returns the loaded row on success. Rows the caller does not
 //! own are reported as `NotFound` (never `Forbidden`) so ids can't be probed.
-//! Area restrictions (sub-user "campaigns only" etc.) are checked separately
-//! by the calling operation via [`Actor::require`].
+//! Scopes (`campaigns:write` …) are checked separately by the calling
+//! operation via [`Actor::require`]: out-of-scope brands are NOT_FOUND,
+//! missing scopes FORBIDDEN.
 
 use sea_orm::{ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter};
 
@@ -17,11 +18,11 @@ use crate::utils::errors::{AppError, AppResult};
 
 /// Condition restricting `apps` rows to those visible to `actor`.
 pub fn brand_condition(actor: &Actor) -> Condition {
-    match actor.scope {
+    match &actor.scope {
         BrandScope::All => Condition::all(),
         BrandScope::Owned => Condition::all().add(apps::Column::UserId.eq(actor.owner_id)),
-        BrandScope::Only(id) => Condition::all()
-            .add(apps::Column::Id.eq(id))
+        BrandScope::Some(ids) => Condition::all()
+            .add(apps::Column::Id.is_in(ids.iter().copied()))
             .add(apps::Column::UserId.eq(actor.owner_id)),
     }
 }
@@ -290,7 +291,7 @@ pub async fn sub_user<C: ConnectionTrait>(
     actor: &Actor,
     user_id: i32,
 ) -> AppResult<login::Model> {
-    actor.require(crate::auth::Area::BrandAdmin)?;
+    actor.require(crate::auth::Scope::TeamRead)?;
     let row = login::Entity::find_by_id(user_id)
         .one(db)
         .await?

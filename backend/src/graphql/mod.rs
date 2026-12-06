@@ -18,6 +18,7 @@ pub mod autoresponders;
 pub mod brands;
 pub mod deliverability;
 pub mod lists;
+pub mod permissions;
 pub mod personalization;
 pub mod public;
 pub mod rules;
@@ -76,6 +77,7 @@ pub struct Mutation(
     campaigns::CampaignsMutation,
     autoresponders::AutorespondersMutation,
     content_versions::ContentVersionsMutation,
+    permissions::PermissionsMutation,
 );
 
 #[derive(MergedSubscription, Default)]
@@ -280,8 +282,7 @@ pub async fn graphql_ws(
     schema: Data<&AppSchema>,
     state: Data<&AppState>,
 ) -> Response {
-    use crate::auth::request::{Credential, credential, user_by_api_key};
-    use crate::auth::{Actor, ActorKind};
+    use crate::auth::request::{Credential, credential};
 
     let headers = req.headers();
     if matches!(credential(headers), Credential::Session(_)) {
@@ -325,13 +326,10 @@ pub async fn graphql_ws(
                 .on_connection_init(move |payload: serde_json::Value| async move {
                     let mut ctx = base;
                     if let Some(key) = payload.get("apiKey").and_then(|v| v.as_str()) {
-                        let user = user_by_api_key(&db, key)
+                        let actor = crate::services::api_keys::actor_for_key(&db, key)
                             .await
                             .map_err(|_| async_graphql::Error::new("Internal server error"))?
                             .ok_or_else(|| async_graphql::Error::new("Invalid API key"))?;
-                        let actor = Actor::from_user(&db, &user, ActorKind::ApiKey)
-                            .await
-                            .map_err(|_| async_graphql::Error::new("Invalid API key"))?;
                         ctx.actor = Some(actor);
                     }
                     let mut data = async_graphql::Data::default();

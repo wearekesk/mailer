@@ -208,10 +208,6 @@ pub async fn reset_password<C: ConnectionTrait>(
 
 // ── API keys ─────────────────────────────────────────────────────────────────
 
-pub fn new_api_key() -> String {
-    crate::utils::crypto::random_alphanumeric(40)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

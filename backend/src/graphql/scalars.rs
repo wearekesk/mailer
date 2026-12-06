@@ -44,6 +44,7 @@ opaque_scalar!(User, "UserId", "user");
 opaque_scalar!(ImportJob, "ImportJobId", "import job");
 opaque_scalar!(MediaAsset, "MediaAssetId", "media asset");
 opaque_scalar!(ContentVersion, "ContentVersionId", "content version");
+opaque_scalar!(ApiKey, "ApiKeyId", "API key");
 
 /// Calendar date, YYYY-MM-DD.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

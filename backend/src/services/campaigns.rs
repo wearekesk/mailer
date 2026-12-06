@@ -2,7 +2,7 @@
 //! sends, link checks and HTML import.
 //!
 //! Every public operation takes the calling [`Actor`]; ownership goes
-//! through [`authz`] and the sub-user area is [`Area::Campaigns`].
+//! through [`authz`] and the sub-user area is `campaigns:*` scopes.
 //! `pub(crate)` helpers without an actor are the scheduler's hot path.
 //!
 //! Lifecycle (legacy Sendy columns, see [`status_of`]):
@@ -25,7 +25,7 @@ use sea_orm::{
     DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 
-use crate::auth::{Actor, Area};
+use crate::auth::{Actor, Scope};
 use crate::database::entities::{
     apps, blocked_domains, campaigns, content_versions, links, lists, queue, subscribers,
     suppression_list, template, tracking_events,
@@ -475,7 +475,7 @@ pub async fn list<C: ConnectionTrait>(
     search: Option<&str>,
     page: PageRequest,
 ) -> AppResult<Page<campaigns::Model>> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsRead)?;
     authz::brand(db, actor, brand_id).await?;
     let mut select = campaigns::Entity::find()
         .filter(Col::App.eq(brand_id))
@@ -499,7 +499,7 @@ pub async fn get<C: ConnectionTrait>(
     actor: &Actor,
     id: i32,
 ) -> AppResult<campaigns::Model> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsRead)?;
     authz::campaign(db, actor, id).await
 }
 
@@ -519,7 +519,7 @@ pub async fn audience_size(
     brand_id: i32,
     audience: Audience,
 ) -> AppResult<i64> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsRead)?;
     let brand = authz::brand(db, actor, brand_id).await?;
     let a = audience.normalized();
     validate_audience(db, brand_id, &a).await?;
@@ -535,7 +535,7 @@ pub async fn audience_lists<C: ConnectionTrait>(
     page: PageRequest,
 ) -> AppResult<Page<crate::database::entities::lists::Model>> {
     use crate::database::entities::lists;
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsRead)?;
     let c = authz::campaign(db, actor, id).await?;
     let a = Audience::of(&c);
     let ids = if excluded { a.excluded_lists } else { a.lists };
@@ -555,7 +555,7 @@ pub async fn audience_segments<C: ConnectionTrait>(
     page: PageRequest,
 ) -> AppResult<Page<crate::database::entities::seg::Model>> {
     use crate::database::entities::seg;
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsRead)?;
     let c = authz::campaign(db, actor, id).await?;
     let a = Audience::of(&c);
     let ids = if excluded {
@@ -578,7 +578,7 @@ pub async fn create<C: ConnectionTrait>(
     brand_id: i32,
     input: CreateCampaign,
 ) -> AppResult<campaigns::Model> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsWrite)?;
     let brand = authz::brand(db, actor, brand_id).await?;
     let title = required("title", &input.title, 255)?;
     let subject = required("subject", &input.subject, 500)?;
@@ -631,7 +631,7 @@ pub async fn update<C: ConnectionTrait>(
     id: i32,
     d: CampaignDetails,
 ) -> AppResult<campaigns::Model> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsWrite)?;
     let row = authz::campaign(db, actor, id).await?;
     ensure_editable(&row)?;
     let mut a: campaigns::ActiveModel = row.into();
@@ -670,7 +670,7 @@ pub async fn update_content_with(
     content: EmailContent,
     mode: VersionMode,
 ) -> AppResult<(campaigns::Model, content_versions::Model)> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsWrite)?;
     let row = authz::campaign(db, actor, id).await?;
     ensure_editable(&row)?;
     if content.html.len() > remote_fetch::MAX_BODY_BYTES {
@@ -712,7 +712,7 @@ pub async fn update_audience<C: ConnectionTrait>(
     id: i32,
     audience: Audience,
 ) -> AppResult<campaigns::Model> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsWrite)?;
     let row = authz::campaign(db, actor, id).await?;
     ensure_editable(&row)?;
     let audience = audience.normalized();
@@ -727,7 +727,7 @@ pub async fn dismiss_link_checks<C: ConnectionTrait>(
     actor: &Actor,
     id: i32,
 ) -> AppResult<campaigns::Model> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsWrite)?;
     let row = authz::campaign(db, actor, id).await?;
     let mut a: campaigns::ActiveModel = row.into();
     a.ignore_checks = Set(Some(1));
@@ -741,7 +741,7 @@ pub async fn duplicate(
     uploads: &Path,
     id: i32,
 ) -> AppResult<campaigns::Model> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsWrite)?;
     let c = authz::campaign(db, actor, id).await?;
     let copy = campaigns::ActiveModel {
         user_id: Set(c.user_id),
@@ -794,7 +794,7 @@ pub async fn delete(
     uploads: &Path,
     id: i32,
 ) -> AppResult<()> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsWrite)?;
     let row = authz::campaign(db, actor, id).await?;
     if status_of(&row) == CampaignStatus::Sending {
         return Err(AppError::Conflict(
@@ -881,7 +881,7 @@ pub async fn schedule(
     send_at: DateTime<Utc>,
     timezone: &str,
 ) -> AppResult<campaigns::Model> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsSend)?;
     let row = authz::campaign(db, actor, id).await?;
     ensure_editable(&row)?;
     let tz = parse_timezone(timezone)?;
@@ -909,7 +909,7 @@ pub async fn unschedule<C: ConnectionTrait>(
     actor: &Actor,
     id: i32,
 ) -> AppResult<campaigns::Model> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsSend)?;
     let row = authz::campaign(db, actor, id).await?;
     if status_of(&row) != CampaignStatus::Scheduled {
         return Err(AppError::Conflict("Campaign is not scheduled".into()));
@@ -1033,7 +1033,7 @@ pub async fn send_now(
     id: i32,
     audience: Audience,
 ) -> AppResult<campaigns::Model> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsSend)?;
     let row = authz::campaign(db, actor, id).await?;
     ensure_editable(&row)?;
     ensure_content(&row)?;
@@ -1065,7 +1065,7 @@ pub async fn stop<C: ConnectionTrait>(
     actor: &Actor,
     id: i32,
 ) -> AppResult<campaigns::Model> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsSend)?;
     let row = authz::campaign(db, actor, id).await?;
     if status_of(&row) != CampaignStatus::Sending {
         return Err(AppError::Conflict("Campaign is not sending".into()));
@@ -1085,7 +1085,7 @@ pub async fn save_as_template(
     id: i32,
     name: &str,
 ) -> AppResult<template::Model> {
-    actor.require(Area::Campaigns)?;
+    actor.require_all(&[Scope::CampaignsRead, Scope::TemplatesWrite])?;
     let c = authz::campaign(db, actor, id).await?;
     crate::services::templates::create(
         db,
@@ -1112,7 +1112,7 @@ pub async fn attachments<C: ConnectionTrait>(
     uploads: &Path,
     id: i32,
 ) -> AppResult<Vec<StoredAttachment>> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsRead)?;
     authz::campaign(db, actor, id).await?;
     Ok(attachments::list(uploads, Owner::Campaign(id)).await)
 }
@@ -1164,7 +1164,7 @@ pub async fn upload_attachment<C: ConnectionTrait>(
     filename: &str,
     bytes: &[u8],
 ) -> AppResult<Vec<StoredAttachment>> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsWrite)?;
     let c = authz::campaign(db, actor, id).await?;
     ensure_editable(&c)?;
     let brand = authz::brand(db, actor, c.app.unwrap_or_default()).await?;
@@ -1181,7 +1181,7 @@ pub async fn delete_attachment<C: ConnectionTrait>(
     id: i32,
     filename: &str,
 ) -> AppResult<Vec<StoredAttachment>> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsWrite)?;
     let c = authz::campaign(db, actor, id).await?;
     ensure_editable(&c)?;
     let owner = Owner::Campaign(id);
@@ -1197,7 +1197,7 @@ pub async fn read_attachment<C: ConnectionTrait>(
     id: i32,
     filename: &str,
 ) -> AppResult<(Vec<u8>, String)> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsRead)?;
     authz::campaign(db, actor, id).await?;
     attachments::read(uploads, Owner::Campaign(id), filename)
         .await
@@ -1213,14 +1213,14 @@ pub async fn fetch_html_from_url<C: ConnectionTrait>(
     brand_id: i32,
     url: &str,
 ) -> AppResult<String> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsWrite)?;
     authz::brand(db, actor, brand_id).await?;
     remote_fetch::fetch_html_for_import(url, "url").await
 }
 
 /// Decode an uploaded `.html` file.
 pub fn read_html_upload(actor: &Actor, bytes: &[u8]) -> AppResult<String> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsWrite)?;
     if bytes.len() > remote_fetch::MAX_BODY_BYTES {
         return Err(AppError::validation("file", "The file is larger than 5 MB"));
     }
@@ -1318,7 +1318,7 @@ pub async fn check_links<C: ConnectionTrait>(
 ) -> AppResult<Vec<LinkCheck>> {
     use async_graphql::futures_util::{StreamExt, stream};
 
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsRead)?;
     let c = authz::campaign(db, actor, id).await?;
     let html = c.html_text.unwrap_or_default();
     let links: Vec<String> = extract_links(&html)
@@ -1425,10 +1425,11 @@ pub async fn send_test_email(
     app_url: &str,
     t: TestEmail,
 ) -> AppResult<()> {
+    // Sends real email (to test addresses): editing rights on the source.
     if t.ares_email_id.is_some() {
-        actor.require(Area::Lists)?;
+        actor.require(Scope::AutorespondersWrite)?;
     } else {
-        actor.require(Area::Campaigns)?;
+        actor.require(Scope::CampaignsWrite)?;
     }
     let brand = authz::brand(db, actor, t.brand_id).await?;
     let recipients = test_recipients(&t.recipients)?;
@@ -1672,7 +1673,7 @@ pub async fn export_brand_csv<C: ConnectionTrait>(
     actor: &Actor,
     brand_id: i32,
 ) -> AppResult<Vec<u8>> {
-    actor.require(Area::Campaigns)?;
+    actor.require(Scope::CampaignsRead)?;
     authz::brand(db, actor, brand_id).await?;
     let rows = campaigns::Entity::find()
         .filter(Col::App.eq(brand_id))

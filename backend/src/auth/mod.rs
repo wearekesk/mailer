@@ -6,6 +6,8 @@
 
 pub mod actor;
 pub mod request;
+pub mod scopes;
 pub mod sessions;
 
-pub use actor::{Actor, ActorKind, Area, BrandScope, Restriction};
+pub use actor::{Actor, ActorKind, BrandScope};
+pub use scopes::{Scope, ScopeSet};

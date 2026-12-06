@@ -3,7 +3,8 @@
 //! Searches brand, list, campaign, template and segment names, plus
 //! subscriber emails, across every brand the [`Actor`] can see. Each kind is
 //! only searched when the actor's sub-user restriction allows its
-//! [`Area`]. Matching is a case-insensitive `ILIKE` with the user's `%`, `_`
+//! scope (`lists:read`, `segments:read`, `subscribers:read`, `campaigns:read`,
+//! `templates:read`). Matching is a case-insensitive `ILIKE` with the user's `%`, `_`
 //! and `\` escaped, so they match literally. Results are ranked exact match,
 //! then prefix match, then substring match, and capped.
 
@@ -14,7 +15,7 @@ use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 
-use crate::auth::{Actor, Area};
+use crate::auth::{Actor, Scope};
 use crate::database::entities::{apps, campaigns, lists, seg, subscribers, template};
 use crate::services::authz;
 use crate::utils::errors::AppResult;
@@ -149,7 +150,7 @@ pub async fn search<C: ConnectionTrait>(
         list_id: None,
     }));
 
-    if actor.can(Area::Lists) {
+    if actor.can(Scope::ListsRead) {
         let rows = lists::Entity::find()
             .filter(lists::Column::App.is_in(brand_ids.clone()))
             .filter(contains_ci((lists::Entity, lists::Column::Name), &q))
@@ -165,7 +166,9 @@ pub async fn search<C: ConnectionTrait>(
             brand_id: l.app.unwrap_or_default(),
             list_id: None,
         }));
+    }
 
+    if actor.can(Scope::SegmentsRead) {
         let rows = seg::Entity::find()
             .filter(seg::Column::App.is_in(brand_ids.clone()))
             .filter(contains_ci((seg::Entity, seg::Column::Name), &q))
@@ -181,7 +184,9 @@ pub async fn search<C: ConnectionTrait>(
             brand_id: s.app.unwrap_or_default(),
             list_id: None,
         }));
+    }
 
+    if actor.can(Scope::SubscribersRead) {
         // Subscribers: prefix match on the email (index-friendly on large
         // tables), restricted to lists of visible brands.
         let list_ids = Query::select()
@@ -227,7 +232,7 @@ pub async fn search<C: ConnectionTrait>(
         }));
     }
 
-    if actor.can(Area::Campaigns) {
+    if actor.can(Scope::CampaignsRead) {
         let rows = campaigns::Entity::find()
             .filter(campaigns::Column::App.is_in(brand_ids.clone()))
             .filter(
@@ -261,7 +266,7 @@ pub async fn search<C: ConnectionTrait>(
         }));
     }
 
-    if actor.can(Area::Templates) {
+    if actor.can(Scope::TemplatesRead) {
         let rows = template::Entity::find()
             .filter(template::Column::App.is_in(brand_ids.clone()))
             .filter(contains_ci(

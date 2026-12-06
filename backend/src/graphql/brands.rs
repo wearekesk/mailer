@@ -4,7 +4,6 @@
 
 use async_graphql::{Context, Enum, InputObject, Object, Result, SimpleObject, Upload};
 
-use super::account::UserRestrictions;
 use super::connection::{Args, Conn, paginate};
 use super::context::{actor, db, state};
 use super::lists::List;
@@ -238,6 +237,20 @@ impl TeamMember {
     async fn two_factor_enabled(&self) -> bool {
         crate::services::auth::two_factor_enabled(&self.0)
     }
+
+    /// Null = every brand of the account.
+    async fn brand_ids(&self) -> Option<Vec<OpaqueId<BrandTag>>> {
+        super::permissions::brand_ids_out(&account::member_access(&self.0).0)
+    }
+
+    /// Null = every brand of the account (brands you can't see are omitted).
+    async fn brands(&self, ctx: &Context<'_>) -> Result<Option<Vec<Brand>>> {
+        super::permissions::visible_brands(ctx, &account::member_access(&self.0).0).await
+    }
+
+    async fn scopes(&self) -> Vec<super::permissions::Scope> {
+        super::permissions::scopes_out(account::member_access(&self.0).1)
+    }
 }
 
 #[derive(SimpleObject)]
@@ -462,14 +475,6 @@ impl Brand {
             used: q.used,
             reset_day: q.reset_day,
             next_reset_at: q.next_reset_at,
-        }
-    }
-
-    async fn restrictions(&self) -> UserRestrictions {
-        UserRestrictions {
-            campaigns_only: on(self.0.campaigns_only),
-            templates_only: on(self.0.templates_only),
-            lists_only: on(self.0.lists_only),
         }
     }
 
@@ -808,13 +813,6 @@ pub struct SmtpInput {
 }
 
 #[derive(InputObject)]
-pub struct RestrictionsInput {
-    pub campaigns_only: bool,
-    pub templates_only: bool,
-    pub lists_only: bool,
-}
-
-#[derive(InputObject)]
 pub struct BrandInput {
     pub name: String,
     pub from_name: Option<String>,
@@ -845,7 +843,6 @@ pub struct BrandInput {
     pub send_method: Option<SendMethod>,
     /// Null = unlimited.
     pub allocated_quota: Option<i32>,
-    pub restrictions: Option<RestrictionsInput>,
 }
 
 impl From<BrandInput> for svc::BrandInput {
@@ -880,11 +877,6 @@ impl From<BrandInput> for svc::BrandInput {
             }),
             send_method: i.send_method.map(Into::into),
             allocated_quota: i.allocated_quota,
-            restrictions: i.restrictions.map(|r| svc::Restrictions {
-                campaigns_only: r.campaigns_only,
-                templates_only: r.templates_only,
-                lists_only: r.lists_only,
-            }),
         }
     }
 }
@@ -894,6 +886,29 @@ pub struct TeamMemberInput {
     pub name: Option<String>,
     pub email: String,
     pub password: String,
+    /// Null = every brand of the account (owners only).
+    pub brand_ids: Option<Vec<OpaqueId<BrandTag>>>,
+    /// Only scopes you hold yourself.
+    pub scopes: Vec<super::permissions::Scope>,
+}
+
+#[derive(InputObject)]
+pub struct UpdateTeamMemberInput {
+    /// Omit to keep the name.
+    pub name: Option<String>,
+    /// Null = every brand of the account (owners only).
+    pub brand_ids: Option<Vec<OpaqueId<BrandTag>>>,
+    pub scopes: Vec<super::permissions::Scope>,
+}
+
+fn member_access(
+    brand_ids: Option<Vec<OpaqueId<BrandTag>>>,
+    scopes: Vec<super::permissions::Scope>,
+) -> account::MemberAccess {
+    account::MemberAccess {
+        brand_ids: brand_ids.map(|v| v.into_iter().map(|b| b.raw()).collect()),
+        scopes: super::permissions::scopes_in(scopes),
+    }
 }
 
 // ── Query ────────────────────────────────────────────────────────────────────
@@ -1034,22 +1049,41 @@ impl BrandsMutation {
         .into())
     }
 
+    /// Add a team member with access to `brandIds` and `scopes`.
     async fn create_team_member(
         &self,
         ctx: &Context<'_>,
-        brand_id: OpaqueId<BrandTag>,
         input: TeamMemberInput,
     ) -> Result<TeamMember> {
         Ok(TeamMember(
             account::create_team_member(
                 db(ctx),
                 actor(ctx)?,
-                brand_id.raw(),
                 account::TeamMemberInput {
                     name: input.name,
                     email: input.email,
                     password: input.password,
+                    access: member_access(input.brand_ids, input.scopes),
                 },
+            )
+            .await?,
+        ))
+    }
+
+    /// Change a team member's name, brands and scopes.
+    async fn update_team_member(
+        &self,
+        ctx: &Context<'_>,
+        id: OpaqueId<UserTag>,
+        input: UpdateTeamMemberInput,
+    ) -> Result<TeamMember> {
+        Ok(TeamMember(
+            account::update_team_member(
+                db(ctx),
+                actor(ctx)?,
+                id.raw(),
+                input.name,
+                member_access(input.brand_ids, input.scopes),
             )
             .await?,
         ))

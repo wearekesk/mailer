@@ -6,11 +6,10 @@
 //!   protection via [`check_csrf`] on state-changing requests.
 
 use poem::http::{HeaderMap, Method, header};
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
+use sea_orm::ConnectionTrait;
 
 use super::sessions::{self, SESSION_COOKIE};
 use super::{Actor, ActorKind};
-use crate::database::entities::login;
 use crate::utils::errors::{AppError, AppResult};
 
 /// Header carrying the API key.
@@ -49,20 +48,6 @@ pub fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(|(_, v)| v.trim().to_string())
 }
 
-/// Constant-time-ish lookup of the user owning `api_key`.
-pub async fn user_by_api_key<C: ConnectionTrait>(
-    db: &C,
-    key: &str,
-) -> AppResult<Option<login::Model>> {
-    if key.len() < 20 {
-        return Ok(None);
-    }
-    Ok(login::Entity::find()
-        .filter(login::Column::ApiKey.eq(key))
-        .one(db)
-        .await?)
-}
-
 /// How the request authenticated, before CSRF checks.
 pub enum Credential {
     ApiKey(String),
@@ -88,16 +73,15 @@ pub async fn resolve_actor<C: ConnectionTrait>(
     headers: &HeaderMap,
 ) -> AppResult<Option<Actor>> {
     match credential(headers) {
-        Credential::ApiKey(key) => {
-            let user = user_by_api_key(db, &key)
-                .await?
-                .ok_or(AppError::Unauthorized)?;
-            Ok(Some(Actor::from_user(db, &user, ActorKind::ApiKey).await?))
-        }
+        Credential::ApiKey(key) => crate::services::api_keys::actor_for_key(db, &key)
+            .await?
+            .map(Some)
+            .ok_or(AppError::Unauthorized),
         Credential::Session(token) => match sessions::resolve(db, &token).await? {
-            Some((session_id, user)) => Ok(Some(
-                Actor::from_user(db, &user, ActorKind::Session { session_id }).await?,
-            )),
+            Some((session_id, user)) => Ok(Some(Actor::from_user(
+                &user,
+                ActorKind::Session { session_id },
+            ))),
             None => Ok(None),
         },
         Credential::None => Ok(None),

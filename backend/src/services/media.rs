@@ -13,7 +13,7 @@ use sea_orm::{
     QueryOrder,
 };
 
-use crate::auth::{Actor, Area};
+use crate::auth::{Actor, Scope};
 use crate::database::entities::media_assets;
 use crate::services::authz;
 use crate::services::pagination::{self, Page, PageRequest};
@@ -154,7 +154,7 @@ pub async fn list<C: ConnectionTrait>(
     search: Option<&str>,
     page: PageRequest,
 ) -> AppResult<Page<media_assets::Model>> {
-    require_editor(actor)?;
+    actor.require(Scope::MediaRead)?;
     authz::brand(db, actor, brand_id).await?;
     let mut select = media_assets::Entity::find()
         .filter(media_assets::Column::App.eq(brand_id))
@@ -169,15 +169,6 @@ pub async fn list<C: ConnectionTrait>(
     pagination::fetch(db, select, page).await
 }
 
-/// Anyone who edits email content (campaigns, templates, autoresponders).
-fn require_editor(actor: &Actor) -> AppResult<()> {
-    if actor.can(Area::Campaigns) || actor.can(Area::Templates) || actor.can(Area::Lists) {
-        Ok(())
-    } else {
-        Err(AppError::Forbidden)
-    }
-}
-
 pub async fn upload<C: ConnectionTrait>(
     db: &C,
     actor: &Actor,
@@ -187,7 +178,7 @@ pub async fn upload<C: ConnectionTrait>(
     bytes: &[u8],
     alt: Option<String>,
 ) -> AppResult<media_assets::Model> {
-    require_editor(actor)?;
+    actor.require(Scope::MediaWrite)?;
     authz::brand(db, actor, brand_id).await?;
     let kind = validate_image("file", bytes)?;
     let dims = dimensions(kind, bytes);
@@ -226,7 +217,7 @@ pub async fn delete_many<C: ConnectionTrait>(
     uploads_dir: &str,
     ids: &[i32],
 ) -> AppResult<u64> {
-    require_editor(actor)?;
+    actor.require(Scope::MediaWrite)?;
     if ids.is_empty() {
         return Ok(0);
     }

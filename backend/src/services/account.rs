@@ -6,13 +6,13 @@ use sea_orm::{
     QueryOrder,
 };
 
-use crate::auth::{Actor, ActorKind, Area, sessions};
+use crate::auth::{Actor, ActorKind, Scope, sessions};
 use crate::database::entities::{login, sessions as sessions_entity};
 use crate::services::auth::{
     self, hash_password, validate_new_password, verify_password, verify_totp,
 };
 use crate::services::authz;
-use crate::services::pagination::{self, Page, PageRequest};
+use crate::services::pagination::{Page, PageRequest};
 use crate::utils::errors::{AppError, AppResult};
 
 fn not_system(actor: &Actor) -> AppResult<()> {
@@ -134,18 +134,6 @@ fn current_session(actor: &Actor) -> Option<&str> {
     }
 }
 
-/// Rotate the API key (main users only). The previous key stops working.
-pub async fn regenerate_api_key<C: ConnectionTrait>(db: &C, actor: &Actor) -> AppResult<String> {
-    actor.require(Area::BrandAdmin)?;
-    let user = me(db, actor).await?;
-    let key = auth::new_api_key();
-    let mut active: login::ActiveModel = user.into();
-    active.api_key_prev = Set(Some(String::new()));
-    active.api_key = Set(Some(key.clone()));
-    active.update(db).await?;
-    Ok(key)
-}
-
 pub struct TotpEnrollment {
     pub secret: String,
     pub otpauth_url: String,
@@ -230,16 +218,17 @@ pub async fn send_password_reset<C: ConnectionTrait>(
     let Some((token, user)) = auth::request_password_reset(db, email).await? else {
         return Ok(());
     };
-    let brand = match (user.tied_to, user.app) {
-        (Some(_), Some(brand_id)) => apps::Entity::find_by_id(brand_id).one(db).await?,
-        _ => {
-            apps::Entity::find()
-                .filter(apps::Column::UserId.eq(user.id))
-                .order_by_asc(apps::Column::Id)
-                .one(db)
-                .await?
-        }
-    };
+    // A team member's first brand, else the account's first brand.
+    let account = user.tied_to.unwrap_or(user.id);
+    let mut q = apps::Entity::find()
+        .filter(apps::Column::UserId.eq(account))
+        .order_by_asc(apps::Column::Id);
+    if let crate::auth::BrandScope::Some(ids) =
+        crate::auth::BrandScope::from_json(user.team_brand_ids.as_ref())
+    {
+        q = q.filter(apps::Column::Id.is_in(ids));
+    }
+    let brand = q.one(db).await?;
     let link = format!(
         "{}/reset-password?token={token}",
         app_url.trim_end_matches('/')
@@ -330,7 +319,7 @@ pub async fn update_ses_credentials<C: ConnectionTrait>(
     actor: &Actor,
     input: SesCredentials,
 ) -> AppResult<login::Model> {
-    actor.require(Area::BrandAdmin)?;
+    actor.require_main_user()?;
     let user = me(db, actor).await?;
     let mut active: login::ActiveModel = user.into();
     active.s3_key = Set(input.access_key.filter(|s| !s.trim().is_empty()));
@@ -341,37 +330,136 @@ pub async fn update_ses_credentials<C: ConnectionTrait>(
     Ok(active.update(db).await?)
 }
 
-// ── Team (brand sub-users) ───────────────────────────────────────────────────
+// ── Team members (sub-users) ─────────────────────────────────────────────────
 
+/// A team member's access.
+pub fn member_access(user: &login::Model) -> (crate::auth::BrandScope, crate::auth::ScopeSet) {
+    (
+        crate::auth::BrandScope::from_json(user.team_brand_ids.as_ref()),
+        crate::auth::ScopeSet::from_json(user.team_scopes.as_ref()),
+    )
+}
+
+/// Whether `actor` may manage `member`: the member's brands and scopes must
+/// lie within the actor's own (the account owner manages everyone).
+fn can_manage(actor: &Actor, member: &login::Model) -> bool {
+    use crate::auth::BrandScope;
+    let (brands, scopes) = member_access(member);
+    let brands_ok = match (&actor.scope, &brands) {
+        (BrandScope::All | BrandScope::Owned, _) => true,
+        (BrandScope::Some(_), BrandScope::Owned | BrandScope::All) => false,
+        (BrandScope::Some(mine), BrandScope::Some(theirs)) => {
+            theirs.iter().all(|b| mine.contains(b))
+        }
+    };
+    brands_ok && scopes.is_subset(actor.scopes)
+}
+
+/// Every team member of the account the actor may see.
+pub async fn list_members<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    page: PageRequest,
+) -> AppResult<Page<login::Model>> {
+    actor.require(Scope::TeamRead)?;
+    let rows = login::Entity::find()
+        .filter(login::Column::TiedTo.eq(actor.owner_id))
+        .order_by_asc(login::Column::Id)
+        .all(db)
+        .await?
+        .into_iter()
+        .filter(|u| can_manage(actor, u) || actor.account_owner)
+        .collect();
+    Ok(Page::from_vec(rows, page))
+}
+
+/// Team members with access to one brand.
 pub async fn list_team<C: ConnectionTrait>(
     db: &C,
     actor: &Actor,
     brand_id: i32,
     page: PageRequest,
 ) -> AppResult<Page<login::Model>> {
-    actor.require(Area::BrandAdmin)?;
+    actor.require(Scope::TeamRead)?;
     authz::brand(db, actor, brand_id).await?;
-    let select = login::Entity::find()
-        .filter(login::Column::App.eq(brand_id))
-        .filter(login::Column::TiedTo.is_not_null())
-        .order_by_asc(login::Column::Id);
-    pagination::fetch(db, select, page).await
+    let rows = login::Entity::find()
+        .filter(login::Column::TiedTo.eq(actor.owner_id))
+        .order_by_asc(login::Column::Id)
+        .all(db)
+        .await?
+        .into_iter()
+        .filter(|u| match member_access(u).0 {
+            crate::auth::BrandScope::Some(ids) => ids.contains(&brand_id),
+            _ => true,
+        })
+        .collect();
+    Ok(Page::from_vec(rows, page))
+}
+
+/// Brands (`None` = every brand of the account) and scopes of a member.
+#[derive(Debug, Clone)]
+pub struct MemberAccess {
+    pub brand_ids: Option<Vec<i32>>,
+    pub scopes: Vec<Scope>,
+}
+
+/// Validate access the actor wants to grant: brands they can see, scopes
+/// they hold. Returns the stored JSON forms.
+async fn grant<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    access: MemberAccess,
+) -> AppResult<(Option<serde_json::Value>, serde_json::Value)> {
+    use crate::auth::{BrandScope, ScopeSet};
+    let scopes: ScopeSet = access.scopes.into_iter().collect();
+    if !scopes.is_subset(actor.scopes) {
+        return Err(AppError::validation(
+            "scopes",
+            "You can't grant scopes you don't have",
+        ));
+    }
+    let brands = match access.brand_ids {
+        None => {
+            if matches!(actor.scope, BrandScope::Some(_)) {
+                return Err(AppError::validation(
+                    "brandIds",
+                    "Choose the brands this member can access",
+                ));
+            }
+            None
+        }
+        Some(mut ids) => {
+            ids.sort_unstable();
+            ids.dedup();
+            if ids.is_empty() {
+                return Err(AppError::validation(
+                    "brandIds",
+                    "Choose at least one brand",
+                ));
+            }
+            for id in &ids {
+                authz::brand(db, actor, *id).await?;
+            }
+            BrandScope::Some(ids).to_json()
+        }
+    };
+    Ok((brands, scopes.to_json()))
 }
 
 pub struct TeamMemberInput {
     pub name: Option<String>,
     pub email: String,
     pub password: String,
+    pub access: MemberAccess,
 }
 
 pub async fn create_team_member<C: ConnectionTrait>(
     db: &C,
     actor: &Actor,
-    brand_id: i32,
     input: TeamMemberInput,
 ) -> AppResult<login::Model> {
-    actor.require(Area::BrandAdmin)?;
-    authz::brand(db, actor, brand_id).await?;
+    actor.require(Scope::TeamWrite)?;
+    let (brands, scopes) = grant(db, actor, input.access).await?;
     let email = normalize_email(&input.email)?;
     validate_new_password(&input.password)?;
     if login::Entity::find()
@@ -390,7 +478,8 @@ pub async fn create_team_member<C: ConnectionTrait>(
         password: Set(Some(hash_password(&input.password)?)),
         name: Set(input.name.filter(|n| !n.trim().is_empty())),
         tied_to: Set(Some(actor.owner_id)),
-        app: Set(Some(brand_id)),
+        team_brand_ids: Set(brands),
+        team_scopes: Set(Some(scopes)),
         cron: Set(Some(0)),
         auth_enabled: Set(Some(0)),
         ..Default::default()
@@ -399,13 +488,98 @@ pub async fn create_team_member<C: ConnectionTrait>(
     .await?)
 }
 
+/// Change a member's name, brands and scopes. Their sessions pick the new
+/// access up on the next request; their API keys stay narrowed by it.
+pub async fn update_team_member<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    user_id: i32,
+    name: Option<String>,
+    access: MemberAccess,
+) -> AppResult<login::Model> {
+    actor.require(Scope::TeamWrite)?;
+    let user = authz::sub_user(db, actor, user_id).await?;
+    if !can_manage(actor, &user) {
+        return Err(AppError::Forbidden);
+    }
+    let (brands, scopes) = grant(db, actor, access).await?;
+    let mut a: login::ActiveModel = user.into();
+    if let Some(n) = name {
+        a.name = Set(Some(n.trim().to_string()).filter(|n| !n.is_empty()));
+    }
+    a.team_brand_ids = Set(brands);
+    a.team_scopes = Set(Some(scopes));
+    Ok(a.update(db).await?)
+}
+
 pub async fn delete_team_member<C: ConnectionTrait>(
     db: &C,
     actor: &Actor,
     user_id: i32,
 ) -> AppResult<()> {
+    actor.require(Scope::TeamWrite)?;
     let user = authz::sub_user(db, actor, user_id).await?;
+    if !can_manage(actor, &user) {
+        return Err(AppError::Forbidden);
+    }
     sessions::revoke_all(db, user.id, None).await?;
+    crate::services::api_keys::delete_for_user(db, user.id).await?;
     login::Entity::delete_by_id(user.id).exec(db).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod team_tests {
+    use super::*;
+    use crate::auth::{BrandScope, ScopeSet};
+
+    fn member(brands: Option<serde_json::Value>, scopes: &[Scope]) -> login::Model {
+        login::Model {
+            id: 5,
+            tied_to: Some(1),
+            team_brand_ids: brands,
+            team_scopes: Some(scopes.iter().copied().collect::<ScopeSet>().to_json()),
+            ..Default::default()
+        }
+    }
+
+    fn admin(brands: BrandScope, scopes: &[Scope]) -> Actor {
+        Actor {
+            user_id: 2,
+            owner_id: 1,
+            kind: ActorKind::ApiKey,
+            scope: brands,
+            scopes: scopes.iter().copied().collect(),
+            account_owner: false,
+        }
+    }
+
+    #[test]
+    fn managers_cannot_exceed_their_own_access() {
+        let a = admin(
+            BrandScope::Some(vec![1, 2]),
+            &[Scope::TeamWrite, Scope::ListsRead],
+        );
+        assert!(can_manage(
+            &a,
+            &member(Some(serde_json::json!([1])), &[Scope::ListsRead])
+        ));
+        assert!(!can_manage(
+            &a,
+            &member(Some(serde_json::json!([3])), &[Scope::ListsRead])
+        ));
+        assert!(!can_manage(&a, &member(None, &[Scope::ListsRead])));
+        assert!(!can_manage(
+            &a,
+            &member(Some(serde_json::json!([1])), &[Scope::ListsWrite])
+        ));
+        let owner = Actor::from_user(
+            &login::Model {
+                id: 1,
+                ..Default::default()
+            },
+            ActorKind::ApiKey,
+        );
+        assert!(can_manage(&owner, &member(None, &[Scope::TeamWrite])));
+    }
 }
