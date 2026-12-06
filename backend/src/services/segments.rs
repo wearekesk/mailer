@@ -449,6 +449,8 @@ pub async fn members(
     segment_id: i32,
     page: PageRequest,
 ) -> AppResult<Page<subscribers::Model>> {
+    // Subscriber data, not just the segment definition.
+    actor.require(Scope::SubscribersRead)?;
     let s = get(db, actor, segment_id).await?;
     let Some(list_id) = s.list else {
         return Ok(Page::from_vec(Vec::new(), page));
@@ -482,6 +484,7 @@ pub async fn export_members_csv(
     actor: &Actor,
     segment_id: i32,
 ) -> AppResult<(seg::Model, Vec<u8>)> {
+    actor.require(Scope::SubscribersRead)?;
     let s = get(db, actor, segment_id).await?;
     let Some(list) = segment_list(db, &s).await? else {
         return Ok((s, crate::services::subscribers::rows_to_csv(&[], &[])?));
@@ -937,5 +940,50 @@ mod tests {
     fn unknown_field_or_operator_is_ignored() {
         assert!(sql("favourite_colour", "is", "red").is_none());
         assert!(sql("email", "wat", "x").is_none());
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+    use crate::auth::{ActorKind, BrandScope, ScopeSet};
+    use crate::utils::errors::AppError;
+
+    fn actor(scopes: &[Scope]) -> Actor {
+        Actor {
+            user_id: 1,
+            owner_id: 1,
+            kind: ActorKind::ApiKey,
+            scope: BrandScope::Owned,
+            scopes: scopes.iter().copied().collect::<ScopeSet>(),
+            account_owner: true,
+        }
+    }
+
+    /// Segment members are subscriber data: `segments:read` alone isn't
+    /// enough (checked before any database access).
+    #[tokio::test]
+    async fn members_need_subscribers_read() {
+        let db = DatabaseConnection::default();
+        let a = actor(&[Scope::SegmentsRead]);
+        assert!(matches!(
+            members(&db, &a, 1, PageRequest::all()).await,
+            Err(AppError::Forbidden)
+        ));
+        assert!(matches!(
+            export_members_csv(&db, &a, 1).await,
+            Err(AppError::Forbidden)
+        ));
+        let a = actor(&[Scope::SubscribersRead, Scope::SubscribersWrite]);
+        assert!(matches!(
+            crate::services::subscribers::cancel_import(&db, &actor(&[Scope::SubscribersRead]), 1)
+                .await,
+            Err(AppError::Forbidden)
+        ));
+        // With the scope, it gets past the check (and fails on the DB).
+        assert!(!matches!(
+            crate::services::subscribers::cancel_import(&db, &a, 1).await,
+            Err(AppError::Forbidden)
+        ));
     }
 }

@@ -993,6 +993,7 @@ pub async fn cancel_import<C: ConnectionTrait>(
     actor: &Actor,
     job_id: i32,
 ) -> AppResult<JobSnapshot> {
+    actor.require(Scope::SubscribersWrite)?;
     let snap = import_job(db, actor, job_id).await?;
     if !snap.status.is_finished() {
         import_progress::cancel(job_id);
