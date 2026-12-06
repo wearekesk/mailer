@@ -41,8 +41,11 @@ services:
       GEOIP_AUTO_UPDATE: "true"
       # full | truncate (IPv4 /24, IPv6 /48) | none
       IP_STORAGE: "truncate"
-      # X-Forwarded-For is trusted from these peers (the frontend container).
-      TRUSTED_PROXIES: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+      # TRUSTED_PROXIES is left at its default (loopback only). Next.js is
+      # the edge here and forwards a client-supplied X-Forwarded-For
+      # unchanged, so it must not be trusted: the backend uses the peer
+      # address instead. Only list proxies that APPEND the client address
+      # (e.g. a load balancer in front of this stack).
       # Demo brands created on first start send to the Mailpit service.
       SEED_SMTP_HOST: "mailpit"
       RUST_LOG: "info,sqlx=warn,sea_orm=warn"

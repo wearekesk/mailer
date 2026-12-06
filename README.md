@@ -157,7 +157,11 @@ Bot and Apple Mail Privacy Protection traffic is never geolocated.
 `IP_STORAGE` controls how much of each client IP is stored (subscribers,
 sessions): `truncate` (default; IPv4 /24, IPv6 /48), `full` or `none`.
 `X-Forwarded-For` is trusted only from `TRUSTED_PROXIES` (default: loopback
-and private ranges).
+only). List only proxies that **append** the real client address (a load
+balancer or the Gateway's pod CIDR in Kubernetes), never the Next.js frontend:
+it forwards a client-supplied `X-Forwarded-For` unchanged. In docker-compose,
+Next.js is the edge, so the backend uses the peer address. Login attempts are
+also limited per account (email) and 2FA attempts per user, regardless of IP.
 
 ---
 

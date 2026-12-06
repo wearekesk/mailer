@@ -3,9 +3,16 @@
 //!
 //! `X-Forwarded-For` is honoured only when the direct peer is a trusted
 //! proxy (`TRUSTED_PROXIES`: comma-separated CIDRs or addresses; default
-//! loopback and private ranges, since the Next.js app and the gateway sit
-//! in front of the API). The client is the right-most address that isn't
-//! itself a trusted proxy.
+//! loopback only). The client is the right-most address that isn't itself
+//! a trusted proxy.
+//!
+//! Only list proxies that **append** the real client address to
+//! `X-Forwarded-For`. Next.js forwards a client-supplied header unchanged,
+//! so it must never be trusted as the edge: with the default, a Next.js
+//! container reaching the API over a network address is treated as the
+//! client itself (docker-compose), while in the Helm chart the Gateway
+//! appends the client and Next.js reaches the API over 127.0.0.1 in the
+//! same Pod.
 //!
 //! `IP_STORAGE` (`full` | `truncate` | `none`, default `truncate`) decides
 //! what is persisted (subscribers, sessions): the full address, the
@@ -18,16 +25,8 @@ use std::sync::LazyLock;
 use ipnet::IpNet;
 use poem::Request;
 
-/// Default trusted proxy ranges.
-pub const DEFAULT_TRUSTED: &[&str] = &[
-    "127.0.0.0/8",
-    "::1/128",
-    "10.0.0.0/8",
-    "172.16.0.0/12",
-    "192.168.0.0/16",
-    "100.64.0.0/10",
-    "fc00::/7",
-];
+/// Default trusted proxies: loopback only.
+pub const DEFAULT_TRUSTED: &[&str] = &["127.0.0.0/8", "::1/128"];
 
 /// Parse a `TRUSTED_PROXIES` value. Bare addresses become host networks;
 /// invalid entries are skipped (and logged).
@@ -170,8 +169,35 @@ mod tests {
     }
 
     #[test]
+    fn default_trusts_loopback_only() {
+        let d = parse_trusted(&DEFAULT_TRUSTED.join(","));
+        assert!(is_trusted(ip("127.0.0.1"), &d) && is_trusted(ip("::1"), &d));
+        for private in [
+            "10.0.0.5",
+            "172.18.0.3",
+            "192.168.1.2",
+            "100.64.0.1",
+            "fd00::1",
+        ] {
+            assert!(!is_trusted(ip(private), &d), "{private}");
+        }
+        // docker-compose: Next.js (a private peer) forwards a client-made
+        // header verbatim; the peer is used instead.
+        assert_eq!(
+            resolve(Some(ip("172.18.0.3")), Some("1.2.3.4"), &d),
+            Some(ip("172.18.0.3"))
+        );
+        // Helm: the Gateway appended the real client, Next.js forwarded the
+        // header to the API over loopback; a spoofed left-most hop is ignored.
+        assert_eq!(
+            resolve(Some(ip("127.0.0.1")), Some("6.6.6.6, 203.0.113.4"), &d),
+            Some(ip("203.0.113.4"))
+        );
+    }
+
+    #[test]
     fn forwarded_for_only_from_trusted_peers() {
-        let t = parse_trusted(&DEFAULT_TRUSTED.join(","));
+        let t = parse_trusted("127.0.0.0/8,::1/128,10.0.0.0/8,192.168.0.0/16");
         // Direct untrusted peer: header ignored (spoofing).
         assert_eq!(
             resolve(Some(ip("198.51.100.9")), Some("1.2.3.4"), &t),

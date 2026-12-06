@@ -368,6 +368,7 @@ pub struct AccountMutation;
 impl AccountMutation {
     async fn login(&self, ctx: &Context<'_>, input: LoginInput) -> Result<LoginResult> {
         rate_limit::check(Bucket::Login, &rate_key(ctx, &input.email))?;
+        rate_limit::check(Bucket::LoginAccount, &rate_limit::account_key(&input.email))?;
         match auth::login(db(ctx), &input.email, &input.password).await? {
             auth::LoginOutcome::Invalid => {
                 Err(AppError::validation("password", "Invalid email or password").into())
@@ -396,10 +397,12 @@ impl AccountMutation {
             .clone()
             .ok_or(AppError::Unauthorized)?;
         let (token, remember) = raw.split_once('.').unwrap_or((raw.as_str(), "0"));
-        rate_limit::check(Bucket::Login, &rate_key(ctx, token))?;
         let user = sessions::peek_pre_2fa(db(ctx), token)
             .await?
             .ok_or(AppError::Unauthorized)?;
+        // Per user, not per pending token or IP: a fresh password login
+        // must not reset the code budget.
+        rate_limit::check(Bucket::TwoFactor, &rate_limit::user_key(user.id))?;
         if !auth::verify_totp(user.auth_key.as_deref().unwrap_or(""), &code) {
             return Err(AppError::validation("code", "That code is not valid").into());
         }
@@ -490,13 +493,14 @@ impl AccountMutation {
 
     async fn confirm_totp(&self, ctx: &Context<'_>, code: String) -> Result<Me> {
         let a = actor(ctx)?;
+        rate_limit::check(Bucket::TwoFactor, &rate_limit::user_key(a.user_id))?;
         account::confirm_totp(db(ctx), a, &code).await?;
         Ok(me_of(ctx, a).await?)
     }
 
     async fn disable_totp(&self, ctx: &Context<'_>, code: String) -> Result<Me> {
         let a = actor(ctx)?;
-        rate_limit::check(Bucket::Login, &rate_key(ctx, &a.user_id.to_string()))?;
+        rate_limit::check(Bucket::TwoFactor, &rate_limit::user_key(a.user_id))?;
         account::disable_totp(db(ctx), a, &code).await?;
         Ok(me_of(ctx, a).await?)
     }
