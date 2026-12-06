@@ -66,6 +66,7 @@ function SaveAsTemplateDialog({
   const router = useRouter()
   const [name, setName] = React.useState(defaultName)
   const save = useSdkMutation("CampaignSaveAsTemplate", {
+    invalidate: ["TemplatesGallery"],
     successMessage: "Saved as template",
     onSuccess: (res) => {
       onOpenChange(false)

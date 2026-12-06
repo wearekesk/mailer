@@ -93,6 +93,7 @@ export function TemplatesGallery({ brandId }: { brandId: string }) {
     successMessage: "Template deleted",
   })
   const useInCampaign = useSdkMutation("TemplatesUseInCampaign", {
+    invalidate: ["CampaignList", "DashboardOverview"],
     onSuccess: (res) => router.push(brandHref(brandId, `campaigns/${encodeURIComponent(res.createCampaign.id)}/edit?step=details`)),
   })
 

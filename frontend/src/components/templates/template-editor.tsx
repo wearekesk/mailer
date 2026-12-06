@@ -72,6 +72,7 @@ export function TemplateEditor({ brandId, templateId }: { brandId: string; templ
   })
   const rename = useSdkMutation("TemplatesRename", { invalidate: ["TemplatesGallery"] })
   const useInCampaign = useSdkMutation("TemplatesUseInCampaign", {
+    invalidate: ["CampaignList", "DashboardOverview"],
     onSuccess: (res) =>
       router.push(brandHref(brandId, `campaigns/${encodeURIComponent(res.createCampaign.id)}/edit?step=details`)),
   })

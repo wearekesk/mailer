@@ -189,7 +189,11 @@ export function ContentStep({
   const [dirty, setDirty] = React.useState(false)
   const firstListId = campaign.audience.lists.nodes[0]?.id ?? null
 
-  const saveContent = useSdkMutation("CampaignUpdateContent", { toastOnError: false })
+  const saveContent = useSdkMutation("CampaignUpdateContent", {
+    toastOnError: false,
+    // Review & send reads html/templateJson from CampaignEdit (readiness, test send) and checks its links.
+    invalidate: ["CampaignEdit", "CampaignLinkCheck", "CampaignList"],
+  })
 
   const save = React.useCallback(
     async (content: ContentSaveInput) => {

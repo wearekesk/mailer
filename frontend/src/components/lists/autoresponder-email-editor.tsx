@@ -26,7 +26,6 @@ import { toast } from "@/components/ui/toast"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { errorMessage } from "@/lib/graphql/errors"
 import { useSdkMutation, useSdkQuery } from "@/lib/graphql/hooks"
-import { sdk } from "@/lib/graphql/sdk"
 import { brandHref } from "@/lib/routes"
 import { delayLabel } from "./autoresponder-utils"
 import { AutoresponderEmailSettingsSheet, type AresEmail } from "./autoresponder-email-settings-sheet"
@@ -107,11 +106,15 @@ function EditorScreen({ brandId, listId, email }: { brandId: string; listId: str
     })
   }
 
+  const saveContent = useSdkMutation("AutorespondersUpdateEmailContent", {
+    toastOnError: false,
+    invalidate: ["AutorespondersEmail", "AutorespondersForList"],
+  })
   const save = React.useCallback(
     async (content: ContentSaveInput) => {
       setSaveState("saving")
       try {
-        await sdk().AutorespondersUpdateEmailContent({ id: email.id, content })
+        await saveContent.mutateAsync({ id: email.id, content })
         setSaveState("saved")
         setDirty(false)
       } catch (error) {
@@ -119,7 +122,7 @@ function EditorScreen({ brandId, listId, email }: { brandId: string; listId: str
         toast.add({ title: "Couldn't save the email", description: errorMessage(error), type: "error" })
       }
     },
-    [email.id]
+    [email.id, saveContent]
   )
 
   const plain = usePlainTextContent({
