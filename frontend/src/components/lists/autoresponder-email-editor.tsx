@@ -4,7 +4,7 @@ import * as React from "react"
 import Link from "next/link"
 import { ArrowLeftIcon, CircleAlertIcon, CircleCheckIcon, ClockIcon, EyeIcon, Settings2Icon } from "lucide-react"
 
-import { EmailEditorLazy } from "@/components/email-editor/email-editor-lazy"
+import { EmailEditorLazy, type EmailEditorHandle } from "@/components/email-editor/email-editor-lazy"
 import { MergeTagInput, useMergeTagOptions } from "@/components/email-editor/merge-tag-picker"
 import {
   PlainTextPanel,
@@ -116,10 +116,11 @@ function EditorScreen({ brandId, listId, email }: { brandId: string; listId: str
       try {
         await saveContent.mutateAsync({ id: email.id, content })
         setSaveState("saved")
-        setDirty(false)
       } catch (error) {
         setSaveState("error")
         toast.add({ title: "Couldn't save the email", description: errorMessage(error), type: "error" })
+        // Rethrow so the editor keeps the edits dirty and can retry.
+        throw error
       }
     },
     [email.id, saveContent]
@@ -132,6 +133,12 @@ function EditorScreen({ brandId, listId, email }: { brandId: string; listId: str
     save,
   })
   const tags = useMergeTagOptions(brandId, listId)
+  const editorRef = React.useRef<EmailEditorHandle>(null)
+  const plainFlush = plain.flush
+  const flush = React.useCallback(async () => {
+    await editorRef.current?.save()
+    await plainFlush()
+  }, [plainFlush])
 
   const onDirtyChange = React.useCallback((isDirty: boolean) => {
     setDirty(isDirty)
@@ -211,6 +218,7 @@ function EditorScreen({ brandId, listId, email }: { brandId: string; listId: str
       {/* 3.5rem app header + 3.5rem editor bar. No overflow-hidden/transform ancestors here. */}
       <TabsContent value="design" keepMounted className="h-[calc(100svh-7rem)] min-h-[32rem]">
         <EmailEditorLazy
+          ref={editorRef}
           editorDocument={{ kind: "aresEmail", id: email.id }}
           brandId={brandId}
           listId={listId}
@@ -231,7 +239,7 @@ function EditorScreen({ brandId, listId, email }: { brandId: string; listId: str
       <TabsContent value="plain" className="h-[calc(100svh-7rem)] min-h-[32rem] overflow-y-auto">
         <PlainTextPanel state={plain} brandId={brandId} listId={listId} />
       </TabsContent>
-      <UnsavedChangesGuard dirty={dirty || saveState === "saving"} />
+      <UnsavedChangesGuard dirty={dirty || plain.dirty || saveState === "saving"} flush={flush} />
       <AutoresponderEmailSettingsSheet email={email} open={settingsOpen} onOpenChange={setSettingsOpen} />
     </Tabs>
   )

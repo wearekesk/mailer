@@ -201,10 +201,11 @@ export function ContentStep({
       try {
         await saveContent.mutateAsync({ id: campaign.id, content })
         setSaveState("saved")
-        setDirty(false)
       } catch (error) {
         setSaveState("error")
         toast.add({ title: "Couldn't save the email", description: errorMessage(error), type: "error" })
+        // Rethrow so the editor keeps the edits dirty and can retry.
+        throw error
       }
     },
     [campaign.id, saveContent]
@@ -217,19 +218,26 @@ export function ContentStep({
     save,
   })
 
+  // Save editor edits and hand-written plain text before navigating away.
+  const plainFlush = plain.flush
+  const flush = React.useCallback(async () => {
+    await editorRef.current?.save()
+    await plainFlush()
+  }, [plainFlush])
+
+
   async function importHtml(html: string) {
     const { content } = convertHtmlTemplate(html)
     await plain.replaceDesign({ templateJson: content, html })
     // Remount the editor on the converted document.
     setDoc((d) => ({ templateJson: content, html, version: d.version + 1 }))
     setSaveState("saved")
-    setDirty(false)
     toast.add({ title: "HTML imported", description: "Review blocks that fell back to HTML.", type: "success" })
   }
 
   return (
     <Tabs defaultValue="design" className="flex flex-col gap-0">
-      <UnsavedChangesGuard dirty={dirty} />
+      <UnsavedChangesGuard dirty={dirty || plain.dirty} flush={flush} />
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-4">
         <div className="flex items-center gap-2">
           <TabsList>

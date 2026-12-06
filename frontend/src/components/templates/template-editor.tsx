@@ -2,7 +2,6 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
 import { ArrowLeftIcon, CheckIcon, CircleAlertIcon, ExternalLinkIcon, SendIcon } from "lucide-react"
 
 import { EmailEditorLazy } from "@/components/email-editor/email-editor-lazy"
@@ -13,6 +12,8 @@ import {
   type PlainTextState,
 } from "@/components/email-editor/plain-text-panel"
 import { UnsavedChangesGuard } from "@/components/email-editor/unsaved-changes-guard"
+import type { EmailEditorHandle } from "@/components/email-editor/email-editor-lazy"
+import { useGuardedRouter } from "@/components/shell/navigation-guard"
 import { SetBreadcrumbs } from "@/components/shell/breadcrumbs"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -59,12 +60,11 @@ function SaveBadge({ state }: { state: SaveState }) {
 }
 
 export function TemplateEditor({ brandId, templateId }: { brandId: string; templateId: string }) {
-  const router = useRouter()
+  const router = useGuardedRouter()
   const { data, isPending } = useSdkQuery("TemplatesEditor", { id: templateId }, { staleTime: Infinity })
   const template = data?.template
   const [name, setName] = React.useState<string | null>(null)
   const [saveState, setSaveState] = React.useState<SaveState>("idle")
-  const [dirty, setDirty] = React.useState(false)
 
   const saveContent = useSdkMutation("TemplatesUpdateContent", {
     toastOnError: false,
@@ -83,10 +83,11 @@ export function TemplateEditor({ brandId, templateId }: { brandId: string; templ
       try {
         await saveContent.mutateAsync({ id: templateId, content })
         setSaveState("saved")
-        setDirty(false)
       } catch (error) {
         setSaveState("error")
         toast.add({ title: "Couldn't save the template", description: errorMessage(error), type: "error" })
+        // Rethrow so the editor keeps the edits dirty and can retry.
+        throw error
       }
     },
     [saveContent, templateId]
@@ -124,7 +125,6 @@ export function TemplateEditor({ brandId, templateId }: { brandId: string; templ
           { label: template?.name ?? null },
         ]}
       />
-      <UnsavedChangesGuard dirty={dirty} />
       <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
         <Button variant="ghost" size="icon-sm" render={<Link href={galleryHref} />} nativeButton={false} aria-label="Back to templates">
           <ArrowLeftIcon />
@@ -187,7 +187,6 @@ export function TemplateEditor({ brandId, templateId }: { brandId: string; templ
       {/* Definite height: viewport − site header (56px) − toolbar (49px). */}
       {template ? (
         <TemplateContentTabs template={template} brandId={brandId} save={save} onDirty={(d) => {
-          setDirty(d)
           if (d) setSaveState((s) => (s === "saving" ? s : "idle"))
         }} />
       ) : (
@@ -219,16 +218,28 @@ function TemplateContentTabs({
     plainText: template.plainText,
     save,
   })
+  const editorRef = React.useRef<EmailEditorHandle>(null)
+  const [editorDirty, setEditorDirty] = React.useState(false)
+  const plainFlush = plain.flush
+  const flush = React.useCallback(async () => {
+    await editorRef.current?.save()
+    await plainFlush()
+  }, [plainFlush])
   return (
     <>
+      <UnsavedChangesGuard dirty={editorDirty || plain.dirty} flush={flush} />
       <TabsContent value="design" keepMounted className="h-[calc(100svh-105px)] min-h-[480px]">
           <EmailEditorLazy
+            ref={editorRef}
             editorDocument={{ kind: "template", id: template.id }}
             brandId={brandId}
             templateJson={template.templateJson}
             legacyHtml={template.html}
             onSave={plain.onDesignSave}
-            onDirtyChange={onDirty}
+            onDirtyChange={(d) => {
+              setEditorDirty(d)
+              onDirty(d)
+            }}
             onError={(error) => toast.add({ title: "Editor error", description: error.message, type: "error" })}
             testEmail={{ subject: template.name, fromName: template.fromName, fromEmail: template.fromEmail }}
           />

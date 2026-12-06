@@ -28,6 +28,10 @@ export interface EmailContent {
 export interface EmailEditorHandle {
   /** Current content compiled to HTML (MJML compiled by the backend). */
   getContent: () => Promise<EmailContent>
+  /** Save now through the `templates` provider (flushes a pending autosave); rejects when the save fails. */
+  save: () => Promise<void>
+  /** Whether the editor has edits that aren't saved yet. */
+  isDirty: () => boolean
 }
 
 /** The stored document this editor opens (one per page). */
@@ -191,6 +195,11 @@ export const EmailEditor = React.forwardRef<EmailEditorHandle, EmailEditorProps>
       if (!editor) throw new Error("Editor is not ready")
       return compile(editor)
     },
+    save: async () => {
+      const editor = editorRef.current
+      if (editor?.isDirty()) await editor.save()
+    },
+    isDirty: () => editorRef.current?.isDirty() ?? false,
   }))
 
   // Mount once per document; later saves and refetches must not remount.

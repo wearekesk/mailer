@@ -67,35 +67,67 @@ export function usePlainTextContent({
     state.current = { mode, text }
   })
 
+  // Hand-written text waiting to be saved (debounced), and whether it is dirty.
+  const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingText = React.useRef<string | null>(null)
+  const [textDirty, setTextDirty] = React.useState(false)
+
   /** Hand to the email editor's `onSave`. */
   const onDesignSave = React.useCallback(
     async (content: { templateJson: unknown; html: string }) => {
       latest.current = content
       const auto = state.current.mode === "auto"
-      await save({ ...content, plainText: auto ? null : state.current.text })
+      // The design save carries the current text too, so nothing is left pending.
+      const sentText = state.current.text
+      if (!auto && timer.current) clearTimeout(timer.current)
+      await save({ ...content, plainText: auto ? null : sentText })
+      if (!auto && (pendingText.current === null || pendingText.current === sentText)) {
+        pendingText.current = null
+        setTextDirty(false)
+      }
       if (auto) setPreviewHtml(content.html)
     },
     [save]
   )
 
-  const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
-  React.useEffect(() => () => {
+  const flush = React.useCallback(async () => {
     if (timer.current) clearTimeout(timer.current)
-  }, [])
+    timer.current = null
+    const value = pendingText.current
+    if (value === null) return
+    await save({ ...latest.current, plainText: value })
+    // Only clear when nothing was typed while saving.
+    if (pendingText.current === value) {
+      pendingText.current = null
+      setTextDirty(false)
+    }
+  }, [save])
+
+  // Leaving the page (or the tab) saves what was typed.
+  const flushRef = React.useRef(flush)
+  React.useEffect(() => {
+    flushRef.current = flush
+  })
+  React.useEffect(() => () => void flushRef.current().catch(() => undefined), [])
 
   const editText = React.useCallback(
     (value: string) => {
       setText(value)
+      pendingText.current = value
+      setTextDirty(true)
       if (timer.current) clearTimeout(timer.current)
       timer.current = setTimeout(() => {
-        void save({ ...latest.current, plainText: value })
+        // Errors are surfaced by the page's save handler; the text stays dirty for a retry.
+        void flush().catch(() => undefined)
       }, 800)
     },
-    [save]
+    [flush]
   )
 
   const regenerate = React.useCallback(async () => {
     if (timer.current) clearTimeout(timer.current)
+    pendingText.current = null
+    setTextDirty(false)
     setChoice("auto")
     setPreviewHtml(latest.current.html)
     await save({ ...latest.current, plainText: null })
@@ -104,7 +136,7 @@ export function usePlainTextContent({
   const setAuto = React.useCallback(
     (auto: boolean) => {
       if (auto) {
-        void regenerate()
+        void regenerate().catch(() => undefined)
       } else {
         // Start editing from what is currently generated.
         if (generated) setText(generated)
@@ -133,6 +165,10 @@ export function usePlainTextContent({
     regenerate,
     onDesignSave,
     replaceDesign,
+    /** Hand-written plain text not saved yet. */
+    dirty: textDirty,
+    /** Save pending hand-written text now. */
+    flush,
   }
 }
 
@@ -188,7 +224,7 @@ export function PlainTextPanel({
               tags={tags}
               className="min-h-96 font-mono text-xs"
               actions={
-                <Button variant="ghost" size="xs" type="button" onClick={() => void state.regenerate()}>
+                <Button variant="ghost" size="xs" type="button" onClick={() => void state.regenerate().catch(() => undefined)}>
                   <RefreshCwIcon data-icon="inline-start" />
                   Regenerate from HTML
                 </Button>
