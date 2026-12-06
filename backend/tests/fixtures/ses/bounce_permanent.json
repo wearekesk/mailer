@@ -1,0 +1,30 @@
+{
+  "eventType": "Bounce",
+  "bounce": {
+    "feedbackId": "0100018fbounce-permanent",
+    "bounceType": "Permanent",
+    "bounceSubType": "General",
+    "bouncedRecipients": [
+      {
+        "emailAddress": "bounce@example.com",
+        "action": "failed",
+        "status": "5.1.1",
+        "diagnosticCode": "smtp; 550 5.1.1 user unknown"
+      }
+    ],
+    "timestamp": "2026-12-06T10:00:02.000Z",
+    "reportingMTA": "dsn; a8-70.smtp-out.amazonses.com"
+  },
+  "mail": {
+    "timestamp": "2026-12-06T10:00:00.000Z",
+    "source": "news@acme.example",
+    "messageId": "010001900f0e3e5a-bounce-0001",
+    "destination": ["bounce@example.com"],
+    "tags": {
+      "ses:configuration-set": ["mailer-abc"],
+      "campaign": ["42"],
+      "brand": ["7"],
+      "subscriber": ["1002"]
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "Type": "Notification",
+  "MessageId": "22b80b92-fdea-4c2c-8f9d-bdfb0c7bf324",
+  "TopicArn": "arn:aws:sns:us-east-1:123456789012:ses-bounces",
+  "Message": "{\"notificationType\": \"Bounce\", \"bounce\": {\"bounceType\": \"Permanent\", \"bounceSubType\": \"General\", \"bouncedRecipients\": [{\"emailAddress\": \"bounced@example.com\"}]}, \"mail\": {\"source\": \"news@example.com\"}}",
+  "Timestamp": "2026-12-01T12:00:00.000Z",
+  "SignatureVersion": "2",
+  "SigningCertURL": "https://sns.us-east-1.amazonaws.com/SimpleNotificationService-0000000000000000000000.pem",
+  "Signature": "RuVN4pMO+ZnDS2J3yS8BamrGkROlZE0T0JagIuUKF5Qi+4daF0NVr5sbJitxqnffA5+aqbLeYcJ7qKVY7FZLn5Xw+S0TQg3HzHktseJ0TcXXTIBCYWzHNOFlVGwF30qm5KsoR3Fh+mf4sIs36JBHz+jNrXi/eu/075NKo87tOjVsNpC2Gf4h8VQRYZQbWM0FhQ+5FsJ/f75aE2e+1A2NEOcJyPx7PMtYieVuv7BrpAMFSX6Kp5ayF40nu6s3Iq9TQ5mO93UaHruzNdy9ZDyEHgsY9kFDbyznI2zgMfu/t2NIoqd//wMEfxEdiJxQ59MgMcItyUPcgQNyBIH11EWw/w=="
+}

@@ -1,0 +1,178 @@
+# ── Images ───────────────────────────────────────────────────────────────────
+image:
+  backend:
+    repository: ghcr.io/wearekesk/mailer-backend
+    tag: ""            # defaults to .Chart.AppVersion
+    pullPolicy: IfNotPresent
+  frontend:
+    repository: ghcr.io/wearekesk/mailer-frontend
+    tag: ""
+    pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# One Pod runs both containers. Keep 1 replica unless uploads use a RWX
+# volume (or object storage): MCP sessions and rate limits are per process.
+replicaCount: 1
+# Recreate avoids two Pods mounting a ReadWriteOnce uploads volume at once.
+strategy:
+  type: Recreate
+
+# ── Application config ───────────────────────────────────────────────────────
+config:
+  # Public URL users and email recipients see (must match the Gateway host).
+  appUrl: "https://mail.example.com"
+  # Extra allowed browser origin for cookie-authenticated requests (optional).
+  frontendUrl: ""
+  rustLog: "info,sqlx=warn,sea_orm=warn"
+  # "dev" enables GraphiQL on GET /graphql.
+  appEnv: "production"
+  # IP geolocation of subscribers, opens and clicks. The database is
+  # downloaded daily into /app/data: enable persistence.data so it survives
+  # restarts (otherwise it is re-downloaded on every start).
+  geoip:
+    autoUpdate: true
+    # Optional fixed .mmdb path (City or Country edition); overrides the
+    # managed /app/data/geoip.mmdb.
+    db: ""
+    # MaxMind GeoLite2-City instead of DB-IP Lite (license key goes in
+    # secrets.maxmindLicenseKey).
+    maxmindAccountId: ""
+  # What to store of client IPs: full | truncate (IPv4 /24, IPv6 /48) | none.
+  ipStorage: "truncate"
+  # Peers whose X-Forwarded-For is trusted (comma-separated CIDRs). Only
+  # proxies that APPEND the client address may be listed. The chart's
+  # Service is ClusterIP and only reached through the Gateway (which appends
+  # the client IP; backend paths go straight from it to the backend) and
+  # through Next.js over 127.0.0.1 in the same Pod, so loopback + private
+  # ranges (RFC 1918, CGNAT, ULA) are trusted by default.
+  # If the Service is ever exposed directly (NodePort, LoadBalancer, a public
+  # port-forward), narrow this to the Gateway data plane's pod CIDR, e.g.
+  # "127.0.0.0/8,::1/128,10.42.0.0/16"; otherwise clients can spoof their IP.
+  # (The backend binary itself defaults to loopback only.)
+  trustedProxies: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7"
+  # Extra SNS topic ARNs accepted by /webhooks/sns/* (comma-separated), for
+  # bounce/complaint topics set up by hand. Topics created by a brand's
+  # "Set up SES events" are allowed automatically.
+  snsTopicArns: ""
+
+# Secrets: either let the chart create them or reference an existing Secret
+# with keys DATABASE_URL, SECRET_KEY, MAILER_ADMIN_EMAIL, MAILER_ADMIN_PASSWORD
+# and (optionally) WEBHOOK_SECRET.
+secrets:
+  existingSecret: ""
+  databaseUrl: ""            # postgres://user:pass@host:5432/mailer
+  secretKey: ""              # >= 32 chars; changing it invalidates all ids/links
+  adminEmail: "admin@mailer.local"
+  adminPassword: ""
+  # Enables the SendGrid/Mailjet/Elastic Email webhooks (they answer 404
+  # without it). Pass it as ?token=…, X-Webhook-Token or HTTP Basic password.
+  webhookSecret: ""
+  maxmindLicenseKey: ""
+
+# ── Containers ───────────────────────────────────────────────────────────────
+backend:
+  port: 8080
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 512Mi }
+  extraEnv: []
+frontend:
+  port: 3000
+  resources:
+    requests: { cpu: 100m, memory: 192Mi }
+    limits: { memory: 768Mi }
+  extraEnv: []
+
+# ── Storage ──────────────────────────────────────────────────────────────────
+persistence:
+  uploads:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+    size: 5Gi
+  # GeoIP database (auto-updated). Enable so updates persist.
+  data:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+    size: 1Gi
+
+# ── Networking (Gateway API — no Ingress) ────────────────────────────────────
+service:
+  type: ClusterIP
+  annotations: {}
+
+gateway:
+  # Create a Gateway owned by this release. Usually false: attach to a
+  # shared Gateway via httpRoute.parentRefs instead.
+  create: false
+  className: ""              # e.g. "istio", "cilium", "eg", "nginx"
+  annotations: {}
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: mail.example.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: mailer-tls
+    - name: http
+      protocol: HTTP
+      port: 80
+      hostname: mail.example.com
+
+httpRoute:
+  enabled: true
+  annotations: {}
+  hostnames:
+    - mail.example.com
+  # Defaults to the chart-managed Gateway when gateway.create is true.
+  parentRefs: []
+  #  - name: shared-gateway
+  #    namespace: gateway-system
+  #    sectionName: https
+  # Paths served by the Rust backend directly; everything else goes to Next.js.
+  backendPathPrefixes:
+    - /graphql
+    - /v1/mcp
+    - /t
+    - /o
+    - /w
+    - /webhooks
+    - /uploads
+    - /files
+    - /healthz
+  # Request timeout for backend routes (MCP/SSE and the progress WebSocket
+  # need long-lived connections; set "0s" to disable if your Gateway supports it).
+  backendTimeout: ""
+
+# ── Pod ──────────────────────────────────────────────────────────────────────
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+podAnnotations: {}
+podLabels: {}
+# Both images run as UID/GID 10001.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile: { type: RuntimeDefault }
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: false
+  capabilities: { drop: [ALL] }
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []

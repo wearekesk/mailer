@@ -1,0 +1,16 @@
+{
+  "notificationType": "Bounce",
+  "bounce": {
+    "bounceType": "Permanent",
+    "bounceSubType": "Suppressed",
+    "bouncedRecipients": [{ "emailAddress": "suppressed@example.com" }],
+    "timestamp": "2026-12-06T10:00:02.000Z",
+    "feedbackId": "0100018flegacy"
+  },
+  "mail": {
+    "timestamp": "2026-12-06T10:00:00.000Z",
+    "source": "news@acme.example",
+    "messageId": "010001900f0e3e5a-legacy-0007",
+    "destination": ["suppressed@example.com"]
+  }
+}

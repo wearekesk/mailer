@@ -1,0 +1,41 @@
+fragment ImportJobFields on ImportJob {
+  id
+  mode
+  status
+  filename
+  totalRows
+  processedRows
+  affected
+  skipped
+  error
+  skippedRowsUrl
+  startedAt
+  finishedAt
+}
+
+query ImportsLatest($listId: ListId!) {
+  list(id: $listId) {
+    id
+    latestImport {
+      ...ImportJobFields
+    }
+  }
+}
+
+query ImportsJob($id: ImportJobId!) {
+  importJob(id: $id) {
+    ...ImportJobFields
+  }
+}
+
+mutation ImportsStart($input: StartImportInput!) {
+  startSubscriberImport(input: $input) {
+    ...ImportJobFields
+  }
+}
+
+mutation ImportsCancel($id: ImportJobId!) {
+  cancelImport(id: $id) {
+    ...ImportJobFields
+  }
+}

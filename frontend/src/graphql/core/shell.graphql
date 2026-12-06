@@ -1,0 +1,39 @@
+query Me {
+  me {
+    id
+    name
+    email
+    company
+    timezone
+    kind
+    brandScope
+    twoFactorEnabled
+    scopes
+  }
+}
+
+query ShellBrands {
+  brands(first: 100) {
+    nodes {
+      id
+      name
+      fromEmail
+      logoUrl
+    }
+  }
+}
+
+query Search($query: String!, $first: Int) {
+  search(query: $query, first: $first) {
+    kind
+    id
+    title
+    subtitle
+    brandId
+    listId
+  }
+}
+
+mutation Logout {
+  logout
+}

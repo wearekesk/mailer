@@ -1,0 +1,113 @@
+fragment BrandSettingsFields on Brand {
+  id
+  name
+  fromName
+  fromEmail
+  replyTo
+  logoUrl
+  queryString
+  trackOpens
+  trackClicks
+  defaultDoubleOptIn
+  hideListsFromPreferences
+  allowedAttachments
+  testEmailPrefix
+  gdprOnly
+  gdprOnlyAutoresponders
+  gdprOptions
+  captchaProvider
+  captchaProviderSetting
+  captchaSiteKey
+  captchaSecretSet
+  customDomain
+  customDomainProtocol
+  customDomainEnabled
+  sesIdentityStatus
+  smtp {
+    host
+    port
+    security
+    username
+    passwordSet
+  }
+  quota {
+    allocated
+    used
+    resetDay
+    nextResetAt
+  }
+  sendMethod
+  sesSetupStatus {
+    state
+    configurationSet
+    topicArn
+    webhookUrl
+    eventTypes
+    subscriptionConfirmed
+    error
+  }
+}
+
+query BrandSettings($id: BrandId!) {
+  brand(id: $id) {
+    ...BrandSettingsFields
+  }
+}
+
+mutation BrandSettingsUpdate($id: BrandId!, $input: BrandInput!) {
+  updateBrand(id: $id, input: $input) {
+    ...BrandSettingsFields
+  }
+}
+
+mutation BrandSettingsUploadLogo($id: BrandId!, $file: Upload!) {
+  uploadBrandLogo(id: $id, file: $file) {
+    id
+    logoUrl
+  }
+}
+
+mutation BrandSettingsDeleteLogo($id: BrandId!) {
+  deleteBrandLogo(id: $id) {
+    id
+    logoUrl
+  }
+}
+
+mutation BrandSettingsVerifySes($brandId: BrandId!) {
+  verifySesIdentity(brandId: $brandId)
+}
+
+query BrandTeam($id: BrandId!, $first: Int, $after: String, $last: Int, $before: String) {
+  brand(id: $id) {
+    id
+    team(first: $first, after: $after, last: $last, before: $before) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        hasPreviousPage
+        startCursor
+        endCursor
+      }
+      nodes {
+        id
+        name
+        email
+        twoFactorEnabled
+        scopes
+      }
+    }
+  }
+}
+
+mutation BrandSetupSesEvents($brandId: BrandId!) {
+  setupSesEvents(brandId: $brandId) {
+    state
+    configurationSet
+    topicArn
+    webhookUrl
+    eventTypes
+    subscriptionConfirmed
+    error
+  }
+}

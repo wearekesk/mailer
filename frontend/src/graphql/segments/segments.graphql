@@ -1,0 +1,60 @@
+fragment SegmentFields on Segment {
+  id
+  name
+  subscriberCount
+  updatedAt
+  conditions(first: 200) {
+    nodes {
+      id
+      groupIndex
+      field
+      comparison
+      value
+    }
+  }
+}
+
+query SegmentsForList($listId: ListId!, $first: Int, $after: String) {
+  list(id: $listId) {
+    id
+    segments(first: $first, after: $after) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        ...SegmentFields
+      }
+    }
+  }
+}
+
+query SegmentsDetail($id: SegmentId!) {
+  segment(id: $id) {
+    ...SegmentFields
+    availableFields {
+      key
+      label
+      kind
+      custom
+    }
+  }
+}
+
+mutation SegmentsCreate($input: CreateSegmentInput!) {
+  createSegment(input: $input) {
+    id
+    name
+  }
+}
+
+mutation SegmentsUpdate($id: SegmentId!, $input: UpdateSegmentInput!) {
+  updateSegment(id: $id, input: $input) {
+    ...SegmentFields
+  }
+}
+
+mutation SegmentsDelete($id: SegmentId!) {
+  deleteSegment(id: $id)
+}

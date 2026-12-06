@@ -1,0 +1,168 @@
+fragment CampaignAttachmentFields on Attachment {
+  filename
+  size
+  url
+}
+
+fragment CampaignEditFields on Campaign {
+  id
+  title
+  label
+  subject
+  fromName
+  fromEmail
+  replyTo
+  status
+  html
+  plainText
+  templateJson
+  queryString
+  trackOpens
+  trackClicks
+  scheduledAt
+  timezone
+  ignoreLinkChecks
+  previewUrl
+  attachments {
+    ...CampaignAttachmentFields
+  }
+  audience {
+    lists(first: 100) {
+      nodes {
+        id
+      }
+    }
+    excludedLists(first: 100) {
+      nodes {
+        id
+      }
+    }
+    segments(first: 100) {
+      nodes {
+        id
+      }
+    }
+    excludedSegments(first: 100) {
+      nodes {
+        id
+      }
+    }
+  }
+}
+
+query CampaignEdit($id: CampaignId!) {
+  campaign(id: $id) {
+    ...CampaignEditFields
+    brand {
+      id
+      name
+    }
+  }
+}
+
+query CampaignAudienceOptions($brandId: BrandId!) {
+  brand(id: $brandId) {
+    id
+    lists(first: 200, includeHidden: true) {
+      nodes {
+        id
+        name
+        counts {
+          active
+        }
+      }
+    }
+    segments(first: 200) {
+      nodes {
+        id
+        name
+        subscriberCount
+        list {
+          id
+          name
+        }
+      }
+    }
+  }
+}
+
+query CampaignAudienceSize($brandId: BrandId!, $audience: AudienceInput!) {
+  audienceSize(brandId: $brandId, audience: $audience)
+}
+
+query CampaignLinkCheck($id: CampaignId!) {
+  checkCampaignLinks(id: $id) {
+    url
+    state
+    httpStatus
+  }
+}
+
+mutation CampaignUpdate($id: CampaignId!, $input: UpdateCampaignInput!) {
+  updateCampaign(id: $id, input: $input) {
+    ...CampaignEditFields
+  }
+}
+
+mutation CampaignUpdateContent($id: CampaignId!, $content: EmailContentInput!) {
+  updateCampaignContent(id: $id, content: $content) {
+    id
+  }
+}
+
+mutation CampaignUpdateAudience($id: CampaignId!, $audience: AudienceInput!) {
+  updateCampaignAudience(id: $id, audience: $audience) {
+    ...CampaignEditFields
+  }
+}
+
+mutation CampaignSchedule($id: CampaignId!, $input: ScheduleCampaignInput!) {
+  scheduleCampaign(id: $id, input: $input) {
+    id
+    status
+    scheduledAt
+    timezone
+  }
+}
+
+mutation CampaignUnschedule($id: CampaignId!) {
+  unscheduleCampaign(id: $id) {
+    id
+    status
+    scheduledAt
+  }
+}
+
+mutation CampaignSendNow($id: CampaignId!, $audience: AudienceInput!) {
+  sendCampaignNow(id: $id, audience: $audience) {
+    id
+    status
+  }
+}
+
+mutation CampaignDismissLinkChecks($id: CampaignId!) {
+  dismissLinkChecks(id: $id) {
+    id
+    ignoreLinkChecks
+  }
+}
+
+mutation CampaignUploadAttachment($id: CampaignId!, $file: Upload!) {
+  uploadCampaignAttachment(id: $id, file: $file) {
+    ...CampaignAttachmentFields
+  }
+}
+
+mutation CampaignDeleteAttachment($id: CampaignId!, $filename: String!) {
+  deleteCampaignAttachment(id: $id, filename: $filename) {
+    ...CampaignAttachmentFields
+  }
+}
+
+mutation CampaignFetchHtml($brandId: BrandId!, $url: String!) {
+  fetchHtmlFromUrl(brandId: $brandId, url: $url)
+}
+
+mutation CampaignReadHtmlUpload($file: Upload!) {
+  readHtmlUpload(file: $file)
+}

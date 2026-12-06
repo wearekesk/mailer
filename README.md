@@ -1,140 +1,213 @@
 # Mailer
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/Rust-2024%20edition-orange.svg)](https://www.rust-lang.org/)
-[![Poem](https://img.shields.io/badge/Poem-3.1-blueviolet.svg)](https://github.com/poem-web/poem)
-[![SeaORM](https://img.shields.io/badge/SeaORM-1.1-green.svg)](https://www.sea-ql.org/SeaORM/)
-[![MCP](https://img.shields.io/badge/MCP-Protocol%202024--11--05-brightgreen.svg)](https://modelcontextprotocol.io)
 
-Modern, high-performance, single-binary email marketing and automation platform written in Rust and powered by PostgreSQL.
+Self-hosted email marketing: brands, lists, subscribers, segments, campaigns,
+autoresponders, automation rules and deliverability, with a drag-and-drop
+email editor, Liquid personalization, deep campaign analytics, a GraphQL API
+and a Model Context Protocol (MCP) server for AI agents.
+
+```
+┌──────────────────────────┐   /graphql, /v1/mcp, /t /o /w, /webhooks,    ┌──────────────────────────┐
+│ frontend/  Next.js 16    │   /uploads, /files, /forms  ───────────────▶ │ backend/  Rust           │
+│ shadcn/ui · Templatical  │                                              │ Poem · async-graphql 8   │
+│ generated GraphQL SDK    │ ◀─────────── GraphQL (typed SDK) ─────────── │ SeaORM 2 · rmcp (MCP)    │
+└──────────────────────────┘                                              └────────────┬─────────────┘
+                                                                                       │
+                                                                              PostgreSQL 14+
+```
 
 ---
 
-## Key Features
+## Features
 
-- **Blazing Fast Single Binary**
-  - Ultra-low memory footprint and instant startup.
-  - No PHP, Node, Python, or external runtime required in production.
-  - Structured **JSON logging** powered by `tracing` and `tracing-subscriber`.
-
-- **Modern Architecture & Web Stack**
-  - **Web Framework**: [Poem 3.1](https://github.com/poem-web/poem) with cookie sessions, secure CSRF, multipart upload, and internationalization (`i18n`).
-  - **Templating & SSR**: [Leptos 0.8](https://leptos.dev) Server-Side Rendering (SSR) styled with Tailwind CSS & Flowbite blocks.
-  - **Database & Migrations**: [SeaORM 1.1](https://www.sea-ql.org/SeaORM/) backed by PostgreSQL with automatic schema migration and seed verification on startup.
-  - **Asset Pipeline**: Modern ES modules bundled via Vite and Tailwind CSS.
-  - **Interactive Template & Content Editor**: Integrated inline rich editor powered by `@templatical/editor` SDK.
-
-- **Responsive MJML Engine**
-  - Built-in native [MJML](https://mjml.io) rendering via `mrml`.
-  - Write responsive transactional and marketing emails in MJML; the engine compiles them down to battle-tested, client-compatible HTML on the fly while preserving tracking pixels and unsubscribe tags.
-
-- **Sending & Delivery Providers**
-  - **Amazon SES SDK v2**: High-throughput sending via AWS SES.
-  - **Standard SMTP**: Plain and TLS/STARTTLS SMTP relay (Lettre).
-  - **Local Testing**: Built-in compatibility with [Mailpit](https://github.com/axllent/mailpit) for development and offline testing.
-
-- **Bounce & Complaint Handling**
-  - Webhook endpoints ready for automated suppression:
-    - AWS SNS HTTP notification handler for bounce & complaint events.
-    - SendGrid Event Webhook handler for instant bounce suppression.
-  - Global suppression lists and blocked domain rules.
-
-- **Comprehensive Tracking & Reports**
-  - Transparent 1x1 open tracking pixel.
-  - Click-through redirect tracking with campaign and subscriber attribution.
-  - Real-time campaign reports with opens, clicks, unsubscribes, bounces, and complaint metrics.
-
-- **Model Context Protocol (MCP) Server**
-  - Built-in AI automation endpoint at `/v1/mcp` using `rmcp` Streamable HTTP SSE transport (`2024-11-05` specification).
-  - Authenticated via `X-Api-Key` headers.
-  - Exposes typed tools across modular categories:
-    - `brands`: Inspect, list, and switch brand context.
-    - `lists`: Discover recipient lists, manage list configurations, and custom fields.
-    - `subscribers`: Search, query status, add, unsubscribe, or delete subscribers.
-    - `campaigns`: Draft, preview, send, and review campaign metrics.
-    - `templates`: Create, update, and manage email design templates.
-
-- **Type-Safe REST API**
-  - Authenticated JSON REST endpoints under `/api`.
-  - AES-CBC encrypted `OpaqueId` tokens preventing sequential ID enumeration attacks.
+- **Email editor:** [Templatical](https://templatical.com) with Liquid merge
+  tags, logic tags, per-segment and per-field display conditions, real-subscriber
+  previews, test sends, a media library and version history. MJML compiles on
+  the server (`mrml`), and plain-text parts are generated with `html2text` or
+  written by hand.
+- **Personalization:** [Liquid](https://shopify.github.io/liquid/), e.g.
+  `{{ subscriber.name | default: "there" }}`, `{{ links.unsubscribe }}`,
+  `{% if subscriber.segments contains "…" %}`. The legacy `[Name]`-style tags
+  still render. Templates are validated on save.
+- **Sending:** per brand, through SMTP or the **Amazon SES API** (SESv2), with
+  message tags. One click sets up the SES configuration set, SNS topic and
+  subscription. Delivery, bounce, complaint and reject events are attributed
+  per campaign.
+- **Analytics:** human-only opens and clicks (bots, link scanners and Apple
+  Mail Privacy Protection are filtered out), delivery, bounce and complaint
+  rates, a campaign health score, top links with clickers, devices and
+  clients, and countries, regions and cities. Opener and clicker lists are
+  paginated.
+- **Audience:** lists with custom fields, CSV import with progress, segments,
+  housekeeping, double opt-in, a preference center, GDPR data deletion, and
+  embeddable signup forms with a honeypot, **Cloudflare Turnstile** or
+  **Google reCAPTCHA**.
+- **Automation:** autoresponders (on signup or on a date field) and rules
+  (notify by email or webhook on events).
+- **Access control:**
+  - **Owners** have full access.
+  - **Team members** get access to one or more brands and granular
+    read/write scopes per area (including a separate `campaigns:send`).
+  - **API keys** are named, stored hashed, can be limited to brands and
+    scopes, can expire, and are revocable.
+  - Server-side sessions, TOTP 2FA and CSRF protection.
+- **APIs:** the GraphQL API (`/graphql`, Relay connections, typed opaque
+  ids) and an MCP server (`/v1/mcp`) with about 75 annotated tools.
 
 ---
 
-## Quick Start
+## Repository layout
 
-### Prerequisites
-- **Rust**: 1.85+ (2024 edition)
-- **Node.js**: v20+ & npm (for bundling assets)
-- **PostgreSQL**: 14+ (or Docker)
-
-### 1. Clone & Setup Configuration
-```bash
-git clone https://github.com/wearekesk/mailer.git
-cd mailer
-
-cp .env.example .env
-```
-
-Review `.env` to configure your database URL and secrets:
-```dotenv
-BIND_ADDR=0.0.0.0:3000
-APP_URL=http://localhost:3000
-DATABASE_URL=postgres://mailer:mailerpass@localhost:5432/mailer
-SECRET_KEY=change-me-in-production-mailer-secret-key-32chars!
-MAILER_ADMIN_EMAIL=admin@mailer.local
-MAILER_ADMIN_PASSWORD=ChangeMe!2026
-```
-
-### 2. Build Assets & Run
-```bash
-# Install dependencies & build frontend bundle
-npm install
-npm run build
-
-# Start the Mailer server (runs migrations automatically)
-cargo run --bin mailer
-```
-Open [http://localhost:3000](http://localhost:3000) and sign in with the configured admin credentials.
+| Path | What |
+|------|------|
+| `backend/` | Rust crate: GraphQL API, MCP, tracking, webhooks, scheduler, migrations |
+| `frontend/` | Next.js app (bun): shadcn/ui components, generated GraphQL SDK (`src/gql/sdk.ts`) |
+| `helm/mailer/` | Helm chart: one Pod running both containers, exposed with the Gateway API |
+| `docker-compose.yml` | Local stack: Postgres, Mailpit, backend, frontend |
 
 ---
 
-## Docker Compose Quick Start
-
-To launch Mailer along with PostgreSQL and Mailpit in one command:
+## Quick start (Docker Compose)
 
 ```bash
-docker compose up -d
+docker compose up -d --build
 ```
 
-- **Mailer Web UI**: [http://localhost:3000](http://localhost:3000)
-- **Mailpit Web UI**: [http://localhost:8025](http://localhost:8025)
-- **PostgreSQL**: `localhost:5432`
+- App: <http://localhost:3000>. Sign in with `admin@mailer.local` /
+  `ChangeMe!2026` (`MAILER_ADMIN_EMAIL` / `MAILER_ADMIN_PASSWORD`).
+- Mailpit (catches all mail): <http://localhost:8025>
+- The demo brands send through Mailpit (`SEED_SMTP_HOST=mailpit`).
+
+The frontend proxies the backend paths, so only port 3000 is published.
 
 ---
 
-## Model Context Protocol (MCP) Integration
+## Development
 
-Mailer implements the Model Context Protocol to allow AI coding assistants and automation workflows (e.g. Claude Desktop, Cursor, Gemini CLI) to manage email operations programmatically.
-
-To connect your MCP client:
-- **URL**: `http://localhost:3000/v1/mcp`
-- **Transport**: `streamable-http` (SSE)
-- **Headers**: `X-Api-Key: <your-api-key>`
-
----
-
-## Testing
+Prerequisites: Rust 1.89+, [bun](https://bun.sh), PostgreSQL 14+ (or Docker).
 
 ```bash
-# Run unit and integration tests
-cargo test
-
-# Run MCP test suite (with server running)
-python3 tests/test_all_mcp_tools.py
+cp .env.example backend/.env           # adjust DATABASE_URL etc.
+make backend                           # cargo run (migrations run on start) → :8080
+make frontend                          # bun dev → :3000 (BACKEND_URL=http://localhost:8080)
+make codegen                           # regenerate frontend/src/gql/sdk.ts from live introspection
+make check                             # fmt + clippy + tests, lint + typecheck
 ```
+
+- **GraphQL schema:** the frontend SDK is generated from the **running
+  backend's introspection**. Operations live in `frontend/src/graphql/**/*.graphql`;
+  CI fails if the committed SDK drifts from the live schema.
+- **GraphiQL:** available at `GET /graphql` when `APP_ENV=dev`.
+- **Database tests:** set `MAILER_TEST_DATABASE_URL` /
+  `MAILER_TEST_EMPTY_DATABASE_URL` to also run the tests that need Postgres.
+- **Conventions:**
+  - no raw SQL; use SeaORM / sea-query builders (CI greps for it)
+  - every collection is a Relay connection
+  - every operation runs through the authorized service layer with the
+    caller's `Actor`
+
+---
+
+## Configuration
+
+See [`.env.example`](.env.example) for every variable. The essentials:
+
+| Variable | Purpose |
+|----------|---------|
+| `DATABASE_URL` | PostgreSQL connection string |
+| `SECRET_KEY` | ≥ 32 chars. Encrypts opaque ids and signs tokens. Changing it invalidates existing links. Unless `APP_ENV=dev`, the backend refuses to start when it is missing, too short or an example value. |
+| `APP_URL` | Public origin, used for links in emails and the CSRF/Origin check |
+| `FRONTEND_URL` | Extra allowed browser origin (optional) |
+| `UPLOADS_DIR` | Logos, media and attachments (`/app/uploads` in Docker) |
+| `WEBHOOK_SECRET` | Shared secret for the SendGrid, Mailjet and Elastic Email webhooks (`?token=…`, `X-Webhook-Token` header or HTTP Basic password). Without it those endpoints are disabled (404). |
+| `MAILER_ADMIN_EMAIL` / `MAILER_ADMIN_PASSWORD` | The account owner created on first start. Unless `APP_ENV=dev`, a missing or example password is replaced with a random one, logged once at startup. |
+| `APP_ENV=dev` | Local development: enables GraphiQL and allows the example `SECRET_KEY` and admin password |
+| `BACKEND_URL` (frontend) | Where the Next.js proxy forwards backend paths. Read at runtime. |
+
+**Spam protection:** each brand chooses **None**, **Google reCAPTCHA v2** or
+**Cloudflare Turnstile** under *Settings → Spam protection*. Tokens are
+verified server-side for the hosted form and for embedded HTML forms.
+
+**SES:** store the SES credentials under *Account*, choose *Amazon SES API* as
+the brand's sending method, then *Set up SES events*. SNS posts to
+`{APP_URL}/webhooks/sns/events`, and every message's signature is verified.
+The SNS webhooks only accept (and only confirm subscriptions for) topics they
+know: the topic created by a brand's SES event setup, or one listed in
+`SNS_TOPIC_ARNS` (comma-separated ARNs, for bounce/complaint topics you set up
+by hand on `/webhooks/sns/bounce` and `/webhooks/sns/complaint`). Messages from
+any other topic get a 403 and are logged.
+
+---
+
+## IP Geolocation & Privacy
+
+Opens, clicks and sign-ups are geolocated (country, region, city) from the
+client IP with a MaxMind-format database. Mailer downloads it and refreshes it
+daily into `GEOIP_DIR` (default `./data`, `/app/data` in Docker):
+
+- **Default:** [DB-IP IP to City Lite](https://db-ip.com/db/download/ip-to-city-lite),
+  no account needed. It is licensed under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), which requires
+  attribution, so reports show "IP geolocation by DB-IP (https://db-ip.com)".
+- **MaxMind GeoLite2-City:** set `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY`.
+- `GEOIP_AUTO_UPDATE=false` disables downloads, and `GEOIP_DB` points at a fixed
+  `.mmdb` (City or Country edition).
+
+Bot and Apple Mail Privacy Protection traffic is never geolocated.
+`IP_STORAGE` controls how much of each client IP is stored (subscribers,
+sessions): `truncate` (default; IPv4 /24, IPv6 /48), `full` or `none`.
+`X-Forwarded-For` is trusted only from `TRUSTED_PROXIES` (backend default:
+loopback only). List only proxies that **append** the real client address,
+never the Next.js frontend: it forwards a client-supplied `X-Forwarded-For`
+unchanged. In docker-compose, Next.js is the edge, so by default the backend
+sees the frontend container's address for every request (per-IP limits and
+geolocation become install-wide). In production, put a proxy that appends the
+client address in front of port 3000 and set `TRUSTED_PROXIES` to the compose
+network. The Helm chart trusts loopback and private ranges by default (its
+ClusterIP Service is only reached through the Gateway, which appends the client
+IP); narrow `config.trustedProxies` to the Gateway's pod CIDR if you ever expose
+the Service directly. Login attempts are
+also limited per account (email) and 2FA attempts per user, regardless of IP.
+
+---
+
+## GraphQL API
+
+`POST /graphql`, authenticated by either:
+
+- **Browser session:** the `mailer_session` cookie, plus the `x-mailer-csrf: 1`
+  header and a matching `Origin`.
+- **API key:** `X-Api-Key: mlr_…` or `Authorization: Bearer mlr_…`. Create keys
+  under *Account → API keys*. The key is shown once, and you can restrict it
+  to brands and scopes.
+
+Errors carry `extensions.code`: `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`,
+`VALIDATION` (plus `extensions.field`), `CONFLICT`, `RATE_LIMITED` or
+`INTERNAL`. Live campaign progress is a subscription over `/graphql/ws`.
+
+## MCP (AI agents)
+
+- **URL:** `{APP_URL}/v1/mcp` (streamable HTTP)
+- **Auth:** `X-Api-Key: mlr_…`. Tools respect the key's brands and scopes.
+- **Tools:** each declares a title and read-only, destructive, idempotent and
+  open-world hints. Run `MAILER_API_KEY=… python3 backend/tests/test_all_mcp_tools.py`
+  to exercise them all.
+
+---
+
+## Deployment
+
+- **Images:** CI publishes `ghcr.io/<owner>/mailer-backend` and
+  `ghcr.io/<owner>/mailer-frontend` (linux/amd64 and linux/arm64) on pushes to
+  `main` and `v*` tags.
+- **Kubernetes:** [`helm/mailer`](helm/mailer/README.md) runs one Deployment
+  whose Pod holds both containers, exposed through an `HTTPRoute` (Gateway
+  API) that sends backend paths straight to the Rust container. Postgres is
+  external.
 
 ---
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+[MIT](LICENSE)

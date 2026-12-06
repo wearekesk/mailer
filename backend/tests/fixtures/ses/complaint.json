@@ -1,0 +1,23 @@
+{
+  "eventType": "Complaint",
+  "complaint": {
+    "feedbackId": "0100018fcomplaint",
+    "complaintSubType": null,
+    "complainedRecipients": [{ "emailAddress": "complainer@example.com" }],
+    "timestamp": "2026-12-06T11:00:00.000Z",
+    "userAgent": "Mozilla/5.0",
+    "complaintFeedbackType": "abuse",
+    "arrivalDate": "2026-12-06T10:59:00.000Z"
+  },
+  "mail": {
+    "timestamp": "2026-12-06T10:00:00.000Z",
+    "source": "news@acme.example",
+    "messageId": "010001900f0e3e5a-complaint-0003",
+    "destination": ["complainer@example.com"],
+    "tags": {
+      "campaign": ["42"],
+      "brand": ["7"],
+      "subscriber": ["1004"]
+    }
+  }
+}

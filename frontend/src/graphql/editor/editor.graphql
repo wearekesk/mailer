@@ -1,0 +1,48 @@
+query CompileMjml($mjml: String!) {
+  compileMjml(mjml: $mjml)
+}
+
+mutation SendTestEmail($input: SendTestEmailInput!) {
+  sendTestEmail(input: $input)
+}
+
+query BrandMedia($brandId: BrandId!, $first: Int, $after: String, $search: String) {
+  brand(id: $brandId) {
+    id
+    media(first: $first, after: $after, search: $search) {
+      nodes {
+        ...MediaAssetFields
+      }
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+    }
+  }
+}
+
+mutation UploadMediaAsset($brandId: BrandId!, $file: Upload!, $alt: String) {
+  uploadMediaAsset(brandId: $brandId, file: $file, alt: $alt) {
+    ...MediaAssetFields
+  }
+}
+
+mutation DeleteMediaAssets($ids: [MediaAssetId!]!) {
+  deleteMediaAssets(ids: $ids)
+}
+
+fragment MediaAssetFields on MediaAsset {
+  id
+  url
+  thumbnailUrl
+  filename
+  mimeType
+  size
+  width
+  height
+  alt
+}
+
+query PlainTextFromHtml($html: String!) {
+  plainTextFromHtml(html: $html)
+}

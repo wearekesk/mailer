@@ -77,6 +77,13 @@
     "SectionBlock": {
       "type": "object",
       "properties": {
+        "l10n": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/BlockLocaleLayer"
+          },
+          "description": "Per-language layers, keyed by BCP 47 tag; see `resolveLocale`."
+        },
         "id": {
           "type": "string"
         },
@@ -91,30 +98,7 @@
           "$ref": "#/definitions/BlockVisibility"
         },
         "displayCondition": {
-          "type": "object",
-          "properties": {
-            "label": {
-              "type": "string"
-            },
-            "before": {
-              "type": "string"
-            },
-            "after": {
-              "type": "string"
-            },
-            "group": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "label",
-            "before",
-            "after"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/DisplayCondition"
         },
         "columns": {
           "$ref": "#/definitions/ColumnLayout"
@@ -140,6 +124,21 @@
           "$ref": "#/definitions/BorderValue",
           "description": "Border around the section box, per side. Omitted = no border; a side with width 0 is not drawn."
         },
+        "backgroundImage": {
+          "$ref": "#/definitions/BackgroundImage",
+          "description": "Image behind the section's columns, rendered as `background-url` (plus size, position and repeat) on the `mj-section`. `styles.backgroundColor` is its fallback."
+        },
+        "hero": {
+          "$ref": "#/definitions/SectionHero",
+          "description": "Draws a one-column section with a background image as an `mj-hero`: the image fills the box and the content sits on top. Ignored (the section renders as a regular one, and the `structure` linter says why) with more than one column, without an image, or with `height: \"image\"` and no image size."
+        },
+        "columnWidths": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "Each column's share of the section as a percentage, one number per column of `columns`. Values are scaled so they total 100, so `[1, 1, 2]` means 25 / 25 / 50. It overrides the preset's split, and `columns` still sets the column count. It is ignored (the preset's split renders, and the `structure` linter reports `structure.column-widths-ignored`) when its length differs from the layout's column count, or when a value is not a finite number above 0. Absent keeps the preset's split."
+        },
         "wrapper": {
           "$ref": "#/definitions/SectionWrapper",
           "description": "Optional outer frame (rendered as an `mj-wrapper` around the section)."
@@ -153,6 +152,48 @@
         "type"
       ],
       "additionalProperties": false
+    },
+    "BlockLocaleLayer": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/LocalizedText"
+          },
+          "description": "Translated text, by field path."
+        },
+        "set": {
+          "type": "object",
+          "additionalProperties": {},
+          "description": "Any other property overridden for this language, by field path."
+        },
+        "hidden": {
+          "type": "boolean",
+          "const": true,
+          "description": "The block is left out of this language."
+        }
+      },
+      "additionalProperties": false,
+      "description": "One language's layer on a block. Members are omitted when empty."
+    },
+    "LocalizedText": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string"
+        },
+        "sourceHash": {
+          "type": "string",
+          "description": "`sourceHash(defaultValue)` when the value was written or kept."
+        }
+      },
+      "required": [
+        "value",
+        "sourceHash"
+      ],
+      "additionalProperties": false,
+      "description": "A translated text value and the hash of the default value it was written against."
     },
     "BlockStyles": {
       "type": "object",
@@ -209,14 +250,48 @@
       ],
       "additionalProperties": false
     },
+    "DisplayCondition": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "before": {
+          "type": "string"
+        },
+        "after": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "data": {
+          "description": "Opaque host state. The editor stores it and hands it back as `current` when the host builder reopens, and never reads it. It must survive `JSON.stringify` — content is cloned with `safeClone`, so values that JSON drops (functions, `undefined` keys, a `Date` becoming an ISO string) do not round-trip."
+        }
+      },
+      "required": [
+        "label",
+        "before",
+        "after"
+      ],
+      "additionalProperties": false,
+      "description": "A display condition wraps a block in host-owned before/after markup so the block renders only when the condition holds."
+    },
     "ColumnLayout": {
       "type": "string",
       "enum": [
         "1",
         "2",
         "3",
+        "4",
         "2-1",
-        "1-2"
+        "1-2",
+        "3-1",
+        "1-3",
+        "1-2-1"
       ]
     },
     "BorderRadiusValue": {
@@ -310,6 +385,113 @@
         "dotted"
       ]
     },
+    "BackgroundImage": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "size": {
+          "$ref": "#/definitions/BackgroundSize"
+        },
+        "position": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "$ref": "#/definitions/BackgroundPositionX"
+            },
+            "y": {
+              "$ref": "#/definitions/BackgroundPositionY"
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "additionalProperties": false
+        },
+        "repeat": {
+          "type": "boolean",
+          "description": "`false` paints the image once; `true` tiles it."
+        },
+        "naturalWidth": {
+          "type": "number",
+          "description": "The image file's own width in px, when known: given by the media library, measured by the editor when the author sets the URL, or read by an importer (from MJML, the hero's `background-width`, which may be the box's size rather than the file's). Only the ratio with `naturalHeight` is used: a section hero with `height: \"image\"` keeps its box at that shape. Both or neither; one without the other reads as unknown."
+        },
+        "naturalHeight": {
+          "type": "number",
+          "description": "The image file's own height in px, when known; it pairs with `naturalWidth`, and only their ratio is used. Both or neither."
+        }
+      },
+      "required": [
+        "url",
+        "size",
+        "position",
+        "repeat"
+      ],
+      "additionalProperties": false,
+      "description": "An image painted behind a section or a wrapper band. The element's own `backgroundColor` is its fallback: it shows while the image loads, with images off, and in clients without background-image support."
+    },
+    "BackgroundSize": {
+      "type": "string",
+      "enum": [
+        "cover",
+        "contain",
+        "auto"
+      ],
+      "description": "`background-size` keywords. In Outlook on Windows (VML), `cover` and `contain` draw a single frame when `repeat` is off and tile when it is on; `auto` always tiles from the top center, whatever `position` and `repeat` say."
+    },
+    "BackgroundPositionX": {
+      "type": "string",
+      "enum": [
+        "left",
+        "center",
+        "right"
+      ]
+    },
+    "BackgroundPositionY": {
+      "type": "string",
+      "enum": [
+        "top",
+        "center",
+        "bottom"
+      ]
+    },
+    "SectionHero": {
+      "type": "object",
+      "properties": {
+        "height": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "image"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "description": "`\"image\"` makes the box as tall as the image drawn across its desktop width, and needs the image's size on `backgroundImage.naturalWidth` / `naturalHeight`; a phone keeps that height and crops the image's sides. A number is the box's fixed height in px, padding included."
+        },
+        "verticalAlign": {
+          "$ref": "#/definitions/HeroVerticalAlign"
+        }
+      },
+      "required": [
+        "height",
+        "verticalAlign"
+      ],
+      "additionalProperties": false,
+      "description": "Draws a one-column section as an MJML `mj-hero`: its background image fills the box (always `cover`, never tiled) and the content sits on top of it. A hero applies only to a one-column section with a background image; otherwise the section renders as a regular one."
+    },
+    "HeroVerticalAlign": {
+      "type": "string",
+      "enum": [
+        "top",
+        "middle",
+        "bottom"
+      ],
+      "description": "Where a hero's content sits in its box."
+    },
     "SectionWrapper": {
       "type": "object",
       "properties": {
@@ -321,15 +503,30 @@
         },
         "borderRadius": {
           "$ref": "#/definitions/BorderRadiusValue",
-          "description": "Corner radius in px for the outer frame — one number, or a radius per corner. Omitted/0 = square corners."
+          "description": "Corner radius in px for the outer frame — one number, or a radius per corner. Omitted/0 = square corners. Ignored while `fullWidth` is on: a viewport-wide band has no visible corners, so the renderer omits `border-radius`."
+        },
+        "backgroundImage": {
+          "$ref": "#/definitions/BackgroundImage",
+          "description": "Image behind the band; `backgroundColor` is its fallback."
+        },
+        "fullWidth": {
+          "type": "boolean",
+          "description": "When true, the band spans the recipient's viewport (`full-width` on `mj-wrapper`) while the section stays at the email width. Absent or false keeps the band at `settings.width`."
         }
       },
       "additionalProperties": false,
-      "description": "Optional outer frame for a section. When present, the section is rendered inside an `mj-wrapper` — a full-width band (its own background + padding) that frames the section, e.g. a white card sitting on a colored band."
+      "description": "Optional outer frame for a section. When present, the section is rendered inside an `mj-wrapper` — a band (its own background + padding) that frames the section, e.g. a white card sitting on a colored band. The band is as wide as the email body (`settings.width`), not the recipient's viewport, unless `fullWidth` is set."
     },
     "TitleBlock": {
       "type": "object",
       "properties": {
+        "l10n": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/BlockLocaleLayer"
+          },
+          "description": "Per-language layers, keyed by BCP 47 tag; see `resolveLocale`."
+        },
         "id": {
           "type": "string"
         },
@@ -344,30 +541,7 @@
           "$ref": "#/definitions/BlockVisibility"
         },
         "displayCondition": {
-          "type": "object",
-          "properties": {
-            "label": {
-              "type": "string"
-            },
-            "before": {
-              "type": "string"
-            },
-            "after": {
-              "type": "string"
-            },
-            "group": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "label",
-            "before",
-            "after"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/DisplayCondition"
         },
         "content": {
           "type": "string"
@@ -413,6 +587,13 @@
     "ParagraphBlock": {
       "type": "object",
       "properties": {
+        "l10n": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/BlockLocaleLayer"
+          },
+          "description": "Per-language layers, keyed by BCP 47 tag; see `resolveLocale`."
+        },
         "id": {
           "type": "string"
         },
@@ -427,30 +608,7 @@
           "$ref": "#/definitions/BlockVisibility"
         },
         "displayCondition": {
-          "type": "object",
-          "properties": {
-            "label": {
-              "type": "string"
-            },
-            "before": {
-              "type": "string"
-            },
-            "after": {
-              "type": "string"
-            },
-            "group": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "label",
-            "before",
-            "after"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/DisplayCondition"
         },
         "content": {
           "type": "string"
@@ -471,6 +629,13 @@
     "ImageBlock": {
       "type": "object",
       "properties": {
+        "l10n": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/BlockLocaleLayer"
+          },
+          "description": "Per-language layers, keyed by BCP 47 tag; see `resolveLocale`."
+        },
         "id": {
           "type": "string"
         },
@@ -485,30 +650,7 @@
           "$ref": "#/definitions/BlockVisibility"
         },
         "displayCondition": {
-          "type": "object",
-          "properties": {
-            "label": {
-              "type": "string"
-            },
-            "before": {
-              "type": "string"
-            },
-            "after": {
-              "type": "string"
-            },
-            "group": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "label",
-            "before",
-            "after"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/DisplayCondition"
         },
         "src": {
           "type": "string"
@@ -530,6 +672,13 @@
         "height": {
           "type": "number",
           "description": "Height in pixels. Absent means the height is derived from the width, so the image keeps its aspect ratio — setting both stretches it, since email clients don't support `object-fit`."
+        },
+        "naturalWidth": {
+          "type": "number",
+          "description": "The image file's own size in px, when known: given by the media library, read by an importer, or measured in the editor during an edit. Both or neither; one without the other reads as unknown. It drives the editor's aspect-ratio lock and is never rendered. Cleared when `src` changes without a new size alongside it."
+        },
+        "naturalHeight": {
+          "type": "number"
         },
         "align": {
           "type": "string",
@@ -558,6 +707,10 @@
         },
         "decorative": {
           "type": "boolean"
+        },
+        "fluidOnMobile": {
+          "type": "boolean",
+          "description": "Whether the image fills its column on a phone (`mj-image` `fluid-on-mobile`). Omitted keeps the automatic rule: fluid only when the image fills its column on desktop. `true` always emits the attribute; `false` never does. Video thumbnails have no equivalent and stay on the automatic rule."
         }
       },
       "required": [
@@ -574,6 +727,13 @@
     "ButtonBlock": {
       "type": "object",
       "properties": {
+        "l10n": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/BlockLocaleLayer"
+          },
+          "description": "Per-language layers, keyed by BCP 47 tag; see `resolveLocale`."
+        },
         "id": {
           "type": "string"
         },
@@ -588,30 +748,7 @@
           "$ref": "#/definitions/BlockVisibility"
         },
         "displayCondition": {
-          "type": "object",
-          "properties": {
-            "label": {
-              "type": "string"
-            },
-            "before": {
-              "type": "string"
-            },
-            "after": {
-              "type": "string"
-            },
-            "group": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "label",
-            "before",
-            "after"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/DisplayCondition"
         },
         "text": {
           "type": "string"
@@ -639,11 +776,25 @@
         "fontSize": {
           "type": "number"
         },
+        "lineHeight": {
+          "type": "number",
+          "description": "The label's line height as a multiple of its font size, like `BUTTON_LINE_HEIGHT`. Omitted is `BUTTON_LINE_HEIGHT` (1.2), so a stored button renders as it does today. It applies to every line of a wrapped label. A value that is not a finite number above 0 is ignored and renders as omitted.",
+          "exclusiveMinimum": 0
+        },
         "buttonPadding": {
           "$ref": "#/definitions/SpacingValue"
         },
         "fontFamily": {
           "type": "string"
+        },
+        "fontWeight": {
+          "type": "string",
+          "enum": [
+            "regular",
+            "medium",
+            "bold"
+          ],
+          "description": "Label weight. `\"regular\"` is 400, `\"medium\"` is 500 and `\"bold\"` is 700. Omitted renders bold, which is what a button with no weight renders."
         },
         "width": {
           "anyOf": [
@@ -653,8 +804,12 @@
             {
               "type": "string",
               "const": "full"
+            },
+            {
+              "$ref": "#/definitions/PercentWidth"
             }
-          ]
+          ],
+          "description": "Omitted fits the label. A number is px. `\"full\"` spans the column. A percentage is a share of the column's content box (the column less the button's side padding), rendered natively by MJML, so the button shrinks with its column on a phone."
         },
         "align": {
           "type": "string",
@@ -663,7 +818,7 @@
             "center",
             "right"
           ],
-          "description": "Placement of the button within its column. No visible effect when `width` is `\"full\"`, since the button then spans the column."
+          "description": "Placement of the button within its column. No visible effect when `width` is `\"full\"`, since the button then spans the column. A percentage width still uses `align`."
         }
       },
       "required": [
@@ -681,9 +836,21 @@
       ],
       "additionalProperties": false
     },
+    "PercentWidth": {
+      "type": "string",
+      "description": "A share of the column, from `\"0%\"` to `\"100%\"`.",
+      "pattern": "^(?:100(?:\\.0+)?|\\d{1,2}(?:\\.\\d+)?)%$"
+    },
     "DividerBlock": {
       "type": "object",
       "properties": {
+        "l10n": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/BlockLocaleLayer"
+          },
+          "description": "Per-language layers, keyed by BCP 47 tag; see `resolveLocale`."
+        },
         "id": {
           "type": "string"
         },
@@ -698,30 +865,7 @@
           "$ref": "#/definitions/BlockVisibility"
         },
         "displayCondition": {
-          "type": "object",
-          "properties": {
-            "label": {
-              "type": "string"
-            },
-            "before": {
-              "type": "string"
-            },
-            "after": {
-              "type": "string"
-            },
-            "group": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "label",
-            "before",
-            "after"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/DisplayCondition"
         },
         "lineStyle": {
           "type": "string",
@@ -765,13 +909,19 @@
       "additionalProperties": false
     },
     "DividerPercentWidth": {
-      "type": "string",
-      "description": "A share of the column, from `\"0%\"` to `\"100%\"`.",
-      "pattern": "^(?:100(?:\\.0+)?|\\d{1,2}(?:\\.\\d+)?)%$"
+      "$ref": "#/definitions/PercentWidth",
+      "description": "The same type as `PercentWidth`."
     },
     "VideoBlock": {
       "type": "object",
       "properties": {
+        "l10n": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/BlockLocaleLayer"
+          },
+          "description": "Per-language layers, keyed by BCP 47 tag; see `resolveLocale`."
+        },
         "id": {
           "type": "string"
         },
@@ -786,30 +936,7 @@
           "$ref": "#/definitions/BlockVisibility"
         },
         "displayCondition": {
-          "type": "object",
-          "properties": {
-            "label": {
-              "type": "string"
-            },
-            "before": {
-              "type": "string"
-            },
-            "after": {
-              "type": "string"
-            },
-            "group": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "label",
-            "before",
-            "after"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/DisplayCondition"
         },
         "url": {
           "type": "string"
@@ -865,6 +992,13 @@
     "SocialIconsBlock": {
       "type": "object",
       "properties": {
+        "l10n": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/BlockLocaleLayer"
+          },
+          "description": "Per-language layers, keyed by BCP 47 tag; see `resolveLocale`."
+        },
         "id": {
           "type": "string"
         },
@@ -879,30 +1013,7 @@
           "$ref": "#/definitions/BlockVisibility"
         },
         "displayCondition": {
-          "type": "object",
-          "properties": {
-            "label": {
-              "type": "string"
-            },
-            "before": {
-              "type": "string"
-            },
-            "after": {
-              "type": "string"
-            },
-            "group": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "label",
-            "before",
-            "after"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/DisplayCondition"
         },
         "icons": {
           "type": "array",
@@ -945,13 +1056,24 @@
       "additionalProperties": false
     },
     "SocialIcon": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/BuiltInSocialIcon"
+        },
+        {
+          "$ref": "#/definitions/CustomSocialIcon"
+        }
+      ],
+      "description": "One icon in a social block: a built-in platform glyph, or a custom image when `platform` is `\"custom\"`."
+    },
+    "BuiltInSocialIcon": {
       "type": "object",
       "properties": {
         "id": {
           "type": "string"
         },
         "platform": {
-          "$ref": "#/definitions/SocialPlatform"
+          "$ref": "#/definitions/BuiltInSocialPlatform"
         },
         "url": {
           "type": "string"
@@ -962,15 +1084,17 @@
         "platform",
         "url"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "An icon drawn with its platform's built-in glyph, in the block's `iconStyle` and `iconTone`."
     },
-    "SocialPlatform": {
+    "BuiltInSocialPlatform": {
       "type": "string",
       "enum": [
         "facebook",
         "twitter",
         "instagram",
         "linkedin",
+        "xing",
         "youtube",
         "tiktok",
         "pinterest",
@@ -984,7 +1108,39 @@
         "dribbble",
         "behance",
         "website"
-      ]
+      ],
+      "description": "Every `SocialPlatform` that has a built-in glyph: all of them except `\"custom\"`, whose icon is its own image (`CustomSocialIcon`)."
+    },
+    "CustomSocialIcon": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string",
+          "const": "custom"
+        },
+        "url": {
+          "type": "string"
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "URL of the icon image. A square image lines up with the built-in icons."
+        },
+        "alt": {
+          "type": "string",
+          "description": "Text alternative for the image, read out in place of the icon."
+        }
+      },
+      "required": [
+        "id",
+        "platform",
+        "url",
+        "imageUrl"
+      ],
+      "additionalProperties": false,
+      "description": "An icon drawn from its own image. The block's `iconSize` sets its width and its height follows the image's proportions. The block's `iconStyle` and `iconTone` don't apply: the image is shown as it is, with no badge, tint or rounded corners."
     },
     "SocialIconStyle": {
       "type": "string",
@@ -1018,6 +1174,13 @@
     "SpacerBlock": {
       "type": "object",
       "properties": {
+        "l10n": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/BlockLocaleLayer"
+          },
+          "description": "Per-language layers, keyed by BCP 47 tag; see `resolveLocale`."
+        },
         "id": {
           "type": "string"
         },
@@ -1032,30 +1195,7 @@
           "$ref": "#/definitions/BlockVisibility"
         },
         "displayCondition": {
-          "type": "object",
-          "properties": {
-            "label": {
-              "type": "string"
-            },
-            "before": {
-              "type": "string"
-            },
-            "after": {
-              "type": "string"
-            },
-            "group": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "label",
-            "before",
-            "after"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/DisplayCondition"
         },
         "height": {
           "type": "number"
@@ -1072,6 +1212,13 @@
     "HtmlBlock": {
       "type": "object",
       "properties": {
+        "l10n": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/BlockLocaleLayer"
+          },
+          "description": "Per-language layers, keyed by BCP 47 tag; see `resolveLocale`."
+        },
         "id": {
           "type": "string"
         },
@@ -1086,30 +1233,7 @@
           "$ref": "#/definitions/BlockVisibility"
         },
         "displayCondition": {
-          "type": "object",
-          "properties": {
-            "label": {
-              "type": "string"
-            },
-            "before": {
-              "type": "string"
-            },
-            "after": {
-              "type": "string"
-            },
-            "group": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "label",
-            "before",
-            "after"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/DisplayCondition"
         },
         "content": {
           "type": "string"
@@ -1126,6 +1250,13 @@
     "MenuBlock": {
       "type": "object",
       "properties": {
+        "l10n": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/BlockLocaleLayer"
+          },
+          "description": "Per-language layers, keyed by BCP 47 tag; see `resolveLocale`."
+        },
         "id": {
           "type": "string"
         },
@@ -1140,30 +1271,7 @@
           "$ref": "#/definitions/BlockVisibility"
         },
         "displayCondition": {
-          "type": "object",
-          "properties": {
-            "label": {
-              "type": "string"
-            },
-            "before": {
-              "type": "string"
-            },
-            "after": {
-              "type": "string"
-            },
-            "group": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "label",
-            "before",
-            "after"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/DisplayCondition"
         },
         "items": {
           "type": "array",
@@ -1253,6 +1361,13 @@
     "TableBlock": {
       "type": "object",
       "properties": {
+        "l10n": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/BlockLocaleLayer"
+          },
+          "description": "Per-language layers, keyed by BCP 47 tag; see `resolveLocale`."
+        },
         "id": {
           "type": "string"
         },
@@ -1267,30 +1382,7 @@
           "$ref": "#/definitions/BlockVisibility"
         },
         "displayCondition": {
-          "type": "object",
-          "properties": {
-            "label": {
-              "type": "string"
-            },
-            "before": {
-              "type": "string"
-            },
-            "after": {
-              "type": "string"
-            },
-            "group": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "label",
-            "before",
-            "after"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/DisplayCondition"
         },
         "rows": {
           "type": "array",
@@ -1384,6 +1476,13 @@
     "CountdownBlock": {
       "type": "object",
       "properties": {
+        "l10n": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/BlockLocaleLayer"
+          },
+          "description": "Per-language layers, keyed by BCP 47 tag; see `resolveLocale`."
+        },
         "id": {
           "type": "string"
         },
@@ -1398,36 +1497,15 @@
           "$ref": "#/definitions/BlockVisibility"
         },
         "displayCondition": {
-          "type": "object",
-          "properties": {
-            "label": {
-              "type": "string"
-            },
-            "before": {
-              "type": "string"
-            },
-            "after": {
-              "type": "string"
-            },
-            "group": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "label",
-            "before",
-            "after"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/DisplayCondition"
         },
         "targetDate": {
-          "type": "string"
+          "type": "string",
+          "description": "Wall-clock date and time the countdown runs to, `YYYY-MM-DDTHH:mm`, read in `timezone`. `countdownTargetTime` turns it into an instant."
         },
         "timezone": {
-          "type": "string"
+          "type": "string",
+          "description": "IANA timezone `targetDate` is read in, such as `\"Europe/Berlin\"`."
         },
         "showDays": {
           "type": "boolean"
@@ -1513,11 +1591,19 @@
         "timezone",
         "type"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "A countdown needs an image URL from `init({ countdown: { imageUrl } })` or a headless `blockRenderers.countdown` using `renderCountdownImage`. The SDK ships no GIF server. Without an image URL, rendering emits an unrenderable marker."
     },
     "CustomBlock": {
       "type": "object",
       "properties": {
+        "l10n": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/BlockLocaleLayer"
+          },
+          "description": "Per-language layers, keyed by BCP 47 tag; see `resolveLocale`."
+        },
         "id": {
           "type": "string"
         },
@@ -1532,30 +1618,7 @@
           "$ref": "#/definitions/BlockVisibility"
         },
         "displayCondition": {
-          "type": "object",
-          "properties": {
-            "label": {
-              "type": "string"
-            },
-            "before": {
-              "type": "string"
-            },
-            "after": {
-              "type": "string"
-            },
-            "group": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "label",
-            "before",
-            "after"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/DisplayCondition"
         },
         "customType": {
           "type": "string"
@@ -1566,6 +1629,10 @@
         },
         "renderedHtml": {
           "type": "string"
+        },
+        "renderedStylesheet": {
+          "type": "string",
+          "description": "The definition's `stylesheet`, copied in when `renderedHtml` is written. A render provider's backend has no definition to ask, so `@templatical/renderer` emits this when no `getCustomBlockStylesheet` resolver is passed. A resolver, when passed, decides every type, so a stale copy never overrides a live definition."
         },
         "dataSourceFetched": {
           "type": "boolean"
@@ -1583,6 +1650,13 @@
     "SlotBlock": {
       "type": "object",
       "properties": {
+        "l10n": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/BlockLocaleLayer"
+          },
+          "description": "Per-language layers, keyed by BCP 47 tag; see `resolveLocale`."
+        },
         "id": {
           "type": "string"
         },
@@ -1597,30 +1671,7 @@
           "$ref": "#/definitions/BlockVisibility"
         },
         "displayCondition": {
-          "type": "object",
-          "properties": {
-            "label": {
-              "type": "string"
-            },
-            "before": {
-              "type": "string"
-            },
-            "after": {
-              "type": "string"
-            },
-            "group": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "label",
-            "before",
-            "after"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/DisplayCondition"
         }
       },
       "required": [
@@ -1634,6 +1685,13 @@
     "WrapperBlock": {
       "type": "object",
       "properties": {
+        "l10n": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/BlockLocaleLayer"
+          },
+          "description": "Per-language layers, keyed by BCP 47 tag; see `resolveLocale`."
+        },
         "id": {
           "type": "string"
         },
@@ -1648,30 +1706,7 @@
           "$ref": "#/definitions/BlockVisibility"
         },
         "displayCondition": {
-          "type": "object",
-          "properties": {
-            "label": {
-              "type": "string"
-            },
-            "before": {
-              "type": "string"
-            },
-            "after": {
-              "type": "string"
-            },
-            "group": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "label",
-            "before",
-            "after"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/DisplayCondition"
         },
         "children": {
           "type": "array",
@@ -1680,7 +1715,16 @@
           }
         },
         "borderRadius": {
-          "type": "number"
+          "type": "number",
+          "description": "Corner radius in px. Ignored while `fullWidth` is on: a viewport-wide band has no visible corners, so the renderer omits `border-radius`."
+        },
+        "backgroundImage": {
+          "$ref": "#/definitions/BackgroundImage",
+          "description": "Image behind the band; `styles.backgroundColor` is its fallback."
+        },
+        "fullWidth": {
+          "type": "boolean",
+          "description": "When true, the band spans the recipient's viewport (`full-width` on `mj-wrapper`) while its children stay at the email width. Absent or false keeps the band at that width."
         }
       },
       "required": [
@@ -1690,7 +1734,7 @@
         "type"
       ],
       "additionalProperties": false,
-      "description": "Layout-only band rendered as `mj-wrapper`. The block is the band: `styles.backgroundColor` / `styles.padding` / `borderRadius` map to the wrapper. Legal in layout only this ship."
+      "description": "Layout-only band rendered as `mj-wrapper`. The block is the band: `styles.backgroundColor` / `styles.padding` / `borderRadius` / `backgroundImage` map to the wrapper. `fullWidth` spans the recipient's viewport; absent or false keeps the band at the email width. A corner radius is ignored while `fullWidth` is on. Legal in layout only."
     },
     "TemplateSettings": {
       "type": "object",
@@ -1723,6 +1767,20 @@
           "type": "string",
           "description": "BCP-47 language code for the rendered email's `<html lang>`. Drives screen-reader pronunciation. Default `'en'` via `DEFAULT_TEMPLATE_DEFAULTS`."
         },
+        "locales": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Other language versions; the default is `locale`."
+        },
+        "l10n": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/SettingsLocaleLayer"
+          },
+          "description": "Per-language layers, keyed by BCP 47 tag; see `resolveLocale`."
+        },
         "direction": {
           "$ref": "#/definitions/ContentDirection",
           "description": "Writing direction of the delivered email: the canvas `dir` and the rendered `<mjml dir>`. Independent of the editor chrome (`init({ locale })`). Optional: when unset, `resolveContentDirection` falls through to the content language (`ar` / `he` / `fa` / … → `\"rtl\"`, otherwise `\"ltr\"`). An explicit `\"ltr\"` on an Arabic template is a stated decision, not a missing value."
@@ -1737,6 +1795,23 @@
         "locale"
       ],
       "additionalProperties": false
+    },
+    "SettingsLocaleLayer": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/LocalizedText"
+          }
+        },
+        "set": {
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "additionalProperties": false,
+      "description": "One language's layer on the template settings."
     },
     "ContentDirection": {
       "type": "string",

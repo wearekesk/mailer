@@ -1,0 +1,83 @@
+fragment CampaignRowFields on Campaign {
+  id
+  title
+  subject
+  label
+  status
+  recipients
+  toSend
+  scheduledAt
+  sentAt
+  createdAt
+  timezone
+  stats {
+    recipients
+    openRate
+    clickRate
+    uniqueOpens
+    uniqueClicks
+  }
+}
+
+query CampaignList(
+  $brandId: BrandId!
+  $first: Int
+  $after: String
+  $last: Int
+  $before: String
+  $status: CampaignStatus
+  $search: String
+) {
+  brand(id: $brandId) {
+    id
+    name
+    campaigns(first: $first, after: $after, last: $last, before: $before, status: $status, search: $search) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        hasPreviousPage
+        startCursor
+        endCursor
+      }
+      edges {
+        cursor
+        node {
+          ...CampaignRowFields
+        }
+      }
+    }
+  }
+}
+
+query CampaignNewDefaults($brandId: BrandId!) {
+  brand(id: $brandId) {
+    id
+    name
+    fromName
+    fromEmail
+    replyTo
+    templates(first: 100) {
+      nodes {
+        id
+        name
+      }
+    }
+  }
+}
+
+mutation CampaignCreate($brandId: BrandId!, $input: CreateCampaignInput!) {
+  createCampaign(brandId: $brandId, input: $input) {
+    id
+  }
+}
+
+mutation CampaignDuplicate($id: CampaignId!) {
+  duplicateCampaign(id: $id) {
+    id
+    title
+  }
+}
+
+mutation CampaignDelete($id: CampaignId!) {
+  deleteCampaign(id: $id)
+}

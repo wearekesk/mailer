@@ -1,0 +1,27 @@
+mutation Login($input: LoginInput!) {
+  login(input: $input) {
+    status
+    me {
+      id
+      brandScope
+    }
+  }
+}
+
+mutation VerifyTwoFactor($code: String!) {
+  verifyTwoFactor(code: $code) {
+    status
+    me {
+      id
+      brandScope
+    }
+  }
+}
+
+mutation RequestPasswordReset($email: String!) {
+  requestPasswordReset(email: $email)
+}
+
+mutation ResetPassword($token: String!, $password: String!) {
+  resetPassword(token: $token, password: $password)
+}

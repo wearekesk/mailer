@@ -11,52 +11,169 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
-  frontend:
-    name: Frontend assets (npm + Vite)
+  changes:
+    name: Detect changes
     runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      helm: ${{ steps.filter.outputs.helm }}
     steps:
       - uses: actions/checkout@v7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - uses: dorny/paths-filter@v3
+        id: filter
         with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build assets
-        run: npm run build
+          filters: |
+            backend:
+              - 'backend/**'
+              - '.github/workflows/ci.yml'
+            frontend:
+              - 'frontend/**'
+              - 'backend/**'
+            helm:
+              - 'helm/**'
+              - '.github/workflows/ci.yml'
 
   backend:
-    name: Backend (cargo check + test)
+    name: Backend (fmt, clippy, test)
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: mailer
+          POSTGRES_PASSWORD: mailerpass
+          POSTGRES_DB: mailer
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U mailer -d mailer"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://mailer:mailerpass@localhost:5432/mailer
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
 
-      - name: Cache cargo registry & target
-        uses: actions/cache@v6
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+            backend/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('backend/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
 
-      - name: cargo fmt --check
-        run: cargo fmt --all -- --check
-        continue-on-error: true
+      - name: No raw SQL in services/graphql/mcp
+        run: |
+          if grep -rnE 'from_sql_and_values|from_raw_sql|execute_unprepared|Statement::from_string|_raw\(|Expr::cust' src/services src/graphql src/mcp src/routes; then
+            echo "::error::Raw SQL found. Use SeaORM / sea-query builders."
+            exit 1
+          fi
 
-      - name: cargo check
-        run: cargo check --all-targets
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --all-targets -- -D warnings
 
-      - name: cargo test
-        run: cargo test --lib --bins
+      # DB tests: the shared database plus fresh, empty ones for the
+      # migration/seed tests (each must be empty when the tests start).
+      - name: Create test databases
+        env:
+          PGPASSWORD: mailerpass
+        run: |
+          for db in mailer_test mailer_empty mailer_seed mailer_legacy; do
+            psql -h localhost -U mailer -d mailer -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db"
+          done
+
+      - name: cargo test (with database tests)
+        env:
+          MAILER_TEST_DATABASE_URL: postgres://mailer:mailerpass@localhost:5432/mailer_test
+          MAILER_TEST_EMPTY_DATABASE_URL: postgres://mailer:mailerpass@localhost:5432/mailer_empty
+          MAILER_TEST_EMPTY_SEED_DATABASE_URL: postgres://mailer:mailerpass@localhost:5432/mailer_seed
+          MAILER_TEST_EMPTY_LEGACY_DATABASE_URL: postgres://mailer:mailerpass@localhost:5432/mailer_legacy
+        run: cargo test --all-targets
+
+  frontend:
+    name: Frontend (codegen, lint, typecheck, build)
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: frontend
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: mailer
+          POSTGRES_PASSWORD: mailerpass
+          POSTGRES_DB: mailer
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U mailer -d mailer"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            backend/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('backend/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+      - name: Start backend (for schema introspection)
+        working-directory: backend
+        env:
+          DATABASE_URL: postgres://mailer:mailerpass@localhost:5432/mailer
+          BIND_ADDR: 127.0.0.1:8080
+          SECRET_KEY: ci-only-secret-key-ci-only-secret-key
+        run: |
+          cargo build --quiet --bin mailer
+          ./target/debug/mailer > /tmp/backend.log 2>&1 &
+          for _ in $(seq 1 60); do curl -fs http://127.0.0.1:8080/healthz && exit 0; sleep 2; done
+          cat /tmp/backend.log; exit 1
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Generated SDK matches the live schema
+        env:
+          BACKEND_URL: http://127.0.0.1:8080
+        run: |
+          bun run codegen
+          git diff --exit-code -- src/gql
+      - run: bun run lint
+      - run: bun run test
+      - run: bunx tsc --noEmit
+      - run: bun run build
+        env:
+          NEXT_TELEMETRY_DISABLED: 1
+
+  helm:
+    name: Helm chart (lint, render, schema-validate)
+    needs: changes
+    if: needs.changes.outputs.helm == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v4
+      - name: Lint
+        run: helm lint helm/mailer --set secrets.databaseUrl=postgres://ci --set 'httpRoute.parentRefs[0].name=gw'
+      - name: Render and validate (incl. Gateway API CRDs)
+        run: |
+          validate() {
+            helm template ci helm/mailer --set secrets.databaseUrl=postgres://ci "$@" \
+              | docker run --rm -i ghcr.io/yannh/kubeconform:latest -strict -summary \
+                  -schema-location default \
+                  -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
+          }
+          validate --set 'httpRoute.parentRefs[0].name=gw'
+          validate --set gateway.create=true --set gateway.className=eg

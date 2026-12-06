@@ -1,0 +1,14 @@
+Mailer {{ .Chart.AppVersion }} is deployed as {{ include "mailer.fullname" . }}.
+
+URL: {{ .Values.config.appUrl }}
+{{- if .Values.httpRoute.enabled }}
+Routed by HTTPRoute {{ include "mailer.fullname" . }} (Gateway API).
+{{- end }}
+
+Admin login: {{ .Values.secrets.adminEmail }}
+{{- if and (not .Values.secrets.existingSecret) (not .Values.secrets.adminPassword) }}
+Password (generated):
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "mailer.fullname" . }} -o jsonpath='{.data.MAILER_ADMIN_PASSWORD}' | base64 -d
+{{- end }}
+
+MCP endpoint: {{ .Values.config.appUrl }}/v1/mcp  (header: X-Api-Key)

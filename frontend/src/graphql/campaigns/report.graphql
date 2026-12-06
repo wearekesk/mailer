@@ -1,0 +1,264 @@
+fragment ReportPageInfo on PageInfo {
+  hasNextPage
+  hasPreviousPage
+  startCursor
+  endCursor
+}
+
+query CampaignReport($id: CampaignId!, $bucket: TimelineBucket) {
+  campaign(id: $id) {
+    id
+    title
+    subject
+    label
+    status
+    fromName
+    fromEmail
+    recipients
+    toSend
+    sentAt
+    scheduledAt
+    timezone
+    previewUrl
+    webVersionUrl
+    brand {
+      id
+      name
+    }
+    report {
+      title
+      subject
+      sentAt
+      fromName
+      fromEmail
+      lists {
+        id
+        name
+      }
+      segments {
+        id
+        name
+      }
+      recipients
+      toSend
+      sent
+      delivered
+      deliveryTracked
+      unopened
+      uniqueOpens
+      totalOpens
+      uniqueClicks
+      totalClicks
+      machineOpens
+      machineClicks
+      unsubscribed
+      bounced
+      bouncedHard
+      bouncedSoft
+      complained
+      rejected
+      deliveryRate
+      bounceRate
+      complaintRate
+      unsubscribeRate
+      openRate
+      clickRate
+      clickToOpenRate
+      score
+      scoreBreakdown {
+        label
+        impact
+        value
+      }
+      devices {
+        kind
+        count
+      }
+      clients {
+        name
+        count
+      }
+      topCountries(first: 10) {
+        country
+        count
+      }
+      topRegions(first: 10) {
+        name
+        count
+      }
+      topCities(first: 10) {
+        name
+        count
+      }
+      geoAttribution
+      timeline(bucket: $bucket) {
+        at
+        opens
+        clicks
+      }
+    }
+  }
+}
+
+fragment ReportEngagementPage on RecipientEngagementConnection {
+  totalCount
+  pageInfo {
+    ...ReportPageInfo
+  }
+  nodes {
+    subscriberId
+    email
+    name
+    firstAt
+    lastAt
+    count
+  }
+}
+
+fragment ReportDeliveryPage on DeliveryRecipientConnection {
+  totalCount
+  pageInfo {
+    ...ReportPageInfo
+  }
+  nodes {
+    subscriberId
+    email
+    name
+    at
+    detail
+    bounceType
+  }
+}
+
+query ReportOpened(
+  $id: CampaignId!
+  $first: Int
+  $after: String
+  $last: Int
+  $before: String
+  $includeMachine: Boolean!
+) {
+  campaign(id: $id) {
+    id
+    report {
+      opened(first: $first, after: $after, last: $last, before: $before, includeMachine: $includeMachine) {
+        ...ReportEngagementPage
+      }
+    }
+  }
+}
+
+query ReportClicked(
+  $id: CampaignId!
+  $first: Int
+  $after: String
+  $last: Int
+  $before: String
+  $linkId: LinkId
+  $includeMachine: Boolean!
+) {
+  campaign(id: $id) {
+    id
+    report {
+      clicked(
+        first: $first
+        after: $after
+        last: $last
+        before: $before
+        linkId: $linkId
+        includeMachine: $includeMachine
+      ) {
+        ...ReportEngagementPage
+      }
+    }
+  }
+}
+
+query ReportDelivery(
+  $id: CampaignId!
+  $first: Int
+  $after: String
+  $last: Int
+  $before: String
+  $delivered: Boolean!
+  $bounced: Boolean!
+  $complained: Boolean!
+) {
+  campaign(id: $id) {
+    id
+    report {
+      deliveredRecipients(first: $first, after: $after, last: $last, before: $before) @include(if: $delivered) {
+        ...ReportDeliveryPage
+      }
+      bouncedRecipients(first: $first, after: $after, last: $last, before: $before) @include(if: $bounced) {
+        ...ReportDeliveryPage
+      }
+      complainedRecipients(first: $first, after: $after, last: $last, before: $before) @include(if: $complained) {
+        ...ReportDeliveryPage
+      }
+    }
+  }
+}
+
+query ReportUnsubscribed($id: CampaignId!, $first: Int, $after: String, $last: Int, $before: String) {
+  campaign(id: $id) {
+    id
+    report {
+      unsubscribedSubscribers(first: $first, after: $after, last: $last, before: $before) {
+        totalCount
+        pageInfo {
+          ...ReportPageInfo
+        }
+        nodes {
+          subscriberId
+          email
+          name
+          at
+        }
+      }
+    }
+  }
+}
+
+query ReportLinks($id: CampaignId!, $first: Int, $after: String, $last: Int, $before: String) {
+  campaign(id: $id) {
+    id
+    report {
+      links(first: $first, after: $after, last: $last, before: $before) {
+        totalCount
+        pageInfo {
+          ...ReportPageInfo
+        }
+        nodes {
+          id
+          url
+          uniqueClicks
+          totalClicks
+        }
+      }
+    }
+  }
+}
+
+query CampaignStatusPoll($id: CampaignId!) {
+  campaign(id: $id) {
+    id
+    status
+    recipients
+    toSend
+  }
+}
+
+mutation CampaignStop($id: CampaignId!) {
+  stopCampaign(id: $id) {
+    id
+    status
+  }
+}
+
+mutation CampaignSaveAsTemplate($id: CampaignId!, $name: String!) {
+  saveCampaignAsTemplate(id: $id, name: $name) {
+    id
+    name
+  }
+}

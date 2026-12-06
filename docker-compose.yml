@@ -1,31 +1,75 @@
+# Local stack: Postgres + Mailpit + Rust backend + Next.js frontend.
+# Open http://localhost:3000 — the frontend proxies /graphql, tracking links,
+# webhooks, uploads, /files and /v1/mcp to the backend.
+
 services:
-  mailer:
+  frontend:
     build:
-      context: .
+      context: ./frontend
       dockerfile: Dockerfile
-    container_name: mailer-app
+    container_name: mailer-frontend
     restart: unless-stopped
     ports:
       - "3000:3000"
     environment:
-      BIND_ADDR: "0.0.0.0:3000"
+      BACKEND_URL: "http://backend:8080"
+      # Public origin (must match the backend's APP_URL); used as the Origin
+      # of server-side GraphQL calls.
+      APP_URL: "http://localhost:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: mailer-backend
+    restart: unless-stopped
+    # Not published: reach it through the frontend proxy. Uncomment to debug.
+    # ports:
+    #   - "8080:8080"
+    environment:
+      BIND_ADDR: "0.0.0.0:8080"
+      # Public origin users and email recipients see (the frontend).
       APP_URL: "http://localhost:3000"
       DATABASE_URL: "postgres://mailer:mailerpass@postgres:5432/mailer"
+      # Local stack only: APP_ENV=dev allows this example SECRET_KEY (and
+      # enables GraphiQL). Outside dev the backend refuses to start with a
+      # missing, short (< 32 chars) or example key.
+      APP_ENV: "dev"
       SECRET_KEY: "change-me-in-production-mailer-secret-key-32chars!"
       MAILER_ADMIN_EMAIL: "admin@mailer.local"
       MAILER_ADMIN_PASSWORD: "ChangeMe!2026"
-      RUST_LOG: "info,mailer=info"
+      UPLOADS_DIR: "/app/uploads"
+      # GeoIP: DB-IP City Lite downloaded daily into the data volume
+      # (set MAXMIND_ACCOUNT_ID/MAXMIND_LICENSE_KEY for GeoLite2-City).
+      GEOIP_DIR: "/app/data"
+      GEOIP_AUTO_UPDATE: "true"
+      # full | truncate (IPv4 /24, IPv6 /48) | none
+      IP_STORAGE: "truncate"
+      # Client IPs. Next.js forwards a client-supplied X-Forwarded-For
+      # unchanged, so by default it is NOT trusted and every request carries
+      # the frontend container's address: per-IP rate limits (signups) and
+      # geolocation are then install-wide. For production, put a reverse
+      # proxy / load balancer that APPENDS the client address in front of
+      # port 3000 and set TRUSTED_PROXIES to this compose network (e.g.
+      # 172.16.0.0/12): the backend then takes the address that proxy added.
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-127.0.0.0/8,::1/128}"
+      # Demo brands created on first start send to the Mailpit service.
+      SEED_SMTP_HOST: "mailpit"
+      RUST_LOG: "info,sqlx=warn,sea_orm=warn"
     depends_on:
       postgres:
         condition: service_healthy
       mailpit:
         condition: service_started
     volumes:
-      - mailer-uploads:/app/static/uploads
+      - mailer-uploads:/app/uploads
       - mailer-data:/app/data
 
   postgres:
-    image: postgres:16-alpine
+    image: postgres:17-alpine
     container_name: mailer-postgres
     restart: unless-stopped
     environment:
@@ -40,14 +84,14 @@ services:
       test: ["CMD-SHELL", "pg_isready -U mailer -d mailer"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
   mailpit:
     image: axllent/mailpit:latest
     container_name: mailer-mailpit
     restart: unless-stopped
     ports:
-      - "1025:1025" # SMTP port
+      - "1025:1025" # SMTP
       - "8025:8025" # Web UI
     environment:
       MP_MAX_MESSAGES: 5000

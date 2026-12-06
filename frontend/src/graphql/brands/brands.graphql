@@ -1,0 +1,36 @@
+query BrandsOverview {
+  brands(first: 200) {
+    totalCount
+    nodes {
+      id
+      name
+      fromName
+      fromEmail
+      logoUrl
+      stats {
+        listCount
+        subscriberCount
+        campaignCount
+        sentLast30Days
+      }
+    }
+  }
+}
+
+mutation BrandsCreate($input: BrandInput!) {
+  createBrand(input: $input) {
+    id
+    name
+  }
+}
+
+mutation BrandsDuplicate($id: BrandId!) {
+  duplicateBrand(id: $id) {
+    id
+    name
+  }
+}
+
+mutation BrandsDelete($id: BrandId!) {
+  deleteBrand(id: $id)
+}

@@ -1,0 +1,175 @@
+fragment AutoresponderEmailSummaryFields on AutoresponderEmail {
+  id
+  subject
+  delayAmount
+  delayUnit
+  enabled
+  recipients
+  previewUrl
+}
+
+query AutorespondersForList($listId: ListId!, $first: Int, $after: String) {
+  list(id: $listId) {
+    id
+    customFields {
+      name
+      type
+    }
+    autoresponders(first: $first, after: $after) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        id
+        name
+        type
+        customField
+        emails(first: 100) {
+          totalCount
+          nodes {
+            ...AutoresponderEmailSummaryFields
+          }
+        }
+      }
+    }
+  }
+}
+
+query AutorespondersEmail($id: AresEmailId!) {
+  autoresponderEmail(id: $id) {
+    id
+    subject
+    fromName
+    fromEmail
+    replyTo
+    html
+    plainText
+    templateJson
+    delayAmount
+    delayUnit
+    timezone
+    enabled
+    trackOpens
+    trackClicks
+    recipients
+    previewUrl
+    segments(first: 100) {
+      nodes {
+        id
+        name
+      }
+    }
+    excludedSegments(first: 100) {
+      nodes {
+        id
+        name
+      }
+    }
+    attachments {
+      filename
+      size
+      url
+    }
+    autoresponder {
+      id
+      name
+      type
+      list {
+        id
+        name
+        brand {
+          id
+          fromName
+          fromEmail
+          replyTo
+        }
+        segments(first: 100) {
+          nodes {
+            id
+            name
+          }
+        }
+      }
+    }
+  }
+}
+
+mutation AutorespondersCreate($input: CreateAutoresponderInput!) {
+  createAutoresponder(input: $input) {
+    id
+    name
+  }
+}
+
+mutation AutorespondersRename($id: AutoresponderId!, $name: String!) {
+  renameAutoresponder(id: $id, name: $name) {
+    id
+    name
+  }
+}
+
+mutation AutorespondersDelete($id: AutoresponderId!) {
+  deleteAutoresponder(id: $id)
+}
+
+mutation AutorespondersCreateEmail($autoresponderId: AutoresponderId!, $input: AutoresponderEmailInput!) {
+  createAutoresponderEmail(autoresponderId: $autoresponderId, input: $input) {
+    id
+  }
+}
+
+mutation AutorespondersUpdateEmail($id: AresEmailId!, $input: AutoresponderEmailInput!) {
+  updateAutoresponderEmail(id: $id, input: $input) {
+    id
+    subject
+    fromName
+    fromEmail
+    replyTo
+    delayAmount
+    delayUnit
+    timezone
+    trackOpens
+    trackClicks
+  }
+}
+
+mutation AutorespondersUpdateEmailContent($id: AresEmailId!, $content: EmailContentInput!) {
+  updateAutoresponderEmailContent(id: $id, content: $content) {
+    id
+  }
+}
+
+mutation AutorespondersSetEmailEnabled($id: AresEmailId!, $enabled: Boolean!) {
+  setAutoresponderEmailEnabled(id: $id, enabled: $enabled) {
+    id
+    enabled
+  }
+}
+
+mutation AutorespondersDuplicateEmail($id: AresEmailId!) {
+  duplicateAutoresponderEmail(id: $id) {
+    id
+  }
+}
+
+mutation AutorespondersDeleteEmail($id: AresEmailId!) {
+  deleteAutoresponderEmail(id: $id)
+}
+
+mutation AutorespondersUploadAttachment($id: AresEmailId!, $file: Upload!) {
+  uploadAutoresponderAttachment(id: $id, file: $file) {
+    filename
+    size
+    url
+  }
+}
+
+mutation AutorespondersDeleteAttachment($id: AresEmailId!, $filename: String!) {
+  deleteAutoresponderAttachment(id: $id, filename: $filename) {
+    filename
+    size
+    url
+  }
+}

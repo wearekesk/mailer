@@ -1,0 +1,66 @@
+fragment ContentVersionSummary on ContentVersion {
+  id
+  createdAt
+  isAutomatic
+  label
+  author {
+    id
+    name
+  }
+}
+
+query CampaignVersions($id: CampaignId!, $first: Int) {
+  campaign(id: $id) {
+    id
+    versions(first: $first) {
+      nodes {
+        ...ContentVersionSummary
+      }
+    }
+  }
+}
+
+query TemplateVersions($id: TemplateId!, $first: Int) {
+  template(id: $id) {
+    id
+    versions(first: $first) {
+      nodes {
+        ...ContentVersionSummary
+      }
+    }
+  }
+}
+
+query AresEmailVersions($id: AresEmailId!, $first: Int) {
+  autoresponderEmail(id: $id) {
+    id
+    versions(first: $first) {
+      nodes {
+        ...ContentVersionSummary
+      }
+    }
+  }
+}
+
+query ContentVersion($id: ContentVersionId!) {
+  contentVersion(id: $id) {
+    id
+    content
+    html
+  }
+}
+
+mutation CreateContentVersion($input: CreateContentVersionInput!) {
+  createContentVersion(input: $input) {
+    ...ContentVersionSummary
+  }
+}
+
+mutation RestoreContentVersion($id: ContentVersionId!) {
+  restoreContentVersion(id: $id) {
+    id
+    createdAt
+    content
+    html
+  }
+}

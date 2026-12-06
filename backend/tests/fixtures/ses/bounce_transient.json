@@ -1,0 +1,28 @@
+{
+  "eventType": "Bounce",
+  "bounce": {
+    "feedbackId": "0100018fbounce-transient",
+    "bounceType": "Transient",
+    "bounceSubType": "MailboxFull",
+    "bouncedRecipients": [
+      {
+        "emailAddress": "full@example.com",
+        "action": "failed",
+        "status": "4.2.2",
+        "diagnosticCode": "smtp; 452 4.2.2 mailbox full"
+      }
+    ],
+    "timestamp": "2026-12-06T10:00:02.000Z"
+  },
+  "mail": {
+    "timestamp": "2026-12-06T10:00:00.000Z",
+    "source": "news@acme.example",
+    "messageId": "010001900f0e3e5a-bounce-0002",
+    "destination": ["full@example.com"],
+    "tags": {
+      "ares_email": ["9"],
+      "brand": ["7"],
+      "subscriber": ["1003"]
+    }
+  }
+}

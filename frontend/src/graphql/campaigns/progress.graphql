@@ -1,0 +1,10 @@
+subscription CampaignProgress($id: CampaignId!) {
+  campaignProgress(id: $id) {
+    campaignId
+    status
+    recipients
+    toSend
+    errors
+    progress
+  }
+}

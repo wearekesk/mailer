@@ -1,0 +1,15 @@
+{
+  "eventType": "Reject",
+  "mail": {
+    "timestamp": "2026-12-06T10:00:00.000Z",
+    "source": "news@acme.example",
+    "messageId": "010001900f0e3e5a-reject-0004",
+    "destination": ["rejected@example.com"],
+    "tags": {
+      "campaign": ["42"],
+      "brand": ["7"],
+      "subscriber": ["1005"]
+    }
+  },
+  "reject": { "reason": "Bad content" }
+}
