@@ -14,7 +14,7 @@ use super::templates::Template;
 use crate::database::entities::{apps, login, media_assets};
 use crate::services::{
     account, brands as svc, housekeeping, lists as lists_svc, media, segments as segments_svc,
-    templates as templates_svc,
+    ses_events, templates as templates_svc,
 };
 use crate::utils::errors::AppError;
 use crate::utils::opaque_id::{
@@ -46,6 +46,83 @@ impl From<SmtpSecurity> for svc::SmtpSecurity {
             SmtpSecurity::None => Self::None,
             SmtpSecurity::Ssl => Self::Ssl,
             SmtpSecurity::Tls => Self::Tls,
+        }
+    }
+}
+
+/// How the brand's campaigns and autoresponders are sent.
+#[derive(Enum, Copy, Clone, Eq, PartialEq)]
+pub enum SendMethod {
+    Smtp,
+    /// Amazon SES v2 API with the account's SES credentials.
+    SesApi,
+}
+
+impl From<svc::SendMethod> for SendMethod {
+    fn from(m: svc::SendMethod) -> Self {
+        match m {
+            svc::SendMethod::Smtp => Self::Smtp,
+            svc::SendMethod::SesApi => Self::SesApi,
+        }
+    }
+}
+
+impl From<SendMethod> for svc::SendMethod {
+    fn from(m: SendMethod) -> Self {
+        match m {
+            SendMethod::Smtp => Self::Smtp,
+            SendMethod::SesApi => Self::SesApi,
+        }
+    }
+}
+
+#[derive(Enum, Copy, Clone, Eq, PartialEq)]
+pub enum SesSetupState {
+    /// No Amazon SES credentials in account settings.
+    MissingCredentials,
+    NotConfigured,
+    /// Waiting for SNS to confirm the webhook subscription.
+    PendingConfirmation,
+    /// Partially configured; run `setupSesEvents` again.
+    Incomplete,
+    Active,
+    /// AWS returned an error (see `error`).
+    Error,
+}
+
+/// SES event publishing setup of a brand.
+#[derive(SimpleObject)]
+pub struct SesSetupStatus {
+    pub state: SesSetupState,
+    pub configuration_set: Option<String>,
+    pub topic_arn: Option<String>,
+    /// Endpoint SNS posts events to (`{APP_URL}/webhooks/sns/events`).
+    pub webhook_url: String,
+    /// Published SES event types (BOUNCE, COMPLAINT, DELIVERY, REJECT,
+    /// RENDERING_FAILURE).
+    pub event_types: Vec<String>,
+    pub subscription_confirmed: bool,
+    pub error: Option<String>,
+}
+
+impl From<ses_events::SetupStatus> for SesSetupStatus {
+    fn from(s: ses_events::SetupStatus) -> Self {
+        use ses_events::SetupState as S;
+        Self {
+            state: match s.state {
+                S::MissingCredentials => SesSetupState::MissingCredentials,
+                S::NotConfigured => SesSetupState::NotConfigured,
+                S::PendingConfirmation => SesSetupState::PendingConfirmation,
+                S::Incomplete => SesSetupState::Incomplete,
+                S::Active => SesSetupState::Active,
+                S::Error => SesSetupState::Error,
+            },
+            configuration_set: s.configuration_set,
+            topic_arn: s.topic_arn,
+            webhook_url: s.webhook_url,
+            event_types: s.event_types,
+            subscription_confirmed: s.subscription_confirmed,
+            error: s.error,
         }
     }
 }
@@ -334,6 +411,25 @@ impl Brand {
                 .as_deref()
                 .is_some_and(|s| !s.is_empty()),
         }
+    }
+
+    async fn send_method(&self) -> SendMethod {
+        svc::SendMethod::of(&self.0).into()
+    }
+
+    /// SES configuration set used for event publishing (set by
+    /// `setupSesEvents`).
+    async fn ses_configuration_set(&self) -> Option<&str> {
+        self.0.ses_configuration_set.as_deref()
+    }
+
+    /// Live status of the SES event publishing setup (calls AWS).
+    async fn ses_setup_status(&self, ctx: &Context<'_>) -> Result<SesSetupStatus> {
+        Ok(
+            ses_events::status(db(ctx), actor(ctx)?, &state(ctx).config.app_url, self.0.id)
+                .await?
+                .into(),
+        )
     }
 
     async fn quota(&self) -> BrandQuota {
@@ -709,6 +805,8 @@ pub struct BrandInput {
     pub custom_domain_protocol: Option<String>,
     pub custom_domain_enabled: Option<bool>,
     pub smtp: Option<SmtpInput>,
+    /// Omit to keep the stored method (SMTP for new brands).
+    pub send_method: Option<SendMethod>,
     /// Null = unlimited.
     pub allocated_quota: Option<i32>,
     pub restrictions: Option<RestrictionsInput>,
@@ -743,6 +841,7 @@ impl From<BrandInput> for svc::BrandInput {
                 username: s.username,
                 password: s.password,
             }),
+            send_method: i.send_method.map(Into::into),
             allocated_quota: i.allocated_quota,
             restrictions: i.restrictions.map(|r| svc::Restrictions {
                 campaigns_only: r.campaigns_only,
@@ -877,6 +976,25 @@ impl BrandsMutation {
                 .await?
                 .into(),
         )
+    }
+
+    /// Create or update the brand's SES configuration set
+    /// (`mailer-<brand>`), SNS topic, HTTPS subscription to
+    /// `/webhooks/sns/events` and event destination (BOUNCE, COMPLAINT,
+    /// DELIVERY, REJECT, RENDERING_FAILURE).
+    async fn setup_ses_events(
+        &self,
+        ctx: &Context<'_>,
+        brand_id: OpaqueId<BrandTag>,
+    ) -> Result<SesSetupStatus> {
+        Ok(ses_events::setup(
+            db(ctx),
+            actor(ctx)?,
+            &state(ctx).config.app_url,
+            brand_id.raw(),
+        )
+        .await?
+        .into())
     }
 
     async fn create_team_member(

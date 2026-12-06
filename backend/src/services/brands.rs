@@ -57,6 +57,33 @@ impl SmtpSecurity {
     }
 }
 
+/// How a brand's campaigns and autoresponders are sent
+/// (`apps.send_method`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SendMethod {
+    #[default]
+    Smtp,
+    /// SES v2 `SendEmail` API with the owner's SES credentials.
+    SesApi,
+}
+
+impl SendMethod {
+    pub fn as_db(self) -> &'static str {
+        match self {
+            Self::Smtp => crate::services::mailer::SEND_METHOD_SMTP,
+            Self::SesApi => crate::services::mailer::SEND_METHOD_SES,
+        }
+    }
+
+    pub fn of(brand: &apps::Model) -> Self {
+        if brand.send_method == crate::services::mailer::SEND_METHOD_SES {
+            Self::SesApi
+        } else {
+            Self::Smtp
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SmtpInput {
     pub host: Option<String>,
@@ -101,6 +128,8 @@ pub struct BrandInput {
     pub custom_domain_protocol: Option<String>,
     pub custom_domain_enabled: Option<bool>,
     pub smtp: Option<SmtpInput>,
+    /// `None` keeps the stored method (SMTP on create).
+    pub send_method: Option<SendMethod>,
     /// `None` = unlimited.
     pub allocated_quota: Option<i32>,
     pub restrictions: Option<Restrictions>,
@@ -206,6 +235,9 @@ fn apply(a: &mut apps::ActiveModel, input: BrandInput, name: String) -> AppResul
             a.smtp_password = Set(if pw.is_empty() { None } else { Some(pw) });
         }
     }
+    if let Some(m) = input.send_method {
+        a.send_method = Set(m.as_db().to_string());
+    }
     let quota = input.allocated_quota.filter(|q| *q >= 0).unwrap_or(-1);
     let had_quota =
         matches!(&a.allocated_quota, sea_orm::ActiveValue::Unchanged(Some(q)) if *q >= 0);
@@ -221,6 +253,25 @@ fn apply(a: &mut apps::ActiveModel, input: BrandInput, name: String) -> AppResul
         a.campaigns_only = Set(flag(r.campaigns_only));
         a.templates_only = Set(flag(r.templates_only));
         a.lists_only = Set(flag(r.lists_only));
+    }
+    Ok(())
+}
+
+/// SES API sending needs the owner's SES credentials.
+async fn check_send_method<C: ConnectionTrait>(
+    db: &C,
+    owner_id: Option<i32>,
+    method: Option<SendMethod>,
+) -> AppResult<()> {
+    if method == Some(SendMethod::SesApi)
+        && crate::services::ses_events::credentials(db, owner_id)
+            .await?
+            .is_none()
+    {
+        return Err(AppError::validation(
+            "sendMethod",
+            "Add your Amazon SES credentials in account settings before sending through the SES API",
+        ));
     }
     Ok(())
 }
@@ -273,8 +324,10 @@ pub async fn create<C: ConnectionTrait>(
         return Err(AppError::Forbidden);
     }
     let name = validate_input(&input)?;
+    check_send_method(db, Some(actor.owner_id), input.send_method).await?;
     let mut a = apps::ActiveModel {
         user_id: Set(Some(actor.owner_id)),
+        send_method: Set(SendMethod::Smtp.as_db().to_string()),
         app_key: Set(Some(crate::utils::crypto::random_alphanumeric(30))),
         current_quota: Set(Some(0)),
         opens_tracking: Set(Some(1)),
@@ -304,6 +357,7 @@ pub async fn update<C: ConnectionTrait>(
     actor.require(Area::BrandAdmin)?;
     let row = authz::brand(db, actor, id).await?;
     let name = validate_input(&input)?;
+    check_send_method(db, row.user_id, input.send_method).await?;
     let mut a: apps::ActiveModel = row.into();
     apply(&mut a, input, name)?;
     Ok(a.update(db).await?)
