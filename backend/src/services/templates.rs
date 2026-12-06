@@ -86,8 +86,11 @@ pub async fn create<C: ConnectionTrait>(
         user_id: Set(Some(actor.owner_id)),
         app: Set(Some(brand_id)),
         template_name: Set(Some(name)),
+        plain_text: Set(input
+            .html_text
+            .as_deref()
+            .map(|h| crate::services::plain_text::or_generate(input.plain_text.clone(), h))),
         html_text: Set(input.html_text),
-        plain_text: Set(input.plain_text),
         template_json: Set(input.template_json),
         from_name: Set(input.from_name),
         from_email: Set(input.from_email),
@@ -110,10 +113,15 @@ pub async fn update<C: ConnectionTrait>(
     if let Some(name) = patch.name {
         active.template_name = Set(Some(validate_name(&name)?));
     }
-    if let Some(v) = patch.html_text {
+    if let Some(v) = patch.html_text.clone() {
         active.html_text = Set(Some(v));
     }
-    if let Some(v) = patch.plain_text {
+    if let Some(html) = patch.html_text.as_deref() {
+        active.plain_text = Set(Some(crate::services::plain_text::or_generate(
+            patch.plain_text.clone(),
+            html,
+        )));
+    } else if let Some(v) = patch.plain_text {
         active.plain_text = Set(Some(v));
     }
     if let Some(v) = patch.template_json {

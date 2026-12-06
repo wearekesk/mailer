@@ -658,8 +658,11 @@ pub async fn update_content<C: ConnectionTrait>(
         return Err(AppError::validation("html", "Content is too large"));
     }
     let mut a: campaigns::ActiveModel = row.into();
+    a.plain_text = Set(Some(crate::services::plain_text::or_generate(
+        content.plain_text,
+        &content.html,
+    )));
     a.html_text = Set(Some(content.html));
-    a.plain_text = Set(content.plain_text);
     a.template_json = Set(content.template_json);
     // Edited content must be re-checked.
     a.ignore_checks = Set(Some(0));
@@ -1452,7 +1455,7 @@ pub async fn send_test_email(
         .filter(|p| !p.trim().is_empty())
         .unwrap_or_else(|| "[TEST]".to_string());
     let mailer = crate::services::scheduler::brand_mailer(Some(&brand));
-    let plain = t.plain_text.unwrap_or_default();
+    let plain = crate::services::plain_text::or_generate(t.plain_text, &t.html);
     for to in recipients {
         let sub = sample
             .clone()

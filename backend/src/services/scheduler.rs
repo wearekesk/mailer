@@ -348,7 +348,7 @@ async fn send_batch(
     .await;
     let subject = c.subject.clone().unwrap_or_default();
     let html = c.html_text.clone().unwrap_or_default();
-    let plain = c.plain_text.clone().unwrap_or_default();
+    let plain = crate::services::plain_text::or_generate(c.plain_text.clone(), &html);
     let from_email = c.from_email.clone().unwrap_or_default();
     let reply_to = c
         .reply_to
@@ -687,7 +687,10 @@ async fn send_autoresponder(
             &ctx,
             email.title.as_deref().unwrap_or(""),
             email.html_text.as_deref().unwrap_or(""),
-            email.plain_text.as_deref().unwrap_or(""),
+            &crate::services::plain_text::or_generate(
+                email.plain_text.clone(),
+                email.html_text.as_deref().unwrap_or(""),
+            ),
             email.links_tracking.unwrap_or(1) != 0,
             email.opens_tracking.unwrap_or(1) != 0,
         )

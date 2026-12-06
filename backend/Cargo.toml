@@ -99,3 +99,4 @@ schemars = "1.2"
 
 # MJML support
 mrml = "7.0"
+html2text = "0.17"

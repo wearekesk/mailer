@@ -91,6 +91,18 @@ pub struct TemplatesQuery;
 
 #[Object]
 impl TemplatesQuery {
+    /// Plain-text version of an HTML email body (what's sent as the
+    /// text/plain part when no custom text is written).
+    async fn plain_text_from_html(&self, ctx: &Context<'_>, html: String) -> Result<String> {
+        actor(ctx)?;
+        if html.len() > crate::services::remote_fetch::MAX_BODY_BYTES {
+            return Err(
+                crate::utils::errors::AppError::validation("html", "Content is too large").into(),
+            );
+        }
+        Ok(crate::services::plain_text::from_html(&html))
+    }
+
     async fn template(
         &self,
         ctx: &Context<'_>,

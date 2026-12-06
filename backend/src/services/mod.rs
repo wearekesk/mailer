@@ -16,6 +16,7 @@ pub mod mailer;
 pub mod media;
 pub mod pagination;
 pub mod personalization;
+pub mod plain_text;
 pub mod preview;
 pub mod public;
 pub mod rate_limit;

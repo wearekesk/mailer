@@ -432,8 +432,11 @@ async fn apply_input<C: ConnectionTrait>(
         a.segs_excl = Set(ids_csv(&ids));
     }
     if let Some(c) = input.content {
+        a.plain_text = Set(Some(crate::services::plain_text::or_generate(
+            c.plain_text,
+            &c.html,
+        )));
         a.html_text = Set(Some(c.html));
-        a.plain_text = Set(c.plain_text);
         a.template_json = Set(c.template_json);
     }
     Ok(())
@@ -486,8 +489,11 @@ pub async fn update_email_content<C: ConnectionTrait>(
         return Err(AppError::validation("html", "Content is too large"));
     }
     let mut a: ares_emails::ActiveModel = row.into();
+    a.plain_text = Set(Some(crate::services::plain_text::or_generate(
+        content.plain_text,
+        &content.html,
+    )));
     a.html_text = Set(Some(content.html));
-    a.plain_text = Set(content.plain_text);
     a.template_json = Set(content.template_json);
     Ok(a.update(db).await?)
 }
