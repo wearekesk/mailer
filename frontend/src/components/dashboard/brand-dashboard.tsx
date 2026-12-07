@@ -103,7 +103,7 @@ export function BrandDashboard({ brandId }: { brandId: string }) {
           loading={isPending}
           label="Avg. open rate"
           value={formatPercent(dash?.avgOpenRate)}
-          hint="Unique opens per recipient"
+          hint="Unique opens per recipient (text-only campaigns excluded)"
         />
         <KpiCard
           loading={isPending}
@@ -154,7 +154,7 @@ export function BrandDashboard({ brandId }: { brandId: string }) {
                       <ItemTitle className="truncate">{c.title}</ItemTitle>
                       <ItemDescription className="truncate">
                         {c.status === "SENT"
-                          ? `Sent ${formatRelative(c.sentAt)} · ${formatPercent(c.stats.openRate)} opens · ${formatPercent(c.stats.clickRate)} clicks`
+                          ? `Sent ${formatRelative(c.sentAt)} · ${c.stats.opensTracked ? `${formatPercent(c.stats.openRate)} opens · ` : ""}${formatPercent(c.stats.clickRate)} clicks`
                           : c.status === "SCHEDULED"
                             ? `Scheduled for ${formatDateTime(c.scheduledAt)}`
                             : c.subject}

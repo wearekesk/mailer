@@ -10,7 +10,9 @@ use sea_orm::{
 };
 
 use crate::database::entities::content_versions;
+use crate::database::entities::email_format::EmailFormat;
 use crate::services::content_versions::{Owner, Snapshot, VersionMode};
+use crate::services::email_content;
 
 use crate::auth::{Actor, Scope};
 use crate::database::entities::{campaigns, template};
@@ -26,6 +28,7 @@ pub struct TemplateInput {
     pub html_text: Option<String>,
     pub plain_text: Option<String>,
     pub template_json: Option<serde_json::Value>,
+    pub format: EmailFormat,
     pub from_name: Option<String>,
     pub from_email: Option<String>,
     pub reply_to: Option<String>,
@@ -38,6 +41,7 @@ pub struct TemplatePatch {
     pub html_text: Option<String>,
     pub plain_text: Option<String>,
     pub template_json: Option<serde_json::Value>,
+    pub format: Option<EmailFormat>,
     pub from_name: Option<String>,
     pub from_email: Option<String>,
     pub reply_to: Option<String>,
@@ -83,6 +87,7 @@ fn snapshot(t: &template::Model) -> Snapshot {
         html: t.html_text.clone(),
         plain_text: t.plain_text.clone(),
         subject: None,
+        format: t.body_format,
     }
 }
 
@@ -95,23 +100,26 @@ pub async fn create(
     actor.require(Scope::TemplatesWrite)?;
     authz::brand(db, actor, brand_id).await?;
     let name = validate_name(&input.name)?;
-    crate::services::personalization::validate_email(
-        input.html_text.as_deref(),
-        input.plain_text.as_deref(),
-        None,
-    )?;
-    let has_content = input.html_text.is_some() || input.template_json.is_some();
+    let has_content =
+        input.html_text.is_some() || input.plain_text.is_some() || input.template_json.is_some();
+    let body = if has_content {
+        email_content::prepare(input.format, input.html_text, input.plain_text)?
+    } else {
+        email_content::Prepared {
+            html: None,
+            plain: None,
+            replace_design: true,
+        }
+    };
     let txn = db.begin().await?;
     let row = template::ActiveModel {
         user_id: Set(Some(actor.owner_id)),
         app: Set(Some(brand_id)),
         template_name: Set(Some(name)),
-        plain_text: Set(input
-            .html_text
-            .as_deref()
-            .map(|h| crate::services::plain_text::or_generate(input.plain_text.clone(), h))),
-        html_text: Set(input.html_text),
+        plain_text: Set(body.plain),
+        html_text: Set(body.html),
         template_json: Set(input.template_json),
+        body_format: Set(input.format),
         from_name: Set(input.from_name),
         from_email: Set(input.from_email),
         reply_to: Set(input.reply_to),
@@ -156,30 +164,39 @@ pub async fn update_with(
 ) -> AppResult<(template::Model, Option<content_versions::Model>)> {
     actor.require(Scope::TemplatesWrite)?;
     let row = authz::template(db, actor, id).await?;
-    crate::services::personalization::validate_email(
-        patch.html_text.as_deref(),
-        patch.plain_text.as_deref(),
-        None,
-    )?;
-    let has_content =
-        patch.html_text.is_some() || patch.plain_text.is_some() || patch.template_json.is_some();
+    let has_content = patch.html_text.is_some()
+        || patch.plain_text.is_some()
+        || patch.template_json.is_some()
+        || patch.format.is_some();
+    let format = patch.format.unwrap_or(row.body_format);
+    let body = if has_content {
+        Some(email_content::merge(
+            format,
+            patch.html_text,
+            patch.plain_text,
+            row.html_text.as_deref(),
+            row.plain_text.as_deref(),
+        )?)
+    } else {
+        None
+    };
     let mut active: template::ActiveModel = row.into();
     if let Some(name) = patch.name {
         active.template_name = Set(Some(validate_name(&name)?));
     }
-    if let Some(v) = patch.html_text.clone() {
-        active.html_text = Set(Some(v));
-    }
-    if let Some(html) = patch.html_text.as_deref() {
-        active.plain_text = Set(Some(crate::services::plain_text::or_generate(
-            patch.plain_text.clone(),
-            html,
-        )));
-    } else if let Some(v) = patch.plain_text {
-        active.plain_text = Set(Some(v));
-    }
-    if let Some(v) = patch.template_json {
-        active.template_json = Set(Some(v));
+    if let Some(body) = body {
+        active.body_format = Set(format);
+        if let Some(v) = body.html {
+            active.html_text = Set(Some(v));
+        }
+        if let Some(v) = body.plain {
+            active.plain_text = Set(Some(v));
+        }
+        if body.replace_design
+            && let Some(v) = patch.template_json
+        {
+            active.template_json = Set(Some(v));
+        }
     }
     if let Some(v) = patch.from_name {
         active.from_name = Set(Some(v));
@@ -258,6 +275,7 @@ pub async fn create_campaign_from<C: ConnectionTrait>(
         html_text: Set(t.html_text),
         plain_text: Set(t.plain_text),
         template_json: Set(t.template_json),
+        body_format: Set(t.body_format),
         query_string: Set(brand.query_string),
         opens_tracking: Set(brand.opens_tracking.or(Some(1))),
         links_tracking: Set(brand.links_tracking.or(Some(1))),

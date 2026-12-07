@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { createPortal } from "react-dom"
 import { useQueryClient } from "@tanstack/react-query"
 import Link from "next/link"
 import { ArrowLeftIcon, CheckIcon, CircleAlertIcon, ExternalLinkIcon, SendIcon } from "lucide-react"
@@ -12,6 +13,8 @@ import {
   type ContentSaveInput,
   type PlainTextState,
 } from "@/components/email-editor/plain-text-panel"
+import { EmailFormatToggle, type EmailFormat } from "@/components/email-editor/email-format"
+import { TestSendDialog } from "@/components/email-editor/test-send-dialog"
 import { UnsavedChangesGuard } from "@/components/email-editor/unsaved-changes-guard"
 import type { EmailEditorHandle } from "@/components/email-editor/email-editor-lazy"
 import { useGuardedRouter } from "@/components/shell/navigation-guard"
@@ -66,6 +69,9 @@ export function TemplateEditor({ brandId, templateId }: { brandId: string; templ
   const template = data?.template
   const [name, setName] = React.useState<string | null>(null)
   const [saveState, setSaveState] = React.useState<SaveState>("idle")
+  const [tab, setTab] = React.useState("design")
+  // Format switch + tabs, rendered by the loaded content into the toolbar.
+  const [formatSlot, setFormatSlot] = React.useState<HTMLDivElement | null>(null)
 
   const saveContent = useSdkMutation("TemplatesUpdateContent", {
     toastOnError: false,
@@ -127,7 +133,7 @@ export function TemplateEditor({ brandId, templateId }: { brandId: string; templ
   const brand = template?.brand
 
   return (
-    <Tabs defaultValue="design" className="flex flex-col gap-0">
+    <Tabs value={tab} onValueChange={(v) => setTab(String(v))} className="flex flex-col gap-0">
       <SetBreadcrumbs brandId={brandId}
         items={[
           { label: "Templates", href: galleryHref },
@@ -153,10 +159,7 @@ export function TemplateEditor({ brandId, templateId }: { brandId: string; templ
             className="h-8 max-w-64"
           />
         )}
-        <TabsList className="hidden md:inline-flex">
-          <TabsTrigger value="design">Design</TabsTrigger>
-          <TabsTrigger value="plain">Plain text</TabsTrigger>
-        </TabsList>
+        <div ref={setFormatSlot} className="hidden items-center gap-2 md:flex" />
         <SaveBadge state={saveState} />
         <div className="ml-auto flex items-center gap-2">
           {template && (
@@ -195,9 +198,16 @@ export function TemplateEditor({ brandId, templateId }: { brandId: string; templ
       </div>
       {/* Definite height: viewport − site header (56px) − toolbar (49px). */}
       {template ? (
-        <TemplateContentTabs template={template} brandId={brandId} save={save} onDirty={(d) => {
-          if (d) setSaveState((s) => (s === "saving" ? s : "idle"))
-        }} />
+        <TemplateContentTabs
+          template={template}
+          brandId={brandId}
+          save={save}
+          onDirty={(d) => {
+            if (d) setSaveState((s) => (s === "saving" ? s : "idle"))
+          }}
+          setTab={setTab}
+          toolbarSlot={formatSlot}
+        />
       ) : (
         <div className="h-[calc(100svh-105px)] min-h-[480px]">
           <Skeleton className="size-full rounded-none" />
@@ -215,18 +225,43 @@ function TemplateContentTabs({
   brandId,
   save,
   onDirty,
+  setTab,
+  toolbarSlot,
 }: {
   template: LoadedTemplate
   brandId: string
   save: (content: ContentSaveInput) => Promise<void>
   onDirty: (dirty: boolean) => void
+  setTab: (tab: string) => void
+  toolbarSlot: HTMLElement | null
 }) {
   const plain: PlainTextState = usePlainTextContent({
     templateJson: template.templateJson,
     html: template.html,
     plainText: template.plainText,
+    format: template.format,
     save,
   })
+  const format = plain.format
+  React.useEffect(() => {
+    if (template.format === "PLAIN") setTab("plain")
+  }, [template.format, setTab])
+
+  async function changeFormat(next: EmailFormat) {
+    try {
+      await editorRef.current?.save()
+      const { fromDesign } = await plain.setFormat(next)
+      setTab(next === "PLAIN" ? "plain" : "design")
+      if (fromDesign)
+        toast.add({
+          title: "Started from your design",
+          description: "The design is kept; switch back to HTML any time.",
+          type: "success",
+        })
+    } catch {
+      // The save handler already reported it.
+    }
+  }
   const editorRef = React.useRef<EmailEditorHandle>(null)
   const [editorDirty, setEditorDirty] = React.useState(false)
   const plainFlush = plain.flush
@@ -236,6 +271,34 @@ function TemplateContentTabs({
   }, [plainFlush])
   return (
     <>
+      {toolbarSlot &&
+        createPortal(
+          <>
+            <EmailFormatToggle value={format} onChange={(f) => void changeFormat(f)} />
+            {format === "BOTH" && (
+              <TabsList>
+                <TabsTrigger value="design">Design</TabsTrigger>
+                <TabsTrigger value="plain">Plain text</TabsTrigger>
+              </TabsList>
+            )}
+            {format === "PLAIN" && (
+              <TestSendDialog
+                size="sm"
+                disabled={!plain.text.trim()}
+                input={() => ({
+                  brandId,
+                  subject: template.name,
+                  plainText: plain.text,
+                  format: "PLAIN",
+                  fromName: template.fromName,
+                  fromEmail: template.fromEmail,
+                  replyTo: template.replyTo,
+                })}
+              />
+            )}
+          </>,
+          toolbarSlot
+        )}
       <UnsavedChangesGuard dirty={editorDirty || plain.dirty} flush={flush} />
       <TabsContent value="design" keepMounted className="h-[calc(100svh-105px)] min-h-[480px]">
           <EmailEditorLazy
@@ -245,12 +308,21 @@ function TemplateContentTabs({
             templateJson={template.templateJson}
             legacyHtml={template.html}
             onSave={plain.onDesignSave}
+            onRestored={(v) => {
+              plain.adoptRestored(v)
+              setTab(v.format === "PLAIN" ? "plain" : "design")
+            }}
             onDirtyChange={(d) => {
               setEditorDirty(d)
               onDirty(d)
             }}
             onError={(error) => toast.add({ title: "Editor error", description: error.message, type: "error" })}
-            testEmail={{ subject: template.name, fromName: template.fromName, fromEmail: template.fromEmail }}
+            testEmail={{
+              subject: template.name,
+              fromName: template.fromName,
+              fromEmail: template.fromEmail,
+              format: format === "HTML" ? "HTML" : "BOTH",
+            }}
           />
       </TabsContent>
       <TabsContent value="plain" className="h-[calc(100svh-105px)] min-h-[480px] overflow-y-auto">

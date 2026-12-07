@@ -158,6 +158,8 @@ export type SchemaAutoresponderEmail = {
   delayUnit: SchemaDelayUnit;
   enabled: Scalars['Boolean']['output'];
   excludedSegments: SchemaSegmentConnection;
+  /** Which body parts are sent. */
+  format: SchemaEmailFormat;
   fromEmail: Maybe<Scalars['String']['output']>;
   fromName: Maybe<Scalars['String']['output']>;
   html: Maybe<Scalars['String']['output']>;
@@ -548,6 +550,8 @@ export type SchemaCampaign = {
   audience: SchemaCampaignAudience;
   brand: SchemaBrand;
   createdAt: Maybe<Scalars['DateTime']['output']>;
+  /** Which body parts are sent. */
+  format: SchemaEmailFormat;
   fromEmail: Scalars['String']['output'];
   fromName: Scalars['String']['output'];
   html: Maybe<Scalars['String']['output']>;
@@ -710,6 +714,11 @@ export type SchemaCampaignReport = {
   openRate: Scalars['Float']['output'];
   /** Subscribers who opened, by first open. */
   opened: SchemaRecipientEngagementConnection;
+  /**
+   * False for plain-text emails: there is no tracking pixel, so open and
+   * click-to-open rates are not meaningful.
+   */
+  opensTracked: Scalars['Boolean']['output'];
   recipients: Scalars['Int']['output'];
   /** Rejected by the provider (SES Reject / Rendering Failure). */
   rejected: Scalars['Int']['output'];
@@ -856,6 +865,8 @@ export type SchemaCampaignStats = {
   complained: Scalars['Int']['output'];
   /** 0..1 */
   openRate: Scalars['Float']['output'];
+  /** False for plain-text campaigns (no tracking pixel). */
+  opensTracked: Scalars['Boolean']['output'];
   recipients: Scalars['Int']['output'];
   uniqueClicks: Scalars['Int']['output'];
   uniqueOpens: Scalars['Int']['output'];
@@ -921,6 +932,8 @@ export type SchemaContentVersion = {
   /** Templatical `TemplateContent` (null for legacy HTML-only content). */
   content: Maybe<Scalars['JSON']['output']>;
   createdAt: Scalars['DateTime']['output'];
+  /** Body format at the time (`BOTH` for versions from before formats). */
+  format: SchemaEmailFormat;
   html: Maybe<Scalars['String']['output']>;
   id: Scalars['ContentVersionId']['output'];
   /** Recorded by a content save (`true`) rather than asked for. */
@@ -1116,12 +1129,27 @@ export type SchemaDisplayConditionDef = {
 
 /** Email body as stored by the Templatical editor: JSON + compiled HTML. */
 export type SchemaEmailContentInput = {
-  /** Compiled, sendable HTML. */
-  html: Scalars['String']['input'];
+  /** Defaults to `BOTH`. */
+  format?: SchemaEmailFormat;
+  /**
+   * Compiled, sendable HTML. May be empty for `PLAIN` (the stored design
+   * is kept).
+   */
+  html?: Scalars['String']['input'];
+  /** Text body. Null/empty under `BOTH` generates it from the HTML. */
   plainText?: InputMaybe<Scalars['String']['input']>;
   /** Templatical TemplateContent JSON. Null for legacy HTML-only content. */
   templateJson?: InputMaybe<Scalars['JSON']['input']>;
 };
+
+/** Which body parts an email is sent with. */
+export type SchemaEmailFormat =
+  /** HTML plus a plain-text alternative; the email app picks. */
+  | 'BOTH'
+  /** HTML only (`text/html`). */
+  | 'HTML'
+  /** Text only (`text/plain`). Opens can't be tracked. */
+  | 'PLAIN';
 
 export type SchemaHousekeepingAction =
   /** Remove duplicate emails within the list. */
@@ -2758,9 +2786,11 @@ export type SchemaSendTestEmailInput = {
   brandId: Scalars['BrandId']['input'];
   /** When set, attachments and from/reply-to come from the campaign. */
   campaignId?: InputMaybe<Scalars['CampaignId']['input']>;
+  /** Defaults to `BOTH`. */
+  format?: SchemaEmailFormat;
   fromEmail?: InputMaybe<Scalars['String']['input']>;
   fromName?: InputMaybe<Scalars['String']['input']>;
-  html: Scalars['String']['input'];
+  html?: Scalars['String']['input'];
   /** Personalize with this list's custom fields/sample subscriber. */
   listId?: InputMaybe<Scalars['ListId']['input']>;
   plainText?: InputMaybe<Scalars['String']['input']>;
@@ -3086,6 +3116,8 @@ export type SchemaTeamMemberInput = {
 export type SchemaTemplate = {
   __typename?: 'Template';
   brand: SchemaBrand;
+  /** Which body parts are sent. */
+  format: SchemaEmailFormat;
   fromEmail: Maybe<Scalars['String']['output']>;
   fromName: Maybe<Scalars['String']['output']>;
   html: Maybe<Scalars['String']['output']>;
@@ -3443,12 +3475,27 @@ export type DeviceKind =
 
 /** Email body as stored by the Templatical editor: JSON + compiled HTML. */
 export type EmailContentInput = {
-  /** Compiled, sendable HTML. */
-  html: string;
+  /** Defaults to `BOTH`. */
+  format?: EmailFormat;
+  /**
+   * Compiled, sendable HTML. May be empty for `PLAIN` (the stored design
+   * is kept).
+   */
+  html?: string;
+  /** Text body. Null/empty under `BOTH` generates it from the HTML. */
   plainText?: string | null | undefined;
   /** Templatical TemplateContent JSON. Null for legacy HTML-only content. */
   templateJson?: unknown;
 };
+
+/** Which body parts an email is sent with. */
+export type EmailFormat =
+  /** HTML plus a plain-text alternative; the email app picks. */
+  | 'BOTH'
+  /** HTML only (`text/html`). */
+  | 'HTML'
+  /** Text only (`text/plain`). Opens can't be tracked. */
+  | 'PLAIN';
 
 export type HousekeepingAction =
   /** Remove duplicate emails within the list. */
@@ -3629,9 +3676,11 @@ export type SendTestEmailInput = {
   brandId: string;
   /** When set, attachments and from/reply-to come from the campaign. */
   campaignId?: string | null | undefined;
+  /** Defaults to `BOTH`. */
+  format?: EmailFormat;
   fromEmail?: string | null | undefined;
   fromName?: string | null | undefined;
-  html: string;
+  html?: string;
   /** Personalize with this list's custom fields/sample subscriber. */
   listId?: string | null | undefined;
   plainText?: string | null | undefined;
@@ -4038,7 +4087,7 @@ export type AutorespondersEmailQueryVariables = Exact<{
 }>;
 
 
-export type AutorespondersEmailQuery = { autoresponderEmail: { id: string, subject: string, fromName: string | null, fromEmail: string | null, replyTo: string | null, html: string | null, plainText: string | null, templateJson: unknown, delayAmount: number, delayUnit: DelayUnit, timezone: string | null, enabled: boolean, trackOpens: boolean, trackClicks: boolean, recipients: number, previewUrl: string, segments: { nodes: Array<{ id: string, name: string }> }, excludedSegments: { nodes: Array<{ id: string, name: string }> }, attachments: Array<{ filename: string, size: number, url: string }>, autoresponder: { id: string, name: string, type: AutoresponderType, list: { id: string, name: string, brand: { id: string, fromName: string | null, fromEmail: string | null, replyTo: string | null }, segments: { nodes: Array<{ id: string, name: string }> } } } } | null };
+export type AutorespondersEmailQuery = { autoresponderEmail: { id: string, subject: string, fromName: string | null, fromEmail: string | null, replyTo: string | null, html: string | null, plainText: string | null, format: EmailFormat, templateJson: unknown, delayAmount: number, delayUnit: DelayUnit, timezone: string | null, enabled: boolean, trackOpens: boolean, trackClicks: boolean, recipients: number, previewUrl: string, segments: { nodes: Array<{ id: string, name: string }> }, excludedSegments: { nodes: Array<{ id: string, name: string }> }, attachments: Array<{ filename: string, size: number, url: string }>, autoresponder: { id: string, name: string, type: AutoresponderType, list: { id: string, name: string, brand: { id: string, fromName: string | null, fromEmail: string | null, replyTo: string | null }, segments: { nodes: Array<{ id: string, name: string }> } } } } | null };
 
 export type AutorespondersCreateMutationVariables = Exact<{
   input: CreateAutoresponderInput;
@@ -4207,7 +4256,7 @@ export type BrandSetupSesEventsMutationVariables = Exact<{
 
 export type BrandSetupSesEventsMutation = { setupSesEvents: { state: SesSetupState, configurationSet: string | null, topicArn: string | null, webhookUrl: string, eventTypes: Array<string>, subscriptionConfirmed: boolean, error: string | null } };
 
-export type CampaignRowFieldsFragment = { id: string, title: string, subject: string, label: string | null, status: CampaignStatus, recipients: number, toSend: number, scheduledAt: string | null, sentAt: string | null, createdAt: string | null, timezone: string | null, stats: { recipients: number, openRate: number, clickRate: number, uniqueOpens: number, uniqueClicks: number } };
+export type CampaignRowFieldsFragment = { id: string, title: string, subject: string, label: string | null, status: CampaignStatus, recipients: number, toSend: number, scheduledAt: string | null, sentAt: string | null, createdAt: string | null, timezone: string | null, stats: { recipients: number, opensTracked: boolean, openRate: number, clickRate: number, uniqueOpens: number, uniqueClicks: number } };
 
 export type CampaignListQueryVariables = Exact<{
   brandId: string;
@@ -4220,7 +4269,7 @@ export type CampaignListQueryVariables = Exact<{
 }>;
 
 
-export type CampaignListQuery = { brand: { id: string, name: string, campaigns: { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, edges: Array<{ cursor: string, node: { id: string, title: string, subject: string, label: string | null, status: CampaignStatus, recipients: number, toSend: number, scheduledAt: string | null, sentAt: string | null, createdAt: string | null, timezone: string | null, stats: { recipients: number, openRate: number, clickRate: number, uniqueOpens: number, uniqueClicks: number } } }> } } | null };
+export type CampaignListQuery = { brand: { id: string, name: string, campaigns: { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, edges: Array<{ cursor: string, node: { id: string, title: string, subject: string, label: string | null, status: CampaignStatus, recipients: number, toSend: number, scheduledAt: string | null, sentAt: string | null, createdAt: string | null, timezone: string | null, stats: { recipients: number, opensTracked: boolean, openRate: number, clickRate: number, uniqueOpens: number, uniqueClicks: number } } }> } } | null };
 
 export type CampaignNewDefaultsQueryVariables = Exact<{
   brandId: string;
@@ -4253,14 +4302,14 @@ export type CampaignDeleteMutation = { deleteCampaign: boolean };
 
 export type CampaignAttachmentFieldsFragment = { filename: string, size: number, url: string };
 
-export type CampaignEditFieldsFragment = { id: string, title: string, label: string | null, subject: string, fromName: string, fromEmail: string, replyTo: string, status: CampaignStatus, html: string | null, plainText: string | null, templateJson: unknown, queryString: string | null, trackOpens: boolean, trackClicks: boolean, scheduledAt: string | null, timezone: string | null, ignoreLinkChecks: boolean, previewUrl: string, attachments: Array<{ filename: string, size: number, url: string }>, audience: { lists: { nodes: Array<{ id: string }> }, excludedLists: { nodes: Array<{ id: string }> }, segments: { nodes: Array<{ id: string }> }, excludedSegments: { nodes: Array<{ id: string }> } } };
+export type CampaignEditFieldsFragment = { id: string, title: string, label: string | null, subject: string, fromName: string, fromEmail: string, replyTo: string, status: CampaignStatus, html: string | null, plainText: string | null, format: EmailFormat, templateJson: unknown, queryString: string | null, trackOpens: boolean, trackClicks: boolean, scheduledAt: string | null, timezone: string | null, ignoreLinkChecks: boolean, previewUrl: string, attachments: Array<{ filename: string, size: number, url: string }>, audience: { lists: { nodes: Array<{ id: string }> }, excludedLists: { nodes: Array<{ id: string }> }, segments: { nodes: Array<{ id: string }> }, excludedSegments: { nodes: Array<{ id: string }> } } };
 
 export type CampaignEditQueryVariables = Exact<{
   id: string;
 }>;
 
 
-export type CampaignEditQuery = { campaign: { id: string, title: string, label: string | null, subject: string, fromName: string, fromEmail: string, replyTo: string, status: CampaignStatus, html: string | null, plainText: string | null, templateJson: unknown, queryString: string | null, trackOpens: boolean, trackClicks: boolean, scheduledAt: string | null, timezone: string | null, ignoreLinkChecks: boolean, previewUrl: string, brand: { id: string, name: string }, attachments: Array<{ filename: string, size: number, url: string }>, audience: { lists: { nodes: Array<{ id: string }> }, excludedLists: { nodes: Array<{ id: string }> }, segments: { nodes: Array<{ id: string }> }, excludedSegments: { nodes: Array<{ id: string }> } } } | null };
+export type CampaignEditQuery = { campaign: { id: string, title: string, label: string | null, subject: string, fromName: string, fromEmail: string, replyTo: string, status: CampaignStatus, html: string | null, plainText: string | null, format: EmailFormat, templateJson: unknown, queryString: string | null, trackOpens: boolean, trackClicks: boolean, scheduledAt: string | null, timezone: string | null, ignoreLinkChecks: boolean, previewUrl: string, brand: { id: string, name: string }, attachments: Array<{ filename: string, size: number, url: string }>, audience: { lists: { nodes: Array<{ id: string }> }, excludedLists: { nodes: Array<{ id: string }> }, segments: { nodes: Array<{ id: string }> }, excludedSegments: { nodes: Array<{ id: string }> } } } | null };
 
 export type CampaignAudienceOptionsQueryVariables = Exact<{
   brandId: string;
@@ -4290,7 +4339,7 @@ export type CampaignUpdateMutationVariables = Exact<{
 }>;
 
 
-export type CampaignUpdateMutation = { updateCampaign: { id: string, title: string, label: string | null, subject: string, fromName: string, fromEmail: string, replyTo: string, status: CampaignStatus, html: string | null, plainText: string | null, templateJson: unknown, queryString: string | null, trackOpens: boolean, trackClicks: boolean, scheduledAt: string | null, timezone: string | null, ignoreLinkChecks: boolean, previewUrl: string, attachments: Array<{ filename: string, size: number, url: string }>, audience: { lists: { nodes: Array<{ id: string }> }, excludedLists: { nodes: Array<{ id: string }> }, segments: { nodes: Array<{ id: string }> }, excludedSegments: { nodes: Array<{ id: string }> } } } };
+export type CampaignUpdateMutation = { updateCampaign: { id: string, title: string, label: string | null, subject: string, fromName: string, fromEmail: string, replyTo: string, status: CampaignStatus, html: string | null, plainText: string | null, format: EmailFormat, templateJson: unknown, queryString: string | null, trackOpens: boolean, trackClicks: boolean, scheduledAt: string | null, timezone: string | null, ignoreLinkChecks: boolean, previewUrl: string, attachments: Array<{ filename: string, size: number, url: string }>, audience: { lists: { nodes: Array<{ id: string }> }, excludedLists: { nodes: Array<{ id: string }> }, segments: { nodes: Array<{ id: string }> }, excludedSegments: { nodes: Array<{ id: string }> } } } };
 
 export type CampaignUpdateContentMutationVariables = Exact<{
   id: string;
@@ -4306,7 +4355,7 @@ export type CampaignUpdateAudienceMutationVariables = Exact<{
 }>;
 
 
-export type CampaignUpdateAudienceMutation = { updateCampaignAudience: { id: string, title: string, label: string | null, subject: string, fromName: string, fromEmail: string, replyTo: string, status: CampaignStatus, html: string | null, plainText: string | null, templateJson: unknown, queryString: string | null, trackOpens: boolean, trackClicks: boolean, scheduledAt: string | null, timezone: string | null, ignoreLinkChecks: boolean, previewUrl: string, attachments: Array<{ filename: string, size: number, url: string }>, audience: { lists: { nodes: Array<{ id: string }> }, excludedLists: { nodes: Array<{ id: string }> }, segments: { nodes: Array<{ id: string }> }, excludedSegments: { nodes: Array<{ id: string }> } } } };
+export type CampaignUpdateAudienceMutation = { updateCampaignAudience: { id: string, title: string, label: string | null, subject: string, fromName: string, fromEmail: string, replyTo: string, status: CampaignStatus, html: string | null, plainText: string | null, format: EmailFormat, templateJson: unknown, queryString: string | null, trackOpens: boolean, trackClicks: boolean, scheduledAt: string | null, timezone: string | null, ignoreLinkChecks: boolean, previewUrl: string, attachments: Array<{ filename: string, size: number, url: string }>, audience: { lists: { nodes: Array<{ id: string }> }, excludedLists: { nodes: Array<{ id: string }> }, segments: { nodes: Array<{ id: string }> }, excludedSegments: { nodes: Array<{ id: string }> } } } };
 
 export type CampaignScheduleMutationVariables = Exact<{
   id: string;
@@ -4384,7 +4433,7 @@ export type CampaignReportQueryVariables = Exact<{
 }>;
 
 
-export type CampaignReportQuery = { campaign: { id: string, title: string, subject: string, label: string | null, status: CampaignStatus, fromName: string, fromEmail: string, recipients: number, toSend: number, sentAt: string | null, scheduledAt: string | null, timezone: string | null, previewUrl: string, webVersionUrl: string | null, brand: { id: string, name: string }, report: { title: string, subject: string, sentAt: string | null, fromName: string | null, fromEmail: string | null, recipients: number, toSend: number, sent: number, delivered: number, deliveryTracked: boolean, unopened: number, uniqueOpens: number, totalOpens: number, uniqueClicks: number, totalClicks: number, machineOpens: number, machineClicks: number, unsubscribed: number, bounced: number, bouncedHard: number, bouncedSoft: number, complained: number, rejected: number, deliveryRate: number, bounceRate: number, complaintRate: number, unsubscribeRate: number, openRate: number, clickRate: number, clickToOpenRate: number, score: number, geoAttribution: string | null, lists: Array<{ id: string, name: string }>, segments: Array<{ id: string, name: string }>, scoreBreakdown: Array<{ label: string, impact: number, value: number }>, devices: Array<{ kind: DeviceKind, count: number }>, clients: Array<{ name: string, count: number }>, topCountries: Array<{ country: string, count: number }>, topRegions: Array<{ name: string, count: number }>, topCities: Array<{ name: string, count: number }>, timeline: Array<{ at: string, opens: number, clicks: number }> } } | null };
+export type CampaignReportQuery = { campaign: { id: string, title: string, subject: string, label: string | null, status: CampaignStatus, fromName: string, fromEmail: string, recipients: number, toSend: number, sentAt: string | null, scheduledAt: string | null, timezone: string | null, previewUrl: string, webVersionUrl: string | null, brand: { id: string, name: string }, report: { title: string, subject: string, sentAt: string | null, fromName: string | null, fromEmail: string | null, recipients: number, toSend: number, sent: number, delivered: number, deliveryTracked: boolean, opensTracked: boolean, unopened: number, uniqueOpens: number, totalOpens: number, uniqueClicks: number, totalClicks: number, machineOpens: number, machineClicks: number, unsubscribed: number, bounced: number, bouncedHard: number, bouncedSoft: number, complained: number, rejected: number, deliveryRate: number, bounceRate: number, complaintRate: number, unsubscribeRate: number, openRate: number, clickRate: number, clickToOpenRate: number, score: number, geoAttribution: string | null, lists: Array<{ id: string, name: string }>, segments: Array<{ id: string, name: string }>, scoreBreakdown: Array<{ label: string, impact: number, value: number }>, devices: Array<{ kind: DeviceKind, count: number }>, clients: Array<{ name: string, count: number }>, topCountries: Array<{ country: string, count: number }>, topRegions: Array<{ name: string, count: number }>, topCities: Array<{ name: string, count: number }>, timeline: Array<{ at: string, opens: number, clicks: number }> } } | null };
 
 export type ReportEngagementPageFragment = { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ subscriberId: string, email: string, name: string | null, firstAt: string | null, lastAt: string | null, count: number }> };
 
@@ -4502,7 +4551,7 @@ export type DashboardOverviewQueryVariables = Exact<{
 }>;
 
 
-export type DashboardOverviewQuery = { brand: { id: string, name: string, stats: { listCount: number, subscriberCount: number, campaignCount: number, sentLast30Days: number }, dashboard: { totalSubscribers: number, subscriberDelta: number, campaignsSent: number, recipients: number, avgOpenRate: number, avgClickRate: number, series: Array<{ date: string, sent: number, opens: number, clicks: number, subscribed: number, unsubscribed: number }> }, campaigns: { nodes: Array<{ id: string, title: string, subject: string, status: CampaignStatus, sentAt: string | null, scheduledAt: string | null, createdAt: string | null, stats: { recipients: number, openRate: number, clickRate: number } }> }, lists: { totalCount: number, nodes: Array<{ id: string, name: string, counts: { active: number, total: number } }> } } | null };
+export type DashboardOverviewQuery = { brand: { id: string, name: string, stats: { listCount: number, subscriberCount: number, campaignCount: number, sentLast30Days: number }, dashboard: { totalSubscribers: number, subscriberDelta: number, campaignsSent: number, recipients: number, avgOpenRate: number, avgClickRate: number, series: Array<{ date: string, sent: number, opens: number, clicks: number, subscribed: number, unsubscribed: number }> }, campaigns: { nodes: Array<{ id: string, title: string, subject: string, status: CampaignStatus, sentAt: string | null, scheduledAt: string | null, createdAt: string | null, stats: { recipients: number, opensTracked: boolean, openRate: number, clickRate: number } }> }, lists: { totalCount: number, nodes: Array<{ id: string, name: string, counts: { active: number, total: number } }> } } | null };
 
 export type DeliverabilitySuppressionsQueryVariables = Exact<{
   brandId: string;
@@ -4714,7 +4763,7 @@ export type RestoreContentVersionMutationVariables = Exact<{
 }>;
 
 
-export type RestoreContentVersionMutation = { restoreContentVersion: { id: string, createdAt: string, content: unknown, html: string | null } };
+export type RestoreContentVersionMutation = { restoreContentVersion: { id: string, createdAt: string, content: unknown, html: string | null, plainText: string | null, format: EmailFormat } };
 
 export type ImportJobFieldsFragment = { id: string, mode: ImportMode, status: ImportStatus, filename: string | null, totalRows: number | null, processedRows: number, affected: number, skipped: number, error: string | null, skippedRowsUrl: string | null, startedAt: string, finishedAt: string | null };
 
@@ -5052,7 +5101,7 @@ export type TemplatesEditorQueryVariables = Exact<{
 }>;
 
 
-export type TemplatesEditorQuery = { template: { id: string, name: string, html: string | null, plainText: string | null, templateJson: unknown, fromName: string | null, fromEmail: string | null, replyTo: string | null, brand: { id: string, name: string, fromName: string | null, fromEmail: string | null } } | null };
+export type TemplatesEditorQuery = { template: { id: string, name: string, html: string | null, plainText: string | null, format: EmailFormat, templateJson: unknown, fromName: string | null, fromEmail: string | null, replyTo: string | null, brand: { id: string, name: string, fromName: string | null, fromEmail: string | null } } | null };
 
 export type TemplatesBrandDefaultsQueryVariables = Exact<{
   brandId: string;
@@ -5258,6 +5307,7 @@ export const CampaignRowFieldsFragmentDoc = `
   timezone
   stats {
     recipients
+    opensTracked
     openRate
     clickRate
     uniqueOpens
@@ -5284,6 +5334,7 @@ export const CampaignEditFieldsFragmentDoc = `
   status
   html
   plainText
+  format
   templateJson
   queryString
   trackOpens
@@ -6085,6 +6136,7 @@ export const AutorespondersEmailDocument = `
     replyTo
     html
     plainText
+    format
     templateJson
     delayAmount
     delayUnit
@@ -6475,6 +6527,7 @@ export const CampaignListDocument = `
   timezone
   stats {
     recipients
+    opensTracked
     openRate
     clickRate
     uniqueOpens
@@ -6544,6 +6597,7 @@ fragment CampaignEditFields on Campaign {
   status
   html
   plainText
+  format
   templateJson
   queryString
   trackOpens
@@ -6641,6 +6695,7 @@ fragment CampaignEditFields on Campaign {
   status
   html
   plainText
+  format
   templateJson
   queryString
   trackOpens
@@ -6704,6 +6759,7 @@ fragment CampaignEditFields on Campaign {
   status
   html
   plainText
+  format
   templateJson
   queryString
   trackOpens
@@ -6857,6 +6913,7 @@ export const CampaignReportDocument = `
       sent
       delivered
       deliveryTracked
+      opensTracked
       unopened
       uniqueOpens
       totalOpens
@@ -7190,6 +7247,7 @@ export const DashboardOverviewDocument = `
         createdAt
         stats {
           recipients
+          opensTracked
           openRate
           clickRate
         }
@@ -7564,6 +7622,8 @@ export const RestoreContentVersionDocument = `
     createdAt
     content
     html
+    plainText
+    format
   }
 }
     `;
@@ -8268,6 +8328,7 @@ export const TemplatesEditorDocument = `
     name
     html
     plainText
+    format
     templateJson
     fromName
     fromEmail

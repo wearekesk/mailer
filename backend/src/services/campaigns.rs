@@ -26,6 +26,7 @@ use sea_orm::{
 };
 
 use crate::auth::{Actor, Scope};
+use crate::database::entities::email_format::EmailFormat;
 use crate::database::entities::{
     apps, blocked_domains, campaigns, content_versions, links, lists, queue, subscribers,
     suppression_list, template, tracking_events,
@@ -417,6 +418,7 @@ pub struct EmailContent {
     pub template_json: Option<serde_json::Value>,
     pub html: String,
     pub plain_text: Option<String>,
+    pub format: EmailFormat,
 }
 
 // ── Validation helpers ──────────────────────────────────────────────────────
@@ -609,6 +611,7 @@ pub async fn create<C: ConnectionTrait>(
         reply_to: Set(Some(reply_to)),
         html_text: Set(tpl.as_ref().and_then(|t| t.html_text.clone())),
         plain_text: Set(tpl.as_ref().and_then(|t| t.plain_text.clone())),
+        body_format: Set(tpl.as_ref().map(|t| t.body_format).unwrap_or_default()),
         template_json: Set(tpl.and_then(|t| t.template_json)),
         query_string: Set(brand.query_string.clone()),
         opens_tracking: Set(Some(brand.opens_tracking.unwrap_or(1))),
@@ -673,17 +676,24 @@ pub async fn update_content_with(
     actor.require(Scope::CampaignsWrite)?;
     let row = authz::campaign(db, actor, id).await?;
     ensure_editable(&row)?;
-    if content.html.len() > remote_fetch::MAX_BODY_BYTES {
-        return Err(AppError::validation("html", "Content is too large"));
-    }
-    personalization::validate_email(Some(&content.html), content.plain_text.as_deref(), None)?;
-    let mut a: campaigns::ActiveModel = row.into();
-    a.plain_text = Set(Some(crate::services::plain_text::or_generate(
+    let body = crate::services::email_content::merge(
+        content.format,
+        Some(content.html),
         content.plain_text,
-        &content.html,
-    )));
-    a.html_text = Set(Some(content.html));
-    a.template_json = Set(content.template_json);
+        row.html_text.as_deref(),
+        row.plain_text.as_deref(),
+    )?;
+    let mut a: campaigns::ActiveModel = row.into();
+    a.body_format = Set(content.format);
+    if let Some(v) = body.html {
+        a.html_text = Set(Some(v));
+    }
+    if let Some(v) = body.plain {
+        a.plain_text = Set(Some(v));
+    }
+    if body.replace_design {
+        a.template_json = Set(content.template_json);
+    }
     // Edited content must be re-checked.
     a.ignore_checks = Set(Some(0));
     let txn = db.begin().await?;
@@ -698,6 +708,7 @@ pub async fn update_content_with(
             html: row.html_text.clone(),
             plain_text: row.plain_text.clone(),
             subject: row.subject.clone(),
+            format: row.body_format,
         },
         mode,
     )
@@ -758,6 +769,7 @@ pub async fn duplicate(
         plain_text: Set(c.plain_text.clone()),
         html_text: Set(c.html_text.clone()),
         template_json: Set(c.template_json.clone()),
+        body_format: Set(c.body_format),
         query_string: Set(c.query_string.clone()),
         wysiwyg: Set(c.wysiwyg),
         lists: Set(c.lists.clone().filter(|_| is_set(&c.lists))),
@@ -921,16 +933,13 @@ pub async fn unschedule<C: ConnectionTrait>(
 }
 
 fn ensure_content(c: &campaigns::Model) -> AppResult<()> {
-    if c.html_text
-        .as_deref()
-        .map(str::trim)
-        .unwrap_or("")
-        .is_empty()
-    {
-        return Err(AppError::validation(
-            "html",
-            "The campaign has no content yet",
-        ));
+    use crate::services::email_content::{has_body, missing_body};
+    if !has_body(
+        c.body_format,
+        c.html_text.as_deref(),
+        c.plain_text.as_deref(),
+    ) {
+        return Err(missing_body(c.body_format, "The campaign"));
     }
     if c.subject.as_deref().map(str::trim).unwrap_or("").is_empty() {
         return Err(AppError::validation(
@@ -1120,6 +1129,7 @@ pub async fn save_as_template(
             html_text: c.html_text,
             plain_text: c.plain_text,
             template_json: c.template_json,
+            format: c.body_format,
             from_name: c.from_name,
             from_email: c.from_email,
             reply_to: c.reply_to,
@@ -1344,10 +1354,23 @@ pub async fn check_links<C: ConnectionTrait>(
 
     actor.require(Scope::CampaignsRead)?;
     let c = authz::campaign(db, actor, id).await?;
-    let html = c.html_text.unwrap_or_default();
-    let links: Vec<String> = extract_links(&html)
+    // Links of every part the format sends, HTML first, de-duplicated.
+    let mut links: Vec<String> = Vec::new();
+    if c.body_format.has_html() {
+        links.extend(extract_links(c.html_text.as_deref().unwrap_or_default()));
+    }
+    if c.body_format.has_text() {
+        let text = c.plain_text.as_deref().unwrap_or_default();
+        links.extend(
+            crate::services::plain_text::find_urls(text)
+                .into_iter()
+                .map(|r| text[r].to_string()),
+        );
+    }
+    let mut seen = std::collections::HashSet::new();
+    let links: Vec<String> = links
         .into_iter()
-        .filter(|h| !is_skippable_link(h))
+        .filter(|h| !is_skippable_link(h) && seen.insert(h.clone()))
         .take(50)
         .collect();
     let timeout = std::time::Duration::from_secs(8);
@@ -1396,6 +1419,7 @@ pub struct TestEmail {
     pub subject: String,
     pub html: String,
     pub plain_text: Option<String>,
+    pub format: EmailFormat,
     pub from_name: Option<String>,
     pub from_email: Option<String>,
     pub reply_to: Option<String>,
@@ -1457,8 +1481,11 @@ pub async fn send_test_email(
     }
     let brand = authz::brand(db, actor, t.brand_id).await?;
     let recipients = test_recipients(&t.recipients)?;
-    if t.html.trim().is_empty() {
-        return Err(AppError::validation("html", "The email has no content"));
+    if !crate::services::email_content::has_body(t.format, Some(&t.html), t.plain_text.as_deref()) {
+        return Err(crate::services::email_content::missing_body(
+            t.format,
+            "The email",
+        ));
     }
 
     let mut from_name = opt_trim(t.from_name).or(brand.from_name.clone());
@@ -1503,7 +1530,13 @@ pub async fn send_test_email(
     // given list (or the campaign's audience lists / the autoresponder's
     // list); sample data otherwise.
     let lists = test_lists(db, actor, &brand, t.list_id, &audience_lists).await?;
-    personalization::validate_email(Some(&t.html), t.plain_text.as_deref(), Some(&t.subject))?;
+    let (html, plain) =
+        crate::services::email_content::sendable(t.format, Some(&t.html), t.plain_text.as_deref());
+    personalization::validate_email(
+        t.format.has_html().then_some(html.as_str()),
+        t.format.has_text().then_some(plain.as_str()),
+        Some(&t.subject),
+    )?;
 
     let prefix = brand
         .test_email_prefix
@@ -1511,9 +1544,8 @@ pub async fn send_test_email(
         .filter(|p| !p.trim().is_empty())
         .unwrap_or_else(|| "[TEST]".to_string());
     let mailer = crate::services::scheduler::mailer_for(db, Some(&brand)).await;
-    let plain = crate::services::plain_text::or_generate(t.plain_text, &t.html);
     let subject_tpl = personalization::Prepared::new(&t.subject);
-    let html_tpl = personalization::Prepared::new(&t.html);
+    let html_tpl = personalization::Prepared::new(&html);
     let plain_tpl = personalization::Prepared::new(&plain);
     let mut segments =
         personalization::SegmentCache::for_bodies(&[&subject_tpl, &html_tpl, &plain_tpl]);
@@ -1564,6 +1596,7 @@ pub async fn send_test_email(
             plain: personalization::render_text(&plain_tpl, &ctx),
             attachments: files.clone(),
             headers,
+            format: t.format,
             ..Default::default()
         };
         mailer.send(email).await.map_err(|e| {
@@ -1685,6 +1718,12 @@ pub async fn web_version(
         personalization::render(c.subject.as_deref().unwrap_or(""), &ctx),
         c.title.clone().unwrap_or_default(),
     );
+    if !c.body_format.has_html() {
+        let text = c.plain_text.unwrap_or_default();
+        return Ok(crate::services::plain_text::to_web_html(
+            &personalization::render_text(&personalization::Prepared::new(&text), &ctx),
+        ));
+    }
     let html = c
         .html_text
         .filter(|h| !h.trim().is_empty())
@@ -1750,6 +1789,7 @@ mod tests {
             subject: None,
             plain_text: None,
             html_text: None,
+            body_format: EmailFormat::Both,
             query_string: None,
             sent: None,
             to_send: None,
@@ -2043,5 +2083,194 @@ mod quota_tests {
             out.push(h.await.unwrap());
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod format_db_tests {
+    use super::*;
+    use crate::auth::{ActorKind, BrandScope, ScopeSet};
+    use crate::database::entities::{links, login};
+    use crate::services::content_versions as cv;
+    use crate::services::personalization::{self as p, LinkCache};
+    use crate::services::templates::{self as tpl, TemplateInput};
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+
+    /// Body formats end to end against Postgres. Needs
+    /// `MAILER_TEST_DATABASE_URL`; skipped otherwise.
+    #[tokio::test]
+    async fn db_body_format_flows_and_shared_links() {
+        let Some(db) = crate::database::test_db().await else {
+            return;
+        };
+        let user = login::ActiveModel {
+            name: Set(Some("Fmt".into())),
+            username: Set(Some(format!(
+                "fmt-{}@example.com",
+                Utc::now().timestamp_nanos_opt().unwrap_or_default()
+            ))),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let actor = Actor {
+            user_id: user.id,
+            owner_id: user.id,
+            kind: ActorKind::ApiKey,
+            scope: BrandScope::Owned,
+            scopes: ScopeSet::all(),
+            account_owner: true,
+        };
+        let brand = apps::ActiveModel {
+            user_id: Set(Some(user.id)),
+            app_name: Set(Some("Formats".into())),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+
+        // Rows written without a format read as `both` (migration default).
+        let legacy = campaigns::ActiveModel {
+            app: Set(Some(brand.id)),
+            html_text: Set(Some("<p>Hi</p>".into())),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        assert_eq!(legacy.body_format, EmailFormat::Both);
+
+        // Template (plain) → campaign → duplicate keep the format.
+        let t = tpl::create(
+            &db,
+            &actor,
+            brand.id,
+            TemplateInput {
+                name: "Plain".into(),
+                plain_text: Some("Hello https://a.test/post".into()),
+                format: EmailFormat::Plain,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(t.body_format, EmailFormat::Plain);
+        assert_eq!(t.html_text, None);
+        let c = create(
+            &db,
+            &actor,
+            brand.id,
+            CreateCampaign {
+                title: "T".into(),
+                subject: "S".into(),
+                from_name: "F".into(),
+                from_email: "f@example.com".into(),
+                reply_to: "f@example.com".into(),
+                template_id: Some(t.id),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(c.body_format, EmailFormat::Plain);
+        ensure_content(&c).unwrap();
+        let copy = duplicate(&db, &actor, &std::env::temp_dir(), c.id)
+            .await
+            .unwrap();
+        assert_eq!(copy.body_format, EmailFormat::Plain);
+
+        // A plain campaign without text isn't ready.
+        let (empty, _) = update_content_with(
+            &db,
+            &actor,
+            copy.id,
+            EmailContent {
+                plain_text: Some("  ".into()),
+                format: EmailFormat::Plain,
+                ..Default::default()
+            },
+            cv::VersionMode::Auto,
+        )
+        .await
+        .unwrap();
+        assert!(ensure_content(&empty).is_err());
+
+        // Switching to `both` keeps going; restoring the plain version
+        // brings the format back.
+        let (_, plain_version) = update_content_with(
+            &db,
+            &actor,
+            c.id,
+            EmailContent {
+                plain_text: Some("Hello again".into()),
+                format: EmailFormat::Plain,
+                ..Default::default()
+            },
+            cv::VersionMode::Explicit { label: None },
+        )
+        .await
+        .unwrap();
+        let (both, _) = update_content_with(
+            &db,
+            &actor,
+            c.id,
+            EmailContent {
+                html: "<p>Designed</p>".into(),
+                format: EmailFormat::Both,
+                ..Default::default()
+            },
+            cv::VersionMode::Explicit { label: None },
+        )
+        .await
+        .unwrap();
+        assert_eq!(both.body_format, EmailFormat::Both);
+        assert_eq!(both.plain_text.as_deref(), Some("Designed"));
+        cv::restore(&db, &actor, plain_version.id).await.unwrap();
+        let restored = authz::campaign(&db, &actor, c.id).await.unwrap();
+        assert_eq!(restored.body_format, EmailFormat::Plain);
+        assert_eq!(restored.plain_text.as_deref(), Some("Hello again"));
+        // The design stays stored for switching back.
+        assert_eq!(restored.html_text.as_deref(), Some("<p>Designed</p>"));
+
+        // The same URL in the HTML and text parts is one tracked link.
+        let ctx = p::Context {
+            subscriber_id: 1,
+            campaign_id: c.id,
+            app_url: "https://m.example".into(),
+            ..Default::default()
+        };
+        let mut cache = LinkCache::default();
+        let html = p::rewrite_links_for_send(
+            &db,
+            r#"<a href="https://a.test/post">Read</a>"#,
+            &ctx,
+            &mut cache,
+        )
+        .await
+        .unwrap();
+        let text_src = "Read https://a.test/post.";
+        let text = p::rewrite_text_links(
+            &db,
+            text_src,
+            &ctx,
+            &p::text_link_targets(text_src),
+            &mut cache,
+        )
+        .await
+        .unwrap();
+        let rows = links::Entity::find()
+            .filter(links::Column::CampaignId.eq(c.id))
+            .all(&db)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        let tracked = text
+            .strip_prefix("Read ")
+            .and_then(|t| t.strip_suffix('.'))
+            .unwrap();
+        assert!(tracked.starts_with("https://m.example/t/"), "{text}");
+        assert!(html.contains(&format!(r#"href="{tracked}""#)), "{html}");
     }
 }

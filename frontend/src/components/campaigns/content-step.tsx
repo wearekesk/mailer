@@ -10,6 +10,7 @@ import {
   usePlainTextContent,
   type ContentSaveInput,
 } from "@/components/email-editor/plain-text-panel"
+import { EmailFormatToggle, type EmailFormat } from "@/components/email-editor/email-format"
 import { UnsavedChangesGuard } from "@/components/email-editor/unsaved-changes-guard"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -215,8 +216,28 @@ export function ContentStep({
     templateJson: campaign.templateJson,
     html: campaign.html,
     plainText: campaign.plainText,
+    format: campaign.format,
     save,
   })
+  const format = plain.format
+  const [tab, setTab] = React.useState(format === "PLAIN" ? "plain" : "design")
+
+  async function changeFormat(next: EmailFormat) {
+    try {
+      // Save pending design edits first so the switch works from the latest HTML.
+      await editorRef.current?.save()
+      const { fromDesign } = await plain.setFormat(next)
+      setTab(next === "PLAIN" ? "plain" : "design")
+      if (fromDesign)
+        toast.add({
+          title: "Started from your design",
+          description: "The design is kept; switch back to HTML any time.",
+          type: "success",
+        })
+    } catch {
+      // The save handler already reported it.
+    }
+  }
 
   // Save editor edits and hand-written plain text before navigating away.
   const plainFlush = plain.flush
@@ -236,16 +257,19 @@ export function ContentStep({
   }
 
   return (
-    <Tabs defaultValue="design" className="flex flex-col gap-0">
+    <Tabs value={tab} onValueChange={(v) => setTab(String(v))} className="flex flex-col gap-0">
       <UnsavedChangesGuard dirty={dirty || plain.dirty} flush={flush} />
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-4">
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b px-4">
         <div className="flex items-center gap-2">
-          <TabsList>
-            <TabsTrigger value="design">Design</TabsTrigger>
-            <TabsTrigger value="plain">Plain text</TabsTrigger>
-          </TabsList>
+          <EmailFormatToggle value={format} onChange={(f) => void changeFormat(f)} />
+          {format === "BOTH" && (
+            <TabsList>
+              <TabsTrigger value="design">Design</TabsTrigger>
+              <TabsTrigger value="plain">Plain text</TabsTrigger>
+            </TabsList>
+          )}
           <SaveBadge state={saveState} />
-          <ImportHtmlDialog brandId={brandId} onImported={importHtml} />
+          {format !== "PLAIN" && <ImportHtmlDialog brandId={brandId} onImported={importHtml} />}
         </div>
         <div className="flex items-center gap-2">{toolbar}</div>
       </div>
@@ -260,6 +284,10 @@ export function ContentStep({
           legacyHtml={doc.html}
           listId={firstListId}
           onSave={plain.onDesignSave}
+          onRestored={(v) => {
+            plain.adoptRestored(v)
+            setTab(v.format === "PLAIN" ? "plain" : "design")
+          }}
           onDirtyChange={(d) => {
             setDirty(d)
             if (d) setSaveState((s) => (s === "saving" ? s : "idle"))
@@ -270,6 +298,7 @@ export function ContentStep({
             campaignId: campaign.id,
             fromName: campaign.fromName,
             fromEmail: campaign.fromEmail,
+            format: format === "HTML" ? "HTML" : "BOTH",
           }}
         />
       </TabsContent>

@@ -159,6 +159,11 @@ impl AutoresponderEmail {
         self.0.html_text.as_deref()
     }
 
+    /// Which body parts are sent.
+    async fn format(&self) -> crate::graphql::common::EmailFormat {
+        self.0.body_format.into()
+    }
+
     async fn plain_text(&self) -> Option<&str> {
         self.0.plain_text.as_deref()
     }

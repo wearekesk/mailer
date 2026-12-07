@@ -288,6 +288,12 @@ impl CampaignReport {
         self.summary.header.from_email.as_deref()
     }
 
+    /// False for plain-text emails: there is no tracking pixel, so open and
+    /// click-to-open rates are not meaningful.
+    async fn opens_tracked(&self) -> bool {
+        !self.summary.header.opens_untracked
+    }
+
     /// Audience lists (the autoresponder's list for autoresponder emails).
     async fn lists(&self) -> Vec<ReportAudienceList> {
         self.summary

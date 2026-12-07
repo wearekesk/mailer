@@ -15,6 +15,7 @@ fragment CampaignEditFields on Campaign {
   status
   html
   plainText
+  format
   templateJson
   queryString
   trackOpens

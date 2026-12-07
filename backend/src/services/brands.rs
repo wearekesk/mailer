@@ -807,7 +807,10 @@ pub async fn dashboard<C: ConnectionTrait>(
         let (opens, clicks) = engagers.get(&c.id).copied().unwrap_or((0, 0));
         recipients += r;
         if r > 0 {
-            open_rates.push((opens as f64 / r as f64).min(1.0));
+            // Plain-text campaigns have no pixel: leave them out of opens.
+            if c.body_format.tracks_opens() {
+                open_rates.push((opens as f64 / r as f64).min(1.0));
+            }
             click_rates.push((clicks as f64 / r as f64).min(1.0));
         }
         if let Some(b) = day_of(*ts).and_then(|d| buckets.get_mut(&d)) {

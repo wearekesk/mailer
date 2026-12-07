@@ -178,17 +178,27 @@ export function DetailsStep({ campaign, onNext }: { campaign: EditableCampaign; 
     />
   )
 
-  const toggle = (name: "trackOpens" | "trackClicks", label: string, description: string) => (
+  const toggle = (
+    name: "trackOpens" | "trackClicks",
+    label: string,
+    description: string,
+    unavailable?: string
+  ) => (
     <Controller
       name={name}
       control={form.control}
       render={({ field }) => (
-        <Field orientation="horizontal">
+        <Field orientation="horizontal" data-disabled={unavailable ? true : undefined}>
           <FieldContent>
             <FieldLabel htmlFor={`details-${name}`}>{label}</FieldLabel>
-            <FieldDescription>{description}</FieldDescription>
+            <FieldDescription>{unavailable ?? description}</FieldDescription>
           </FieldContent>
-          <Switch id={`details-${name}`} checked={field.value} onCheckedChange={field.onChange} />
+          <Switch
+            id={`details-${name}`}
+            checked={unavailable ? false : field.value}
+            disabled={!!unavailable}
+            onCheckedChange={field.onChange}
+          />
         </Field>
       )}
     />
@@ -243,7 +253,12 @@ export function DetailsStep({ campaign, onNext }: { campaign: EditableCampaign; 
               <FieldSet>
                 <FieldLegend variant="label">Tracking</FieldLegend>
                 <FieldGroup>
-                  {toggle("trackOpens", "Track opens", "Adds an invisible pixel to measure opens.")}
+                  {toggle(
+                    "trackOpens",
+                    "Track opens",
+                    "Adds an invisible pixel to measure opens.",
+                    campaign.format === "PLAIN" ? "Text-only emails can't track opens (there is no pixel)." : undefined
+                  )}
                   {toggle("trackClicks", "Track clicks", "Rewrites links to count clicks per URL.")}
                 </FieldGroup>
               </FieldSet>

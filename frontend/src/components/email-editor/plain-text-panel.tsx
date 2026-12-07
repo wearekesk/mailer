@@ -9,14 +9,17 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { useSdkQuery } from "@/lib/graphql/hooks"
+import { sdk } from "@/lib/graphql/sdk"
+import type { EmailFormat } from "./email-format"
 import { MergeTagTextarea, useMergeTagOptions } from "./merge-tag-picker"
 
 /** Content as sent to campaign/template/autoresponder content mutations. */
 export interface ContentSaveInput {
   templateJson: unknown
   html: string
-  /** `null` = let the backend generate it from the HTML. */
+  /** `null` = let the backend generate it from the HTML (`BOTH`). */
   plainText: string | null
+  format: EmailFormat
 }
 
 const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim()
@@ -24,22 +27,31 @@ const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").tr
 type Mode = "auto" | "manual"
 
 /**
- * Plain-text alternative state shared by the campaign, template and
- * autoresponder editors. Auto mode sends `plainText: null` so the backend
- * (html2text) generates it; manual mode sends the sender-written text.
+ * Body format and plain-text state shared by the campaign, template and
+ * autoresponder editors. Under `BOTH`, auto mode sends `plainText: null` so
+ * the backend (html2text) generates it; manual mode sends the sender-written
+ * text. `PLAIN` is always manual: the text is the whole email.
  */
 export function usePlainTextContent({
   templateJson,
   html,
   plainText,
-  save,
+  format: initialFormat,
+  save: saveContent,
 }: {
   templateJson: unknown
   html: string | null | undefined
   plainText: string | null | undefined
+  format: EmailFormat
   save: (content: ContentSaveInput) => Promise<void>
 }) {
   const latest = React.useRef({ templateJson, html: html ?? "" })
+  const [format, setFormatState] = React.useState<EmailFormat>(initialFormat)
+  const formatRef = React.useRef(initialFormat)
+  const save = React.useCallback(
+    (content: Omit<ContentSaveInput, "format">) => saveContent({ ...content, format: formatRef.current }),
+    [saveContent]
+  )
   const [choice, setChoice] = React.useState<Mode | null>(norm(plainText) ? null : "auto")
   const [text, setText] = React.useState(plainText ?? "")
   const [previewHtml, setPreviewHtml] = React.useState(html ?? "")
@@ -53,14 +65,16 @@ export function usePlainTextContent({
 
   // Initial mode: auto when the stored text equals what the backend generates from the stored HTML.
   const mode: Mode | "loading" =
-    choice ??
+    format === "PLAIN"
+      ? "manual"
+      : (choice ??
     (!previewHtml.trim()
       ? "manual"
       : generated === undefined
         ? "loading"
         : norm(generated) === norm(plainText)
           ? "auto"
-          : "manual")
+          : "manual"))
 
   const state = React.useRef({ mode, text })
   React.useEffect(() => {
@@ -150,12 +164,80 @@ export function usePlainTextContent({
   const replaceDesign = React.useCallback(
     async (content: { templateJson: unknown; html: string }) => {
       latest.current = content
+      if (formatRef.current === "PLAIN") {
+        await save({ ...content, plainText: state.current.text })
+        return
+      }
       await regenerate()
     },
-    [regenerate]
+    [regenerate, save]
   )
 
+  /** Text generated from the latest saved design ("" without one). */
+  const textFromDesign = React.useCallback(async () => {
+    const h = latest.current.html
+    if (!h.trim()) return ""
+    return (await sdk().PlainTextFromHtml({ html: h })).plainTextFromHtml
+  }, [])
+
+  /**
+   * Switch the body format and save. Switching to text only with no text yet
+   * starts from the design; returns whether it did.
+   */
+  const setFormat = React.useCallback(
+    async (next: EmailFormat) => {
+      if (timer.current) clearTimeout(timer.current)
+      const cur = state.current
+      let text = cur.mode === "auto" ? (generated ?? "") : cur.text
+      let fromDesign = false
+      if (next === "PLAIN" && !text.trim()) {
+        text = await textFromDesign()
+        fromDesign = !!text.trim()
+      }
+      const keepManual = next === "PLAIN" || cur.mode !== "auto"
+      if (keepManual) {
+        setText(text)
+        setChoice("manual")
+      }
+      formatRef.current = next
+      setFormatState(next)
+      pendingText.current = null
+      setTextDirty(false)
+      await save({ ...latest.current, plainText: keepManual ? text : null })
+      return { fromDesign }
+    },
+    [generated, save, textFromDesign]
+  )
+
+  /** Take over a restored version's format and text (already saved by the server). */
+  const adoptRestored = React.useCallback(
+    (v: { format: EmailFormat; plainText: string | null }) => {
+      if (timer.current) clearTimeout(timer.current)
+      pendingText.current = null
+      setTextDirty(false)
+      formatRef.current = v.format
+      setFormatState(v.format)
+      setText(v.plainText ?? "")
+      // Under BOTH, re-derive auto vs manual from the restored text.
+      setChoice(v.format === "PLAIN" ? "manual" : null)
+      setPreviewHtml(latest.current.html)
+    },
+    []
+  )
+
+  /** Replace the hand-written text with text generated from the design. */
+  const fillFromDesign = React.useCallback(async () => {
+    const t = await textFromDesign()
+    if (t.trim()) editText(t)
+  }, [editText, textFromDesign])
+
   return {
+    format,
+    setFormat,
+    adoptRestored,
+    fillFromDesign,
+    /** A design has been saved (text can be generated from it). */
+    hasDesign: () => latest.current.html.trim().length > 0,
     mode,
     text,
     generated,
@@ -186,6 +268,43 @@ export function PlainTextPanel({
 }) {
   const tags = useMergeTagOptions(brandId, listId)
   const auto = state.mode === "auto"
+
+  if (state.format === "PLAIN") {
+    return (
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 md:p-6">
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="plain-text-body">Email text</FieldLabel>
+            <MergeTagTextarea
+              id="plain-text-body"
+              value={state.text}
+              onValueChange={state.editText}
+              tags={tags}
+              placeholder="Write your email…"
+              className="min-h-[28rem] font-mono text-sm"
+              actions={
+                state.hasDesign() ? (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    type="button"
+                    onClick={() => void state.fillFromDesign().catch(() => undefined)}
+                  >
+                    <RefreshCwIcon data-icon="inline-start" />
+                    Replace with text from design
+                  </Button>
+                ) : undefined
+              }
+            />
+            <FieldDescription>
+              This is the whole email, sent as plain text. Links are click-tracked; opens can&apos;t be tracked.
+              Saved automatically as you type.
+            </FieldDescription>
+          </Field>
+        </FieldGroup>
+      </div>
+    )
+  }
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 md:p-6">

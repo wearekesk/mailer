@@ -35,6 +35,7 @@ query DashboardOverview($id: BrandId!, $days: Int) {
         createdAt
         stats {
           recipients
+          opensTracked
           openRate
           clickRate
         }

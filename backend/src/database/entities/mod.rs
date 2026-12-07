@@ -9,6 +9,7 @@ pub mod blocked_domains;
 pub mod campaigns;
 pub mod content_versions;
 pub mod deliveries;
+pub mod email_format;
 pub mod links;
 pub mod lists;
 pub mod login;

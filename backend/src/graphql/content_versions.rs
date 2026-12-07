@@ -93,6 +93,11 @@ impl ContentVersion {
         self.0.version.plain_text.as_deref()
     }
 
+    /// Body format at the time (`BOTH` for versions from before formats).
+    async fn format(&self) -> crate::graphql::common::EmailFormat {
+        self.0.version.body_format.unwrap_or_default().into()
+    }
+
     /// Subject at the time (campaigns and autoresponder emails).
     async fn subject(&self) -> Option<&str> {
         self.0.version.subject.as_deref()

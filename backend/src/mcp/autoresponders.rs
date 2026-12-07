@@ -14,7 +14,7 @@ use rmcp::{
 use serde::{Deserialize, Serialize};
 
 use super::MailerMcpServer;
-use super::common::{Ack, actor, err};
+use super::common::{Ack, FormatArg, actor, err, new_content_format};
 use crate::database::entities::{ares, ares_emails};
 use crate::services::autoresponders::{self as svc, AresType, DelayUnit};
 use crate::services::campaigns::{EmailContent, parse_ids};
@@ -93,6 +93,9 @@ pub struct AresEmailOut {
     pub recipients: i32,
     pub html: Option<String>,
     pub plain_text: Option<String>,
+    /// `plain` (text only; opens can't be tracked), `html` (HTML only) or
+    /// `both` (HTML plus plain text).
+    pub format: FormatArg,
 }
 
 impl From<ares_emails::Model> for AresEmailOut {
@@ -122,6 +125,7 @@ impl From<ares_emails::Model> for AresEmailOut {
             recipients: e.recipients.unwrap_or(0),
             html: e.html_text,
             plain_text: e.plain_text,
+            format: e.body_format.into(),
         }
     }
 }
@@ -191,6 +195,10 @@ pub struct EmailFields {
     pub excluded_segment_ids: Option<Vec<OpaqueId<Segment>>>,
     pub html: Option<String>,
     pub plain_text: Option<String>,
+    /// `plain` (text only; opens can't be tracked), `html` (HTML only) or
+    /// `both` (HTML plus plain text). New emails default to `plain`
+    /// when only `plain_text` is given, else `both`.
+    pub format: Option<FormatArg>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -226,16 +234,30 @@ fn email_input(
         None => cur_unit,
     };
     let ids = |v: Option<Vec<OpaqueId<Segment>>>| v.map(|v| v.iter().map(|s| s.raw()).collect());
-    let content = if f.html.is_some() || f.plain_text.is_some() {
+    let content = if f.html.is_some() || f.plain_text.is_some() || f.format.is_some() {
+        let format = match (f.format, cur) {
+            (Some(fmt), _) => fmt.into(),
+            (None, Some(c)) => c.body_format,
+            (None, None) => new_content_format(None, f.html.as_deref(), f.plain_text.as_deref()),
+        };
+        let regenerate = f.html.is_some() && f.plain_text.is_none();
         Some(EmailContent {
-            template_json: None,
+            template_json: if f.html.is_some() {
+                None
+            } else {
+                cur.and_then(|c| c.template_json.clone())
+            },
             html: f
                 .html
                 .or_else(|| cur.and_then(|c| c.html_text.clone()))
                 .unwrap_or_default(),
-            plain_text: f
-                .plain_text
-                .or_else(|| cur.and_then(|c| c.plain_text.clone())),
+            plain_text: if regenerate {
+                None
+            } else {
+                f.plain_text
+                    .or_else(|| cur.and_then(|c| c.plain_text.clone()))
+            },
+            format,
         })
     } else {
         None

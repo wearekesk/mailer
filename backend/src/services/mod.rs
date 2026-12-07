@@ -10,6 +10,7 @@ pub mod captcha;
 pub mod content_versions;
 pub mod deliverability;
 pub mod deliveries;
+pub mod email_content;
 pub mod embed;
 pub mod geo;
 pub mod geo_update;

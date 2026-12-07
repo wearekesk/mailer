@@ -20,6 +20,7 @@ use sea_orm::{
 use serde_json::Value as Json;
 
 use crate::auth::{Actor, Scope};
+use crate::database::entities::email_format::EmailFormat;
 use crate::database::entities::{content_versions as cv, login};
 use crate::services::pagination::{self, Page, PageRequest};
 use crate::services::{authz, autoresponders, campaigns, templates};
@@ -94,6 +95,7 @@ pub struct Snapshot {
     /// Campaign subject / autoresponder email subject; informational (a
     /// restore writes back the body only).
     pub subject: Option<String>,
+    pub format: EmailFormat,
 }
 
 impl Snapshot {
@@ -102,6 +104,7 @@ impl Snapshot {
             && self.html == v.html
             && self.plain_text == v.plain_text
             && self.subject == v.subject
+            && self.format == v.body_format.unwrap_or_default()
     }
 }
 
@@ -165,6 +168,7 @@ pub(crate) async fn record<C: ConnectionTrait>(
             a.html = Set(snap.html);
             a.plain_text = Set(snap.plain_text);
             a.subject = Set(snap.subject);
+            a.body_format = Set(Some(snap.format));
             a.created_by = Set(created_by);
             a.update(db).await?
         }
@@ -185,6 +189,7 @@ pub(crate) async fn record<C: ConnectionTrait>(
                 html: Set(snap.html),
                 plain_text: Set(snap.plain_text),
                 subject: Set(snap.subject),
+                body_format: Set(Some(snap.format)),
                 ..Default::default()
             }
             .insert(db)
@@ -264,6 +269,7 @@ async fn current<C: ConnectionTrait>(
                     html: c.html_text,
                     plain_text: c.plain_text,
                     subject: c.subject,
+                    format: c.body_format,
                 },
             ))
         }
@@ -277,6 +283,7 @@ async fn current<C: ConnectionTrait>(
                     html: t.html_text,
                     plain_text: t.plain_text,
                     subject: None,
+                    format: t.body_format,
                 },
             ))
         }
@@ -290,6 +297,7 @@ async fn current<C: ConnectionTrait>(
                     html: e.html_text,
                     plain_text: e.plain_text,
                     subject: e.title,
+                    format: e.body_format,
                 },
             ))
         }
@@ -422,6 +430,7 @@ pub async fn restore(db: &DatabaseConnection, actor: &Actor, id: i32) -> AppResu
         template_json: row.template_json.clone(),
         html: html.clone(),
         plain_text: row.plain_text.clone(),
+        format: row.body_format.unwrap_or_default(),
     };
     let version = match owner.kind {
         OwnerKind::Campaign => Some(
@@ -438,6 +447,7 @@ pub async fn restore(db: &DatabaseConnection, actor: &Actor, id: i32) -> AppResu
                     html_text: Some(html),
                     plain_text: row.plain_text.clone(),
                     template_json: row.template_json.clone(),
+                    format: Some(row.body_format.unwrap_or_default()),
                     ..Default::default()
                 },
                 mode,
@@ -474,6 +484,7 @@ mod tests {
             html: Some(html.into()),
             plain_text: None,
             subject: None,
+            body_format: None,
         }
     }
 

@@ -10,6 +10,7 @@ pub struct Model {
     pub template_name: Option<String>,
     pub html_text: Option<String>,
     pub plain_text: Option<String>,
+    pub body_format: super::email_format::EmailFormat,
     pub from_name: Option<String>,
     pub from_email: Option<String>,
     pub reply_to: Option<String>,

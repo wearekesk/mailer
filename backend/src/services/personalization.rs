@@ -1180,35 +1180,17 @@ fn resolve_json(v: Json, ctx: &Context) -> Option<Json> {
 
 // ── Click-tracking link rewrite ─────────────────────────────────────────────
 
-/// Walk every `<a href="…">` URL in `html`, insert a row into the `links`
-/// table for each unique URL (so the campaign can later count clicks),
-/// then rewrite the href to point at our `/t/:link/:subscriber/:campaign`
-/// tracker which redirects to the original URL.
-///
-/// Called once per (campaign × subscriber) pair by the scheduler. The first
-/// time a campaign is sent it pre-creates the link rows; subsequent
-/// recipients reuse those rows. Per-recipient links of our own
-/// (unsubscribe, web version, preferences) are left alone.
-pub async fn rewrite_links_for_send(
-    db: &DatabaseConnection,
-    html: &str,
-    ctx: &Context,
-) -> AppResult<String> {
-    let urls = extract_hrefs(html);
-    let own = [
-        ctx.unsubscribe_url(),
-        ctx.webversion_url(),
-        ctx.preferences_url(),
-    ];
+/// Link-row ids by target URL for one send (campaign or autoresponder
+/// email). Shared by the HTML and text parts, so the same URL in either part
+/// is one link in reports; also saves a lookup per URL per recipient.
+#[derive(Debug, Default)]
+pub struct LinkCache(HashMap<String, i32>);
 
-    // Map original URL -> link id (cached per call).
-    let mut url_to_link: HashMap<String, i32> = HashMap::new();
-    for url in &urls {
-        // `url` is the raw attribute text; store and compare the real URL
-        // (`&amp;` → `&`), or the redirect would carry the entities.
-        let target = html_escape::decode_html_entities(url).into_owned();
-        if !is_trackable(&target) || own.contains(&target) {
-            continue;
+impl LinkCache {
+    /// The `links` row for `target` (found or created) of `ctx`'s owner.
+    async fn id(&mut self, db: &DatabaseConnection, ctx: &Context, target: &str) -> AppResult<i32> {
+        if let Some(&id) = self.0.get(target) {
+            return Ok(id);
         }
         let owner = match ctx.ares_email_id {
             Some(id) => links::Column::AresEmailsId.eq(id),
@@ -1216,7 +1198,7 @@ pub async fn rewrite_links_for_send(
         };
         let existing = links::Entity::find()
             .filter(owner)
-            .filter(links::Column::Link.eq(&target))
+            .filter(links::Column::Link.eq(target))
             .one(db)
             .await?;
         let id = match existing {
@@ -1225,18 +1207,65 @@ pub async fn rewrite_links_for_send(
                 let active = links::ActiveModel {
                     campaign_id: Set(ctx.ares_email_id.is_none().then_some(ctx.campaign_id)),
                     ares_emails_id: Set(ctx.ares_email_id),
-                    link: Set(Some(target)),
+                    link: Set(Some(target.to_string())),
                     ..Default::default()
                 };
                 active.insert(db).await?.id
             }
         };
-        url_to_link.insert(url.clone(), id);
+        self.0.insert(target.to_string(), id);
+        Ok(id)
     }
+}
 
-    let app_url = trim_slash(&ctx.app_url).to_string();
-    let subscriber_token = OpaqueId::<Subscriber>::new(ctx.subscriber_id).to_string();
-    let campaign_token = OpaqueId::<Campaign>::new(ctx.campaign_id).to_string();
+/// Per-recipient links of our own (never tracked).
+fn own_urls(ctx: &Context) -> [String; 3] {
+    [
+        ctx.unsubscribe_url(),
+        ctx.webversion_url(),
+        ctx.preferences_url(),
+    ]
+}
+
+/// `/t/:link/:subscriber/:campaign` tracker URL for a link row.
+fn tracked_url(ctx: &Context, link_id: i32) -> String {
+    format!(
+        "{}/t/{}/{}/{}",
+        trim_slash(&ctx.app_url),
+        OpaqueId::<Link>::new(link_id),
+        OpaqueId::<Subscriber>::new(ctx.subscriber_id),
+        OpaqueId::<Campaign>::new(ctx.campaign_id),
+    )
+}
+
+/// Walk every `<a href="…">` URL in `html`, find or create a `links` row
+/// for each unique URL (so the campaign can later count clicks), then
+/// rewrite the href to point at our `/t/:link/:subscriber/:campaign`
+/// tracker which redirects to the original URL.
+///
+/// Called once per (campaign × subscriber) pair by the scheduler.
+/// Per-recipient links of our own (unsubscribe, web version, preferences)
+/// are left alone.
+pub async fn rewrite_links_for_send(
+    db: &DatabaseConnection,
+    html: &str,
+    ctx: &Context,
+    cache: &mut LinkCache,
+) -> AppResult<String> {
+    let urls = extract_hrefs(html);
+    let own = own_urls(ctx);
+
+    // Map raw attribute text -> link id.
+    let mut url_to_link: HashMap<String, i32> = HashMap::new();
+    for url in &urls {
+        // `url` is the raw attribute text; store and compare the real URL
+        // (`&amp;` → `&`), or the redirect would carry the entities.
+        let target = html_escape::decode_html_entities(url).into_owned();
+        if !is_trackable(&target) || own.contains(&target) {
+            continue;
+        }
+        url_to_link.insert(url.clone(), cache.id(db, ctx, &target).await?);
+    }
 
     // Replace each href with a tracked URL. We rewrite a fresh copy rather
     // than streaming so that multiple identical hrefs share the same tracker.
@@ -1245,12 +1274,62 @@ pub async fn rewrite_links_for_send(
         let Some(&link_id) = url_to_link.get(original) else {
             return caps[0].to_string();
         };
-        let link_token = OpaqueId::<Link>::new(link_id).to_string();
-        let tracked = format!("{app_url}/t/{link_token}/{subscriber_token}/{campaign_token}");
-        format!(r#"href="{tracked}""#)
+        format!(r#"href="{}""#, tracked_url(ctx, link_id))
     });
 
     Ok(rewritten.into_owned())
+}
+
+/// The trackable URLs written literally in an unrendered text body (once
+/// per send). URLs that only appear after rendering (subscriber data, our
+/// own per-recipient links) are never tracked.
+pub fn text_link_targets(source: &str) -> std::collections::HashSet<String> {
+    crate::services::plain_text::find_urls(source)
+        .into_iter()
+        .map(|r| source[r].to_string())
+        .filter(|u| is_trackable(u))
+        .collect()
+}
+
+/// Replace URLs of `text` found in `ids` with their tracked URL.
+fn rewrite_text_with(text: &str, ids: &HashMap<&str, String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for r in crate::services::plain_text::find_urls(text) {
+        if let Some(tracked) = ids.get(&text[r.clone()]) {
+            out.push_str(&text[last..r.start]);
+            out.push_str(tracked);
+            last = r.end;
+        }
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
+/// Click tracking for a rendered text body: URLs in `targets` (see
+/// [`text_link_targets`]) point at the tracker, sharing link rows with the
+/// HTML part through `cache`.
+pub async fn rewrite_text_links(
+    db: &DatabaseConnection,
+    text: &str,
+    ctx: &Context,
+    targets: &std::collections::HashSet<String>,
+    cache: &mut LinkCache,
+) -> AppResult<String> {
+    if targets.is_empty() {
+        return Ok(text.to_string());
+    }
+    let own = own_urls(ctx);
+    let mut ids: HashMap<&str, String> = HashMap::new();
+    for r in crate::services::plain_text::find_urls(text) {
+        let url = &text[r];
+        if ids.contains_key(url) || !targets.contains(url) || own.iter().any(|o| o == url) {
+            continue;
+        }
+        let id = cache.id(db, ctx, url).await?;
+        ids.insert(url, tracked_url(ctx, id));
+    }
+    Ok(rewrite_text_with(text, &ids))
 }
 
 fn extract_hrefs(html: &str) -> Vec<String> {
@@ -1364,6 +1443,29 @@ fn month_name(m: u32) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_link_targets_are_literal_trackable_urls() {
+        let src = "Read https://a.test/post. Mail mailto:x@y.test\n\
+                   [1]: https://b.test/x\nhttps://c.test/?id=[ID] [unsubscribe] {{ links.webversion }}";
+        let mut t: Vec<_> = text_link_targets(src).into_iter().collect();
+        t.sort();
+        assert_eq!(t, ["https://a.test/post", "https://b.test/x"]);
+    }
+
+    #[test]
+    fn text_rewrite_replaces_only_known_urls() {
+        let mut ids = HashMap::new();
+        ids.insert("https://a.test/post", "https://m.test/t/L/S/C".to_string());
+        let out = rewrite_text_with(
+            "See https://a.test/post. And https://a.test/post, not https://x.test/",
+            &ids,
+        );
+        assert_eq!(
+            out,
+            "See https://m.test/t/L/S/C. And https://m.test/t/L/S/C, not https://x.test/"
+        );
+    }
 
     fn ctx() -> Context {
         crate::utils::crypto::init_secret("test");

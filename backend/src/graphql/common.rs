@@ -74,3 +74,36 @@ impl From<CaptchaProvider> for crate::services::captcha::Provider {
         }
     }
 }
+
+/// Which body parts an email is sent with.
+#[derive(async_graphql::Enum, Copy, Clone, Eq, PartialEq, Debug, Default)]
+pub enum EmailFormat {
+    /// Text only (`text/plain`). Opens can't be tracked.
+    Plain,
+    /// HTML only (`text/html`).
+    Html,
+    /// HTML plus a plain-text alternative; the email app picks.
+    #[default]
+    Both,
+}
+
+impl From<crate::database::entities::email_format::EmailFormat> for EmailFormat {
+    fn from(f: crate::database::entities::email_format::EmailFormat) -> Self {
+        use crate::database::entities::email_format::EmailFormat as F;
+        match f {
+            F::Plain => Self::Plain,
+            F::Html => Self::Html,
+            F::Both => Self::Both,
+        }
+    }
+}
+
+impl From<EmailFormat> for crate::database::entities::email_format::EmailFormat {
+    fn from(f: EmailFormat) -> Self {
+        match f {
+            EmailFormat::Plain => Self::Plain,
+            EmailFormat::Html => Self::Html,
+            EmailFormat::Both => Self::Both,
+        }
+    }
+}

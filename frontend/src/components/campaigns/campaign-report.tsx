@@ -258,9 +258,9 @@ export function CampaignReport({ brandId, campaignId }: { brandId: string; campa
         <div className="grid grid-cols-1 gap-4 *:data-[slot=card]:shadow-xs @xl/main:grid-cols-2 @3xl/main:grid-cols-4">
           <KpiCard
             label="Opened"
-            value={formatPercent(r.openRate)}
-            footer={`${formatCount(r.uniqueOpens, "person", "people")}`}
-            hint={formatCount(r.totalOpens, "total open")}
+            value={r.opensTracked ? formatPercent(r.openRate) : "Not tracked"}
+            footer={r.opensTracked ? `${formatCount(r.uniqueOpens, "person", "people")}` : "Text-only email"}
+            hint={r.opensTracked ? formatCount(r.totalOpens, "total open") : "Plain text has no tracking pixel"}
           />
           <KpiCard
             label="Clicked"
@@ -270,9 +270,9 @@ export function CampaignReport({ brandId, campaignId }: { brandId: string; campa
           />
           <KpiCard
             label="Click-to-open"
-            value={formatPercent(r.clickToOpenRate)}
+            value={r.opensTracked ? formatPercent(r.clickToOpenRate) : "Not tracked"}
             footer="Clickers among openers"
-            hint={`${formatNumber(r.uniqueClicks)} of ${formatNumber(r.uniqueOpens)}`}
+            hint={r.opensTracked ? `${formatNumber(r.uniqueClicks)} of ${formatNumber(r.uniqueOpens)}` : undefined}
           />
           <KpiCard
             label="Delivered"
@@ -296,7 +296,9 @@ export function CampaignReport({ brandId, campaignId }: { brandId: string; campa
             value={formatPercent(r.complaintRate)}
             footer={`${formatCount(r.complained, "complaint", "complaints")}`}
           />
-          <KpiCard label="Unopened" value={formatNumber(r.unopened)} footer={formatPercent(ratio(r.unopened, base))} />
+          {r.opensTracked && (
+            <KpiCard label="Unopened" value={formatNumber(r.unopened)} footer={formatPercent(ratio(r.unopened, base))} />
+          )}
         </div>
       </div>
       <MachineNote opens={r.machineOpens} clicks={r.machineClicks} />
@@ -305,8 +307,12 @@ export function CampaignReport({ brandId, campaignId }: { brandId: string; campa
         <ActivityChart
           rows={[
             { label: "Recipients", value: r.sent || r.recipients },
-            { label: "Opened", value: r.uniqueOpens, share: r.openRate },
-            { label: "Unopened", value: r.unopened, share: ratio(r.unopened, base) },
+            ...(r.opensTracked
+              ? [
+                  { label: "Opened", value: r.uniqueOpens, share: r.openRate },
+                  { label: "Unopened", value: r.unopened, share: ratio(r.unopened, base) },
+                ]
+              : []),
             { label: "Clicked", value: r.uniqueClicks, share: r.clickRate },
             { label: "Unsubscribed", value: r.unsubscribed, share: r.unsubscribeRate },
             { label: "Bounced", value: r.bounced, share: r.bounceRate },

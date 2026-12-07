@@ -29,6 +29,11 @@ impl Template {
         self.0.html_text.as_deref()
     }
 
+    /// Which body parts are sent.
+    async fn format(&self) -> crate::graphql::common::EmailFormat {
+        self.0.body_format.into()
+    }
+
     async fn plain_text(&self) -> Option<&str> {
         self.0.plain_text.as_deref()
     }
@@ -84,9 +89,15 @@ impl Template {
 pub struct EmailContentInput {
     /// Templatical TemplateContent JSON. Null for legacy HTML-only content.
     pub template_json: Option<Json<serde_json::Value>>,
-    /// Compiled, sendable HTML.
+    /// Compiled, sendable HTML. May be empty for `PLAIN` (the stored design
+    /// is kept).
+    #[graphql(default)]
     pub html: String,
+    /// Text body. Null/empty under `BOTH` generates it from the HTML.
     pub plain_text: Option<String>,
+    /// Defaults to `BOTH`.
+    #[graphql(default)]
+    pub format: crate::graphql::common::EmailFormat,
 }
 
 #[derive(InputObject)]
@@ -153,6 +164,10 @@ impl TemplatesMutation {
                 name: input.name,
                 html_text: content.as_ref().map(|c| c.html.clone()),
                 plain_text: content.as_ref().and_then(|c| c.plain_text.clone()),
+                format: content
+                    .as_ref()
+                    .map(|c| c.format.into())
+                    .unwrap_or_default(),
                 template_json: content.and_then(|c| c.template_json.map(|j| j.0)),
                 ..Default::default()
             },
@@ -197,6 +212,7 @@ impl TemplatesMutation {
                 html_text: Some(content.html),
                 plain_text: Some(content.plain_text.unwrap_or_default()),
                 template_json: content.template_json.map(|j| j.0),
+                format: Some(content.format.into()),
                 ..Default::default()
             },
         )

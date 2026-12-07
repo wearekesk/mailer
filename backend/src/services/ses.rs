@@ -88,7 +88,10 @@ pub struct SesCredentials {
 
 /// Trimmed, non-empty value of a stored credential field.
 pub fn clean_key(value: Option<&str>) -> Option<String> {
-    value.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+    value
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 impl SesCredentials {
@@ -256,7 +259,10 @@ mod clean_key_tests {
 
     #[test]
     fn trims_pasted_whitespace() {
-        assert_eq!(clean_key(Some(" abc/def+1\n")).as_deref(), Some("abc/def+1"));
+        assert_eq!(
+            clean_key(Some(" abc/def+1\n")).as_deref(),
+            Some("abc/def+1")
+        );
         assert_eq!(clean_key(Some(" \t\n")), None);
         assert_eq!(clean_key(None), None);
     }

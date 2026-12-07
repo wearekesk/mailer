@@ -62,5 +62,7 @@ mutation RestoreContentVersion($id: ContentVersionId!) {
     createdAt
     content
     html
+    plainText
+    format
   }
 }

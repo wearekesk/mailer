@@ -7,6 +7,7 @@ import "@templatical/editor/style.css"
 import { convertHtmlTemplate } from "@templatical/import-html"
 
 import { useMe } from "@/components/shell/me-context"
+import type { SchemaEmailFormat } from "@/gql/sdk"
 import { errorMessage } from "@/lib/graphql/errors"
 import { sdk } from "@/lib/graphql/sdk"
 import { cn } from "@/lib/utils"
@@ -56,6 +57,8 @@ export interface EmailEditorProps {
   onSave?: (content: EmailContent) => Promise<void> | void
   onDirtyChange?: (dirty: boolean) => void
   onError?: (error: Error) => void
+  /** A version was restored: its body format and text are now saved. */
+  onRestored?: (version: { format: SchemaEmailFormat; plainText: string | null }) => void
   /** Test email / preview context. */
   testEmail?: {
     subject: string
@@ -64,6 +67,8 @@ export interface EmailEditorProps {
     aresEmailId?: string
     fromName?: string | null
     fromEmail?: string | null
+    /** Body format of the email (`HTML` sends no text part). */
+    format?: "BOTH" | "HTML"
   }
   className?: string
 }
@@ -145,6 +150,7 @@ export const EmailEditor = React.forwardRef<EmailEditorHandle, EmailEditorProps>
     onSave,
     onDirtyChange,
     onError,
+    onRestored,
     testEmail,
     className,
   },
@@ -156,9 +162,9 @@ export const EmailEditor = React.forwardRef<EmailEditorHandle, EmailEditorProps>
   const me = useMe()
 
   // Latest props for callbacks, without re-initialising the editor.
-  const latest = React.useRef({ onSave, onDirtyChange, onError, testEmail, brandId, listId, editorDocument })
+  const latest = React.useRef({ onSave, onDirtyChange, onError, onRestored, testEmail, brandId, listId, editorDocument })
   React.useEffect(() => {
-    latest.current = { onSave, onDirtyChange, onError, testEmail, brandId, listId, editorDocument }
+    latest.current = { onSave, onDirtyChange, onError, onRestored, testEmail, brandId, listId, editorDocument }
   })
 
   // Preview-mode example subscriber, chosen through our own dialog inside resolvePreview.
@@ -276,6 +282,7 @@ export const EmailEditor = React.forwardRef<EmailEditorHandle, EmailEditorProps>
                   recipients: [recipient],
                   subject: t?.subject || "Test email",
                   html,
+                  format: t?.format ?? "BOTH",
                   campaignId: t?.campaignId,
                   aresEmailId: t?.aresEmailId,
                   fromName: t?.fromName ?? undefined,
@@ -394,6 +401,7 @@ export const EmailEditor = React.forwardRef<EmailEditorHandle, EmailEditorProps>
           restore: async (id, versionId) => {
             // Append-only on the server: the restored content becomes a new version.
             const { restoreContentVersion: v } = await sdk().RestoreContentVersion({ id: versionId })
+            latest.current.onRestored?.({ format: v.format, plainText: v.plainText })
             return { id, content: versionContent(v), updatedAt: v.createdAt }
           },
         },
