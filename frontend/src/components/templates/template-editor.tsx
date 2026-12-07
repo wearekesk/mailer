@@ -159,7 +159,7 @@ export function TemplateEditor({ brandId, templateId }: { brandId: string; templ
             className="h-8 max-w-64"
           />
         )}
-        <div ref={setFormatSlot} className="hidden items-center gap-2 md:flex" />
+        <div ref={setFormatSlot} className="flex items-center gap-2" />
         <SaveBadge state={saveState} />
         <div className="ml-auto flex items-center gap-2">
           {template && (
@@ -274,13 +274,15 @@ function TemplateContentTabs({
       {toolbarSlot &&
         createPortal(
           <>
-            <EmailFormatToggle value={format} onChange={(f) => void changeFormat(f)} />
-            {format === "BOTH" && (
-              <TabsList>
-                <TabsTrigger value="design">Design</TabsTrigger>
-                <TabsTrigger value="plain">Plain text</TabsTrigger>
-              </TabsList>
-            )}
+            <div className="hidden items-center gap-2 md:flex">
+              <EmailFormatToggle value={format} disabled={plain.switching} onChange={(f) => void changeFormat(f)} />
+              {format === "BOTH" && (
+                <TabsList>
+                  <TabsTrigger value="design">Design</TabsTrigger>
+                  <TabsTrigger value="plain">Plain text</TabsTrigger>
+                </TabsList>
+              )}
+            </div>
             {format === "PLAIN" && (
               <TestSendDialog
                 size="sm"

@@ -56,6 +56,12 @@ impl SesSettings {
         self.access_key_configured
     }
 
+    /// An access key ID or a secret is stored (removable), even if the pair
+    /// is incomplete.
+    async fn keys_stored(&self) -> bool {
+        self.key.is_some() || self.secret.is_some()
+    }
+
     /// Live quota from SES (null when not configured or unreachable).
     async fn send_quota(&self) -> Option<SesSendQuota> {
         let (key, secret) = (self.key.as_deref()?, self.secret.as_deref()?);

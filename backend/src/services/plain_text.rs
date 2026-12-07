@@ -50,7 +50,7 @@ pub fn or_generate(plain: Option<String>, html: &str) -> String {
 
 fn url_re() -> &'static regex::Regex {
     static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    R.get_or_init(|| regex::Regex::new(r#"(?i)\bhttps?://[^\s<>"'\[\]{}]+"#).unwrap())
+    R.get_or_init(|| regex::Regex::new(r#"(?i)\bhttps?://[^\s<>"\[\]{}]+"#).unwrap())
 }
 
 /// `url` without trailing sentence punctuation (and a closing `)` that has
@@ -175,6 +175,12 @@ mod tests {
         assert!(urls("Hi [Name, fallback=there] [unsubscribe] {{ links.unsubscribe }}").is_empty());
         assert!(urls("https://a.test/?id=[ID] https://a.test/u/{{ subscriber.id }}").is_empty());
         assert!(urls("just https:// here").is_empty());
+        // Apostrophes inside a URL stay; quotes around one don't.
+        assert_eq!(
+            urls("See https://a.test/O'Reilly now"),
+            ["https://a.test/O'Reilly"]
+        );
+        assert_eq!(urls("Go to 'https://a.test/x'."), ["https://a.test/x"]);
     }
 
     #[test]

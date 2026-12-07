@@ -54,6 +54,7 @@ export function usePlainTextContent({
   )
   const [choice, setChoice] = React.useState<Mode | null>(norm(plainText) ? null : "auto")
   const [text, setText] = React.useState(plainText ?? "")
+  const [switching, setSwitching] = React.useState(false)
   // The stored text the auto/manual check compares against (updated by restores).
   const [storedText, setStoredText] = React.useState<string | null | undefined>(plainText)
   const [previewHtml, setPreviewHtml] = React.useState(html ?? "")
@@ -188,27 +189,44 @@ export function usePlainTextContent({
    */
   const setFormat = React.useCallback(
     async (next: EmailFormat) => {
-      if (timer.current) clearTimeout(timer.current)
-      const cur = state.current
-      let text = cur.mode === "auto" ? (generated ?? "") : cur.text
-      let fromDesign = false
-      if (next === "PLAIN" && !text.trim()) {
-        text = await textFromDesign()
-        fromDesign = !!text.trim()
+      // The text area is read-only while switching, so nothing typed is lost.
+      setSwitching(true)
+      try {
+        if (timer.current) clearTimeout(timer.current)
+        const cur = state.current
+        const keepManual = next === "PLAIN" || cur.mode !== "auto"
+        // Auto text comes from the design as saved now, not a render-time preview.
+        let text = cur.mode === "auto" ? (keepManual ? await textFromDesign() : "") : cur.text
+        let fromDesign = false
+        if (next === "PLAIN" && !text.trim()) {
+          text = await textFromDesign()
+          fromDesign = !!text.trim()
+        }
+        const previous = formatRef.current
+        formatRef.current = next
+        try {
+          await save({ ...latest.current, plainText: keepManual ? text : null })
+        } catch (error) {
+          // Nothing changed on the server: keep the old format and any pending text.
+          formatRef.current = previous
+          throw error
+        }
+        setFormatState(next)
+        if (keepManual) {
+          setText(text)
+          setChoice("manual")
+        }
+        // The save carried the text, so nothing is pending any more.
+        if (pendingText.current === null || pendingText.current === text) {
+          pendingText.current = null
+          setTextDirty(false)
+        }
+        return { fromDesign }
+      } finally {
+        setSwitching(false)
       }
-      const keepManual = next === "PLAIN" || cur.mode !== "auto"
-      if (keepManual) {
-        setText(text)
-        setChoice("manual")
-      }
-      formatRef.current = next
-      setFormatState(next)
-      pendingText.current = null
-      setTextDirty(false)
-      await save({ ...latest.current, plainText: keepManual ? text : null })
-      return { fromDesign }
     },
-    [generated, save, textFromDesign]
+    [save, textFromDesign]
   )
 
   /** Take over a restored version's format and text (already saved by the server). */
@@ -239,6 +257,8 @@ export function usePlainTextContent({
   return {
     format,
     setFormat,
+    /** A format switch is saving. */
+    switching,
     adoptRestored,
     fillFromDesign,
     /** A design has been saved (text can be generated from it). */
@@ -284,6 +304,7 @@ export function PlainTextPanel({
               id="plain-text-body"
               value={state.text}
               onValueChange={state.editText}
+              readOnly={state.switching}
               tags={tags}
               placeholder="Write your email…"
               className="min-h-[28rem] font-mono text-sm"

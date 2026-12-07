@@ -2828,6 +2828,11 @@ export type SchemaSesSettings = {
   __typename?: 'SesSettings';
   accessKeyConfigured: Scalars['Boolean']['output'];
   endpoint: Maybe<Scalars['String']['output']>;
+  /**
+   * An access key ID or a secret is stored (removable), even if the pair
+   * is incomplete.
+   */
+  keysStored: Scalars['Boolean']['output'];
   region: Maybe<Scalars['String']['output']>;
   /** Live quota from SES (null when not configured or unreachable). */
   sendQuota: Maybe<SchemaSesSendQuota>;
@@ -3938,19 +3943,19 @@ export type AccessDeleteTeamMemberMutationVariables = Exact<{
 
 export type AccessDeleteTeamMemberMutation = { deleteTeamMember: boolean };
 
-export type AccountMeFieldsFragment = { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null };
+export type AccountMeFieldsFragment = { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, keysStored: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null };
 
 export type AccountMeQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type AccountMeQuery = { me: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } | null };
+export type AccountMeQuery = { me: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, keysStored: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } | null };
 
 export type AccountUpdateProfileMutationVariables = Exact<{
   input: UpdateProfileInput;
 }>;
 
 
-export type AccountUpdateProfileMutation = { updateProfile: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } };
+export type AccountUpdateProfileMutation = { updateProfile: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, keysStored: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } };
 
 export type AccountChangePasswordMutationVariables = Exact<{
   input: ChangePasswordInput;
@@ -3969,14 +3974,14 @@ export type AccountConfirmTotpMutationVariables = Exact<{
 }>;
 
 
-export type AccountConfirmTotpMutation = { confirmTotp: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } };
+export type AccountConfirmTotpMutation = { confirmTotp: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, keysStored: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } };
 
 export type AccountDisableTotpMutationVariables = Exact<{
   code: string;
 }>;
 
 
-export type AccountDisableTotpMutation = { disableTotp: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } };
+export type AccountDisableTotpMutation = { disableTotp: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, keysStored: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } };
 
 export type AccountSessionsQueryVariables = Exact<{
   first?: number | null | undefined;
@@ -4003,7 +4008,7 @@ export type AccountUpdateSesCredentialsMutationVariables = Exact<{
 }>;
 
 
-export type AccountUpdateSesCredentialsMutation = { updateSesCredentials: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } };
+export type AccountUpdateSesCredentialsMutation = { updateSesCredentials: { id: string, name: string | null, email: string, company: string | null, timezone: string | null, language: string | null, kind: UserKind, twoFactorEnabled: boolean, sendRate: number | null, strictDelete: boolean, ses: { endpoint: string | null, region: string | null, accessKeyConfigured: boolean, keysStored: boolean, sendQuota: { max24HourSend: number, maxSendRate: number, sentLast24Hours: number } | null } | null } };
 
 export type AccountResetSchedulerLockMutationVariables = Exact<{ [key: string]: never; }>;
 
@@ -5212,6 +5217,7 @@ export const AccountMeFieldsFragmentDoc = `
     endpoint
     region
     accessKeyConfigured
+    keysStored
     sendQuota {
       max24HourSend
       maxSendRate
@@ -5785,6 +5791,7 @@ export const AccountMeDocument = `
     endpoint
     region
     accessKeyConfigured
+    keysStored
     sendQuota {
       max24HourSend
       maxSendRate
@@ -5813,6 +5820,7 @@ export const AccountUpdateProfileDocument = `
     endpoint
     region
     accessKeyConfigured
+    keysStored
     sendQuota {
       max24HourSend
       maxSendRate
@@ -5855,6 +5863,7 @@ export const AccountConfirmTotpDocument = `
     endpoint
     region
     accessKeyConfigured
+    keysStored
     sendQuota {
       max24HourSend
       maxSendRate
@@ -5883,6 +5892,7 @@ export const AccountDisableTotpDocument = `
     endpoint
     region
     accessKeyConfigured
+    keysStored
     sendQuota {
       max24HourSend
       maxSendRate
@@ -5941,6 +5951,7 @@ export const AccountUpdateSesCredentialsDocument = `
     endpoint
     region
     accessKeyConfigured
+    keysStored
     sendQuota {
       max24HourSend
       maxSendRate

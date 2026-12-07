@@ -1360,9 +1360,14 @@ pub async fn check_links<C: ConnectionTrait>(
         links.extend(extract_links(c.html_text.as_deref().unwrap_or_default()));
     }
     if c.body_format.has_text() {
-        let text = c.plain_text.as_deref().unwrap_or_default();
+        // The text actually sent (generated from the HTML when none is stored).
+        let (_, text) = crate::services::email_content::sendable(
+            c.body_format,
+            c.html_text.as_deref(),
+            c.plain_text.as_deref(),
+        );
         links.extend(
-            crate::services::plain_text::find_urls(text)
+            crate::services::plain_text::find_urls(&text)
                 .into_iter()
                 .map(|r| text[r].to_string()),
         );

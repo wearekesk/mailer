@@ -13,6 +13,7 @@ fragment AccountMeFields on Me {
     endpoint
     region
     accessKeyConfigured
+    keysStored
     sendQuota {
       max24HourSend
       maxSendRate

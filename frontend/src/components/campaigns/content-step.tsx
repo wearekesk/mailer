@@ -261,7 +261,7 @@ export function ContentStep({
       <UnsavedChangesGuard dirty={dirty || plain.dirty} flush={flush} />
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b px-4">
         <div className="flex items-center gap-2">
-          <EmailFormatToggle value={format} onChange={(f) => void changeFormat(f)} />
+          <EmailFormatToggle value={format} disabled={plain.switching} onChange={(f) => void changeFormat(f)} />
           {format === "BOTH" && (
             <TabsList>
               <TabsTrigger value="design">Design</TabsTrigger>

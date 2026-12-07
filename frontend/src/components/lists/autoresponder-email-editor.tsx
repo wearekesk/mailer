@@ -203,7 +203,7 @@ function EditorScreen({ brandId, listId, email }: { brandId: string; listId: str
           />
         </div>
         <div className="hidden md:flex">
-          <EmailFormatToggle value={format} onChange={(f) => void changeFormat(f)} />
+          <EmailFormatToggle value={format} disabled={plain.switching} onChange={(f) => void changeFormat(f)} />
         </div>
         {format === "BOTH" && (
           <TabsList className="hidden md:inline-flex">

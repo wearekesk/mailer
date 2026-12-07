@@ -1145,7 +1145,8 @@ pub async fn csv<C: ConnectionTrait>(
         w.record([l.url.as_str(), &l.clicks.to_string()])?;
     }
     w.record(["", ""])?;
-    w.record(["country", "opens"])?;
+    // Without a pixel the counts are clicks only.
+    w.record(["country", if opens { "opens" } else { "engaged" }])?;
     for (c, n) in &r.countries {
         w.record([c.as_str(), &n.to_string()])?;
     }

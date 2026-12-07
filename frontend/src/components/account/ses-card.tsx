@@ -122,7 +122,7 @@ export function SesCard({ ses }: { ses: AccountMeFieldsFragment["ses"] }) {
           </FieldGroup>
         </CardContent>
         <CardFooter className="justify-end gap-2 border-t">
-          {ses?.accessKeyConfigured && (
+          {ses?.keysStored && (
             <ConfirmDialog
               trigger={
                 <Button type="button" variant="ghost" disabled={update.isPending}>
