@@ -11,6 +11,8 @@ import {
   usePlainTextContent,
   type ContentSaveInput,
 } from "@/components/email-editor/plain-text-panel"
+import { EmailFormatToggle, type EmailFormat } from "@/components/email-editor/email-format"
+import { TestSendDialog } from "@/components/email-editor/test-send-dialog"
 import { UnsavedChangesGuard } from "@/components/email-editor/unsaved-changes-guard"
 import { SetBreadcrumbs } from "@/components/shell/breadcrumbs"
 import { useMe } from "@/components/shell/me-context"
@@ -130,10 +132,33 @@ function EditorScreen({ brandId, listId, email }: { brandId: string; listId: str
     templateJson: email.templateJson,
     html: email.html,
     plainText: email.plainText,
+    format: email.format,
     save,
   })
+  const format = plain.format
+  const [tab, setTab] = React.useState(format === "PLAIN" ? "plain" : "design")
   const tags = useMergeTagOptions(brandId, listId)
   const editorRef = React.useRef<EmailEditorHandle>(null)
+
+  async function changeFormat(next: EmailFormat) {
+    try {
+      await editorRef.current?.save()
+      const { fromDesign } = await plain.setFormat(next)
+      setTab(next === "PLAIN" ? "plain" : "design")
+      if (fromDesign)
+        toast.add({
+          title: "Started from your design",
+          description: "The design is kept; switch back to HTML any time.",
+          type: "success",
+        })
+    } catch {
+      // The save handler already reported it.
+    }
+  }
+  const sender = {
+    fromName: email.fromName ?? email.autoresponder.list.brand.fromName,
+    fromEmail: email.fromEmail ?? email.autoresponder.list.brand.fromEmail,
+  }
   const plainFlush = plain.flush
   const flush = React.useCallback(async () => {
     await editorRef.current?.save()
@@ -146,7 +171,7 @@ function EditorScreen({ brandId, listId, email }: { brandId: string; listId: str
   }, [])
 
   return (
-    <Tabs defaultValue="design" className="flex flex-col gap-0">
+    <Tabs value={tab} onValueChange={(v) => setTab(String(v))} className="flex flex-col gap-0">
       <SetBreadcrumbs brandId={brandId}
         items={[
           { label: "Lists", href: brandHref(brandId, "lists") },
@@ -177,16 +202,37 @@ function EditorScreen({ brandId, listId, email }: { brandId: string; listId: str
             }}
           />
         </div>
-        <TabsList className="hidden md:inline-flex">
-          <TabsTrigger value="design">Design</TabsTrigger>
-          <TabsTrigger value="plain">Plain text</TabsTrigger>
-        </TabsList>
+        <div className="hidden md:flex">
+          <EmailFormatToggle value={format} disabled={plain.switching} onChange={(f) => void changeFormat(f)} />
+        </div>
+        {format === "BOTH" && (
+          <TabsList className="hidden md:inline-flex">
+            <TabsTrigger value="design">Design</TabsTrigger>
+            <TabsTrigger value="plain">Plain text</TabsTrigger>
+          </TabsList>
+        )}
         <Badge variant="outline" className="hidden lg:inline-flex">
           <ClockIcon />
           {delayLabel(email.delayAmount, email.delayUnit, email.autoresponder.type)}
         </Badge>
         <div className="ml-auto flex items-center gap-2">
           <SaveStatus state={saveState} />
+          {format === "PLAIN" && (
+            <TestSendDialog
+              size="sm"
+              disabled={!plain.text.trim()}
+              input={() => ({
+                brandId,
+                subject: email.subject,
+                plainText: plain.text,
+                format: "PLAIN",
+                aresEmailId: email.id,
+                fromName: sender.fromName,
+                fromEmail: sender.fromEmail,
+                listId,
+              })}
+            />
+          )}
           <Tooltip>
             <TooltipTrigger
               render={
@@ -225,14 +271,18 @@ function EditorScreen({ brandId, listId, email }: { brandId: string; listId: str
           templateJson={email.templateJson}
           legacyHtml={email.html}
           onSave={plain.onDesignSave}
+          onRestored={(v) => {
+            plain.adoptRestored(v)
+            setTab(v.format === "PLAIN" ? "plain" : "design")
+          }}
           onDirtyChange={onDirtyChange}
           onError={(error) => toast.add({ title: "Editor error", description: error.message, type: "error" })}
           testEmail={{
             subject: email.subject,
             defaultRecipient: me.email,
             aresEmailId: email.id,
-            fromName: email.fromName ?? email.autoresponder.list.brand.fromName,
-            fromEmail: email.fromEmail ?? email.autoresponder.list.brand.fromEmail,
+            ...sender,
+            format: format === "HTML" ? "HTML" : "BOTH",
           }}
         />
       </TabsContent>

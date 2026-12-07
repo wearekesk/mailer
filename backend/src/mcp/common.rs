@@ -46,3 +46,50 @@ impl Ack {
         Self { ok: true }
     }
 }
+
+/// Email body format: `plain` (text only, opens not tracked), `html` (HTML
+/// only) or `both` (HTML plus a plain-text alternative).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum FormatArg {
+    Plain,
+    Html,
+    Both,
+}
+
+impl From<FormatArg> for crate::database::entities::email_format::EmailFormat {
+    fn from(f: FormatArg) -> Self {
+        match f {
+            FormatArg::Plain => Self::Plain,
+            FormatArg::Html => Self::Html,
+            FormatArg::Both => Self::Both,
+        }
+    }
+}
+
+impl From<crate::database::entities::email_format::EmailFormat> for FormatArg {
+    fn from(f: crate::database::entities::email_format::EmailFormat) -> Self {
+        use crate::database::entities::email_format::EmailFormat as F;
+        match f {
+            F::Plain => Self::Plain,
+            F::Html => Self::Html,
+            F::Both => Self::Both,
+        }
+    }
+}
+
+/// Format of new content: as given, else `plain` when only a text body is
+/// supplied, else `both`.
+pub fn new_content_format(
+    format: Option<FormatArg>,
+    html: Option<&str>,
+    plain: Option<&str>,
+) -> crate::database::entities::email_format::EmailFormat {
+    use crate::database::entities::email_format::EmailFormat;
+    let filled = |s: Option<&str>| s.is_some_and(|s| !s.trim().is_empty());
+    match format {
+        Some(f) => f.into(),
+        None if !filled(html) && filled(plain) => EmailFormat::Plain,
+        None => EmailFormat::Both,
+    }
+}

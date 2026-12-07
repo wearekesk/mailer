@@ -142,6 +142,8 @@ pub struct CampaignStats {
     pub open_rate: f64,
     /// 0..1
     pub click_rate: f64,
+    /// False for plain-text campaigns (no tracking pixel).
+    pub opens_tracked: bool,
     pub unsubscribed: i32,
     pub bounced: i32,
     pub complained: i32,
@@ -349,6 +351,11 @@ impl Campaign {
         self.0.html_text.as_deref()
     }
 
+    /// Which body parts are sent.
+    async fn format(&self) -> crate::graphql::common::EmailFormat {
+        self.0.body_format.into()
+    }
+
     async fn plain_text(&self) -> Option<&str> {
         self.0.plain_text.as_deref()
     }
@@ -428,6 +435,7 @@ impl Campaign {
             unique_clicks: clamp(s.unique_clicks),
             open_rate: rate(s.unique_opens, recipients),
             click_rate: rate(s.unique_clicks, recipients),
+            opens_tracked: c.body_format.tracks_opens(),
             unsubscribed: clamp(s.unsubscribed),
             bounced: clamp(s.bounced),
             complained: clamp(s.complained),
@@ -541,8 +549,12 @@ pub struct SendTestEmailInput {
     /// Max 5 recipients; validated server-side.
     pub recipients: Vec<String>,
     pub subject: String,
+    #[graphql(default)]
     pub html: String,
     pub plain_text: Option<String>,
+    /// Defaults to `BOTH`.
+    #[graphql(default)]
+    pub format: crate::graphql::common::EmailFormat,
     pub from_name: Option<String>,
     pub from_email: Option<String>,
     pub reply_to: Option<String>,
@@ -558,6 +570,7 @@ pub(crate) fn content_of(c: EmailContentInput) -> svc::EmailContent {
         template_json: c.template_json.map(|j| j.0),
         html: c.html,
         plain_text: c.plain_text,
+        format: c.format.into(),
     }
 }
 
@@ -827,6 +840,7 @@ impl CampaignsMutation {
                 subject: input.subject,
                 html: input.html,
                 plain_text: input.plain_text,
+                format: input.format.into(),
                 from_name: input.from_name,
                 from_email: input.from_email,
                 reply_to: input.reply_to,

@@ -3,10 +3,11 @@
 import * as React from "react"
 import { Controller, useForm } from "react-hook-form"
 
+import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
 import { Spinner } from "@/components/ui/spinner"
@@ -33,9 +34,9 @@ export function SesCard({ ses }: { ses: AccountMeFieldsFragment["ses"] }) {
   async function onSubmit(values: Values) {
     await update.mutateAsync({
       input: {
-        accessKey: values.accessKey || undefined,
-        secretKey: values.secretKey || undefined,
-        endpoint: values.endpoint || null,
+        accessKey: values.accessKey.trim() || undefined,
+        secretKey: values.secretKey.trim() || undefined,
+        endpoint: values.endpoint.trim() || null,
       },
     })
     form.reset({ accessKey: "", secretKey: "", endpoint: values.endpoint })
@@ -82,16 +83,24 @@ export function SesCard({ ses }: { ses: AccountMeFieldsFragment["ses"] }) {
               <Controller
                 control={form.control}
                 name="secretKey"
-                render={({ field }) => (
-                  <Field>
+                rules={{
+                  validate: (value, all) =>
+                    !all.accessKey.trim() ||
+                    !!value.trim() ||
+                    "Enter the secret access key that belongs to this access key ID",
+                }}
+                render={({ field, fieldState }) => (
+                  <Field data-invalid={fieldState.invalid || undefined}>
                     <FieldLabel htmlFor="secretKey">Secret access key</FieldLabel>
                     <Input
                       id="secretKey"
                       type="password"
                       autoComplete="off"
                       placeholder={ses?.accessKeyConfigured ? "•••••••• (unchanged)" : ""}
+                      aria-invalid={fieldState.invalid || undefined}
                       {...field}
                     />
+                    {fieldState.error && <FieldError>{fieldState.error.message}</FieldError>}
                   </Field>
                 )}
               />
@@ -103,13 +112,32 @@ export function SesCard({ ses }: { ses: AccountMeFieldsFragment["ses"] }) {
                 <Field>
                   <FieldLabel htmlFor="endpoint">Endpoint</FieldLabel>
                   <Input id="endpoint" placeholder="email.us-east-1.amazonaws.com" {...field} />
-                  <FieldDescription>Leave keys empty to keep the stored credentials.</FieldDescription>
+                  <FieldDescription>
+                    Leave both keys empty to keep the stored credentials. To change keys, enter the access key ID and
+                    its secret access key together.
+                  </FieldDescription>
                 </Field>
               )}
             />
           </FieldGroup>
         </CardContent>
-        <CardFooter className="justify-end border-t">
+        <CardFooter className="justify-end gap-2 border-t">
+          {ses?.keysStored && (
+            <ConfirmDialog
+              trigger={
+                <Button type="button" variant="ghost" disabled={update.isPending}>
+                  Remove keys
+                </Button>
+              }
+              title="Remove the Amazon SES keys?"
+              description="Brands without their own SMTP server can't send until you add keys again."
+              confirmLabel="Remove keys"
+              onConfirm={async () => {
+                await update.mutateAsync({ input: { clearKeys: true, endpoint: form.getValues("endpoint").trim() || null } })
+                form.reset({ accessKey: "", secretKey: "", endpoint: form.getValues("endpoint") })
+              }}
+            />
+          )}
           <Button type="submit" disabled={update.isPending}>
             {update.isPending && <Spinner data-icon="inline-start" />}
             Save SES settings

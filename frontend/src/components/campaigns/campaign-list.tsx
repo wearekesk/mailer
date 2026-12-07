@@ -166,7 +166,15 @@ export function CampaignList({ brandId }: { brandId: string }) {
         row.original.status === "DRAFT" ? (
           <span className="text-muted-foreground">—</span>
         ) : (
-          <span className="tabular-nums">{formatPercent(row.original.stats.openRate)}</span>
+          <span className="tabular-nums">
+            {row.original.stats.opensTracked ? (
+              formatPercent(row.original.stats.openRate)
+            ) : (
+              <span className="text-muted-foreground" title="Text-only email: opens aren't tracked">
+                —
+              </span>
+            )}
+          </span>
         ),
     }),
     helper.display({

@@ -11,6 +11,8 @@
 use async_trait::async_trait;
 use lettre::message::header::ContentType;
 use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
+
+use crate::database::entities::email_format::EmailFormat;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
@@ -41,6 +43,8 @@ pub struct OutboundEmail {
     /// Provider message tags (SES `EmailTags`, or `X-SES-MESSAGE-TAGS` over
     /// SMTP when the brand has a configuration set). Never shown to users.
     pub tags: Vec<(String, String)>,
+    /// Which body parts are sent (`html` / `plain` / both).
+    pub format: EmailFormat,
 }
 
 /// One file attachment for an outbound email.
@@ -178,9 +182,10 @@ pub fn mailbox(name: Option<&str>, address: &str) -> anyhow::Result<Mailbox> {
     Ok(Mailbox::new(name, address.trim().parse()?))
 }
 
-/// Build the MIME message (multipart/alternative, wrapped in
-/// multipart/mixed when there are attachments) with the email's headers
-/// plus `extra_headers`.
+/// Build the MIME message with the email's headers plus `extra_headers`.
+/// The body follows `email.format`: a single `text/plain` or `text/html`
+/// part, or `multipart/alternative` with both; wrapped in `multipart/mixed`
+/// when there are attachments.
 pub fn build_message(
     email: &OutboundEmail,
     message_id: &str,
@@ -192,17 +197,30 @@ pub fn build_message(
     let to = mailbox(email.to_name.as_deref(), &email.to_email)?;
     let reply_to: Mailbox = email.reply_to.parse()?;
 
-    let plain = if email.plain.is_empty() {
-        strip_html(&email.html)
-    } else {
-        email.plain.clone()
+    enum Body {
+        Single(SinglePart),
+        Multi(MultiPart),
+    }
+    let content = match email.format {
+        EmailFormat::Plain => Body::Single(SinglePart::plain(email.plain.clone())),
+        EmailFormat::Html => Body::Single(SinglePart::html(email.html.clone())),
+        EmailFormat::Both => {
+            let plain = if email.plain.is_empty() {
+                strip_html(&email.html)
+            } else {
+                email.plain.clone()
+            };
+            Body::Multi(MultiPart::alternative_plain_html(plain, email.html.clone()))
+        }
     };
-    let alternative = MultiPart::alternative_plain_html(plain, email.html.clone());
 
     let body = if email.attachments.is_empty() {
-        alternative
+        content
     } else {
-        let mut mixed = MultiPart::mixed().multipart(alternative);
+        let mut mixed = match content {
+            Body::Single(part) => MultiPart::mixed().singlepart(part),
+            Body::Multi(part) => MultiPart::mixed().multipart(part),
+        };
         for att in &email.attachments {
             let ct: ContentType = att
                 .content_type
@@ -212,7 +230,7 @@ pub fn build_message(
                 Attachment::new(att.filename.clone()).body(att.bytes.clone(), ct);
             mixed = mixed.singlepart(part);
         }
-        mixed
+        Body::Multi(mixed)
     };
 
     let mut builder = Message::builder()
@@ -230,7 +248,10 @@ pub fn build_message(
             .map_err(|_| anyhow::anyhow!("invalid header name {name}"))?;
         builder = builder.raw_header(HeaderValue::new(header, value.clone()));
     }
-    Ok(builder.multipart(body)?)
+    Ok(match body {
+        Body::Single(part) => builder.singlepart(part)?,
+        Body::Multi(part) => builder.multipart(part)?,
+    })
 }
 
 #[async_trait]
@@ -578,6 +599,41 @@ mod tests {
                 ("campaign".into(), "42".into()),
                 ("subscriber".into(), "7".into()),
             ],
+            format: EmailFormat::Both,
+        }
+    }
+
+    fn raw_with(format: EmailFormat, attachments: bool) -> String {
+        let mut email = sample();
+        email.format = format;
+        if !attachments {
+            email.attachments.clear();
+        }
+        let msg = build_message(&email, "abc@acme.example", &[]).unwrap();
+        String::from_utf8(msg.formatted()).unwrap()
+    }
+
+    #[test]
+    fn mime_shape_follows_format() {
+        for attachments in [false, true] {
+            let plain = raw_with(EmailFormat::Plain, attachments);
+            assert!(plain.contains("text/plain"));
+            assert!(!plain.contains("text/html"));
+            assert!(!plain.contains("multipart/alternative"));
+
+            let html = raw_with(EmailFormat::Html, attachments);
+            assert!(html.contains("text/html"));
+            assert!(!html.contains("text/plain"));
+            assert!(!html.contains("multipart/alternative"));
+
+            let both = raw_with(EmailFormat::Both, attachments);
+            assert!(both.contains("multipart/alternative"));
+            assert!(both.contains("text/plain") && both.contains("text/html"));
+
+            for raw in [&plain, &html, &both] {
+                assert_eq!(raw.contains("multipart/mixed"), attachments);
+                assert!(raw.contains("List-Unsubscribe: <https://m.example/unsubscribe/a/b>"));
+            }
         }
     }
 

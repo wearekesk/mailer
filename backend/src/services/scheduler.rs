@@ -29,6 +29,7 @@ use sea_orm::{
 use tokio::sync::Notify;
 
 use crate::auth::Actor;
+use crate::database::entities::email_format::EmailFormat;
 use crate::database::entities::{
     apps, ares, ares_email_sends, ares_emails, campaigns, lists, login, queue, subscribers,
 };
@@ -37,7 +38,7 @@ use crate::services::deliveries;
 use crate::services::mailer::{
     EmailProvider, OutboundEmail, SEND_METHOD_SES, SesApiMailer, SmtpConfig, SmtpMailer, StubMailer,
 };
-use crate::services::personalization::{self, Context, Prepared, SegmentCache};
+use crate::services::personalization::{self, Context, LinkCache, Prepared, SegmentCache};
 use crate::services::reports::ReportSource;
 use crate::services::{attachments, autoresponders, lists as lists_svc};
 use crate::utils::config::Config;
@@ -321,19 +322,25 @@ async fn load_lists<C: ConnectionTrait>(
 }
 
 /// Subject, HTML and plain text of one email, with Liquid parsed once for
-/// the whole send loop.
+/// the whole send loop. Parts the format doesn't send are empty.
 struct Bodies {
+    format: EmailFormat,
     subject: Prepared,
     html: Prepared,
     plain: Prepared,
+    /// Literal URLs of the text part, click-tracked like HTML links.
+    text_links: HashSet<String>,
 }
 
 impl Bodies {
-    fn new(subject: &str, html: &str, plain: &str) -> Self {
+    fn new(subject: &str, format: EmailFormat, html: Option<&str>, plain: Option<&str>) -> Self {
+        let (html, plain) = crate::services::email_content::sendable(format, html, plain);
         Self {
+            format,
             subject: Prepared::new(subject),
-            html: Prepared::new(html),
-            plain: Prepared::new(plain),
+            html: Prepared::new(&html),
+            text_links: personalization::text_link_targets(&plain),
+            plain: Prepared::new(&plain),
         }
     }
 
@@ -344,34 +351,50 @@ impl Bodies {
 
 /// Render one recipient's message (tags, then tracked links + pixel). The
 /// subject is rendered first so `campaign.subject` in the body is the
-/// personalised subject.
+/// personalised subject. Opens are only tracked when there is an HTML part.
 async fn render_for(
     db: &DatabaseConnection,
     mut ctx: Context,
     bodies: &Bodies,
     track_links: bool,
     track_opens: bool,
+    links: &mut LinkCache,
 ) -> (String, String, String) {
     let subject = personalization::render_text(&bodies.subject, &ctx);
     if let Some((s, _)) = ctx.campaign.as_mut() {
         s.clone_from(&subject);
     }
     let ctx = &ctx;
-    let mut out_html = personalization::render_prepared(&bodies.html, ctx);
-    if track_links {
-        match personalization::rewrite_links_for_send(db, &out_html, ctx).await {
-            Ok(h) => out_html = h,
-            Err(e) => tracing::warn!(error = ?e, "link rewrite failed; sending untracked links"),
+    let mut out_html = String::new();
+    if bodies.format.has_html() {
+        out_html = personalization::render_prepared(&bodies.html, ctx);
+        if track_links {
+            match personalization::rewrite_links_for_send(db, &out_html, ctx, links).await {
+                Ok(h) => out_html = h,
+                Err(e) => {
+                    tracing::warn!(error = ?e, "link rewrite failed; sending untracked links")
+                }
+            }
+        }
+        if track_opens && bodies.format.tracks_opens() {
+            out_html = personalization::insert_open_pixel(&out_html, ctx);
         }
     }
-    if track_opens {
-        out_html = personalization::insert_open_pixel(&out_html, ctx);
+    let mut out_text = String::new();
+    if bodies.format.has_text() {
+        out_text = personalization::render_text(&bodies.plain, ctx);
+        if track_links {
+            match personalization::rewrite_text_links(db, &out_text, ctx, &bodies.text_links, links)
+                .await
+            {
+                Ok(t) => out_text = t,
+                Err(e) => {
+                    tracing::warn!(error = ?e, "text link rewrite failed; sending untracked links")
+                }
+            }
+        }
     }
-    (
-        subject,
-        out_html,
-        personalization::render_text(&bodies.plain, ctx),
-    )
+    (subject, out_html, out_text)
 }
 
 async fn send_batch(
@@ -417,8 +440,6 @@ async fn send_batch(
     )
     .await;
     let subject = c.subject.clone().unwrap_or_default();
-    let html = c.html_text.clone().unwrap_or_default();
-    let plain = crate::services::plain_text::or_generate(c.plain_text.clone(), &html);
     let from_email = c.from_email.clone().unwrap_or_default();
     let reply_to = c
         .reply_to
@@ -427,8 +448,14 @@ async fn send_batch(
         .unwrap_or_else(|| from_email.clone());
     let track_links = c.links_tracking.unwrap_or(1) != 0;
     let track_opens = c.opens_tracking.unwrap_or(1) != 0;
-    let bodies = Bodies::new(&subject, &html, &plain);
+    let bodies = Bodies::new(
+        &subject,
+        c.body_format,
+        c.html_text.as_deref(),
+        c.plain_text.as_deref(),
+    );
     let mut segments = bodies.segment_cache();
+    let mut links = LinkCache::default();
     let brand_name = brand.app_name.clone().unwrap_or_default();
     let public_base = crate::services::embed::effective_base_url(&brand, &config.app_url);
     let title = c.title.clone().unwrap_or_default();
@@ -465,7 +492,8 @@ async fn send_batch(
             .with_campaign(subject.clone(), title.clone())
             .with_segments(segments.segments_of(db, list_id, sub.id).await);
             let headers = ctx.list_unsubscribe_headers(&public_base);
-            let (s, h, p) = render_for(db, ctx, &bodies, track_links, track_opens).await;
+            let (s, h, p) =
+                render_for(db, ctx, &bodies, track_links, track_opens, &mut links).await;
             let result = mailer
                 .send(OutboundEmail {
                     from_name: c.from_name.clone().unwrap_or_default(),
@@ -479,6 +507,7 @@ async fn send_batch(
                     attachments: files.clone(),
                     tags: deliveries::message_tags(ReportSource::Campaign(c.id), brand.id, sub.id),
                     headers,
+                    format: c.body_format,
                 })
                 .await;
             let ok = match result {
@@ -767,13 +796,14 @@ async fn send_autoresponder(
         .unwrap_or_else(|| from_email.clone());
     let cf = list.custom_fields.clone().unwrap_or_default();
     let subject = email.title.clone().unwrap_or_default();
-    let html = email.html_text.clone().unwrap_or_default();
     let bodies = Bodies::new(
         &subject,
-        &html,
-        &crate::services::plain_text::or_generate(email.plain_text.clone(), &html),
+        email.body_format,
+        email.html_text.as_deref(),
+        email.plain_text.as_deref(),
     );
     let mut segments = bodies.segment_cache();
+    let mut links = LinkCache::default();
     let brand_name = brand
         .as_ref()
         .and_then(|b| b.app_name.clone())
@@ -802,6 +832,7 @@ async fn send_autoresponder(
             &bodies,
             email.links_tracking.unwrap_or(1) != 0,
             email.opens_tracking.unwrap_or(1) != 0,
+            &mut links,
         )
         .await;
         let brand_id = brand.as_ref().map(|b| b.id).unwrap_or(0);
@@ -819,6 +850,7 @@ async fn send_autoresponder(
                 attachments: files.clone(),
                 tags: deliveries::message_tags(source, brand_id, sub.id),
                 headers,
+                format: email.body_format,
             })
             .await
         {

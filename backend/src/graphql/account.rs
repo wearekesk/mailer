@@ -56,6 +56,12 @@ impl SesSettings {
         self.access_key_configured
     }
 
+    /// An access key ID or a secret is stored (removable), even if the pair
+    /// is incomplete.
+    async fn keys_stored(&self) -> bool {
+        self.key.is_some() || self.secret.is_some()
+    }
+
     /// Live quota from SES (null when not configured or unreachable).
     async fn send_quota(&self) -> Option<SesSendQuota> {
         let (key, secret) = (self.key.as_deref()?, self.secret.as_deref()?);
@@ -177,8 +183,8 @@ impl Me {
         if !self.actor.is_main_user() {
             return None;
         }
-        let key = self.user.s3_key.clone().filter(|s| !s.is_empty());
-        let secret = self.user.s3_secret.clone().filter(|s| !s.is_empty());
+        let key = crate::services::ses::clean_key(self.user.s3_key.as_deref());
+        let secret = crate::services::ses::clean_key(self.user.s3_secret.as_deref());
         Some(SesSettings {
             endpoint: self.user.ses_endpoint.clone().filter(|s| !s.is_empty()),
             access_key_configured: key.is_some() && secret.is_some(),
@@ -282,9 +288,14 @@ pub struct ChangePasswordInput {
 
 #[derive(InputObject)]
 pub struct SesCredentialsInput {
+    /// Empty keeps the stored key ID.
     pub access_key: Option<String>,
+    /// Empty keeps the stored secret.
     pub secret_key: Option<String>,
     pub endpoint: Option<String>,
+    /// Remove the stored keys (the key fields are ignored).
+    #[graphql(default)]
+    pub clear_keys: bool,
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -538,6 +549,7 @@ impl AccountMutation {
                 access_key: input.access_key,
                 secret_key: input.secret_key,
                 endpoint: input.endpoint,
+                clear_keys: input.clear_keys,
             },
         )
         .await?;

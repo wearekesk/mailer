@@ -77,7 +77,8 @@ docker compose up -d --build
 - App: <http://localhost:3000>. Sign in with `admin@mailer.local` /
   `ChangeMe!2026` (`MAILER_ADMIN_EMAIL` / `MAILER_ADMIN_PASSWORD`).
 - Mailpit (catches all mail): <http://localhost:8025>
-- The demo brands send through Mailpit (`SEED_SMTP_HOST=mailpit`).
+- A fresh install has no brands. To catch a brand's mail in Mailpit, set its
+  SMTP host to `mailpit` and port to `1025`.
 
 The frontend proxies the backend paths, so only port 3000 is published.
 

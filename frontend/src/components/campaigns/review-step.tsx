@@ -11,12 +11,13 @@ import {
   CircleCheckIcon,
   CircleXIcon,
   LinkIcon,
-  MailIcon,
   RefreshCwIcon,
   SendIcon,
 } from "lucide-react"
 
 import { ConfirmDialog } from "@/components/confirm-dialog"
+import { EMAIL_FORMAT_LABELS, hasEmailBody, sentContent } from "@/components/email-editor/email-format"
+import { TestSendDialog } from "@/components/email-editor/test-send-dialog"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -30,16 +31,7 @@ import {
   ComboboxItem,
   ComboboxList,
 } from "@/components/ui/combobox"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog"
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -61,77 +53,9 @@ function SummaryRow({ label, children }: { label: string; children: React.ReactN
   )
 }
 
-function TestSendDialog({ campaign, brandId }: { campaign: EditableCampaign; brandId: string }) {
-  const [open, setOpen] = React.useState(false)
-  const [value, setValue] = React.useState("")
-  const recipients = value
-    .split(/[,\s]+/)
-    .map((v) => v.trim())
-    .filter(Boolean)
-  const invalid = recipients.some((r) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r)) || recipients.length > 5
-  const send = useSdkMutation("SendTestEmail", {
-    successMessage: "Test email sent",
-    onSuccess: () => setOpen(false),
-  })
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button variant="outline" />}>
-        <MailIcon data-icon="inline-start" />
-        Send a test
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Send a test email</DialogTitle>
-          <DialogDescription>Personalization tags are filled with sample data.</DialogDescription>
-        </DialogHeader>
-        <FieldGroup>
-          <Field data-invalid={(invalid && value.length > 0) || undefined}>
-            <FieldLabel htmlFor="test-recipients">Recipients</FieldLabel>
-            <Input
-              id="test-recipients"
-              placeholder="you@example.com, teammate@example.com"
-              value={value}
-              aria-invalid={(invalid && value.length > 0) || undefined}
-              onChange={(e) => setValue(e.target.value)}
-            />
-            <FieldDescription>Up to 5 addresses, separated by commas.</FieldDescription>
-            {invalid && value.length > 0 && <FieldError>Check the email addresses (max 5).</FieldError>}
-          </Field>
-        </FieldGroup>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => setOpen(false)}>
-            Cancel
-          </Button>
-          <Button
-            disabled={!recipients.length || invalid || send.isPending || !campaign.html}
-            onClick={() =>
-              send.mutate({
-                input: {
-                  brandId,
-                  recipients,
-                  subject: campaign.subject,
-                  html: campaign.html ?? "",
-                  plainText: campaign.plainText,
-                  campaignId: campaign.id,
-                  fromName: campaign.fromName,
-                  fromEmail: campaign.fromEmail,
-                  replyTo: campaign.replyTo,
-                  listId: campaign.audience.lists.nodes[0]?.id,
-                },
-              })
-            }
-          >
-            {send.isPending ? <Spinner data-icon="inline-start" /> : <SendIcon data-icon="inline-start" />}
-            Send test
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
 function LinkCheckCard({ campaign }: { campaign: EditableCampaign }) {
-  const check = useSdkQuery("CampaignLinkCheck", { id: campaign.id }, { enabled: !!campaign.html, staleTime: 60_000 })
+  const hasBody = hasEmailBody(campaign.format, campaign.html, campaign.plainText)
+  const check = useSdkQuery("CampaignLinkCheck", { id: campaign.id }, { enabled: hasBody, staleTime: 60_000 })
   const dismiss = useSdkMutation("CampaignDismissLinkChecks", {
     invalidate: ["CampaignEdit"],
     successMessage: "Link warnings dismissed",
@@ -156,7 +80,7 @@ function LinkCheckCard({ campaign }: { campaign: EditableCampaign }) {
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        {check.isPending && campaign.html ? (
+        {check.isPending && hasBody ? (
           <Skeleton className="h-16" />
         ) : !links.length ? (
           <p className="text-sm text-muted-foreground">No links found in this email.</p>
@@ -367,12 +291,18 @@ export function ReviewStep({
   }
   const problems: { label: string; step: string }[] = []
   if (!campaign.subject.trim()) problems.push({ label: "Add a subject line", step: "details" })
-  if (!campaign.html) problems.push({ label: "Design the email content", step: "content" })
+  const hasBody = hasEmailBody(campaign.format, campaign.html, campaign.plainText)
+  if (!hasBody)
+    problems.push({
+      label: campaign.format === "PLAIN" ? "Write the email text" : "Design the email content",
+      step: "content",
+    })
   if (audience.listIds.length + audience.segmentIds.length === 0)
     problems.push({ label: "Choose at least one list or segment", step: "audience" })
   const ready = problems.length === 0
   // Liquid tag, or the legacy [unsubscribe] / <unsubscribe> forms.
-  const content = `${campaign.html ?? ""}\n${campaign.templateJson ? JSON.stringify(campaign.templateJson) : ""}`
+  const content = sentContent(campaign.format, campaign.html, campaign.plainText, campaign.templateJson)
+  const opensTracked = campaign.trackOpens && campaign.format !== "PLAIN"
   const hasUnsubscribe = /\{\{-?\s*links\.unsubscribe\b|\[unsubscribe\]|<unsubscribe>/i.test(content)
 
   return (
@@ -395,7 +325,7 @@ export function ReviewStep({
             </AlertDescription>
           </Alert>
         )}
-        {campaign.html && !hasUnsubscribe && (
+        {hasBody && !hasUnsubscribe && (
           <Alert>
             <TriangleAlertIcon />
             <AlertTitle>No unsubscribe link</AlertTitle>
@@ -415,7 +345,21 @@ export function ReviewStep({
             <CardTitle>Summary</CardTitle>
             <CardDescription>Double-check everything before it goes out.</CardDescription>
             <CardAction>
-              <TestSendDialog campaign={campaign} brandId={brandId} />
+              <TestSendDialog
+                disabled={!hasBody}
+                input={() => ({
+                  brandId,
+                  subject: campaign.subject,
+                  html: campaign.format === "PLAIN" ? "" : (campaign.html ?? ""),
+                  plainText: campaign.plainText,
+                  format: campaign.format,
+                  campaignId: campaign.id,
+                  fromName: campaign.fromName,
+                  fromEmail: campaign.fromEmail,
+                  replyTo: campaign.replyTo,
+                  listId: campaign.audience.lists.nodes[0]?.id,
+                })}
+              />
             </CardAction>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
@@ -424,6 +368,7 @@ export function ReviewStep({
               {campaign.fromName} &lt;{campaign.fromEmail}&gt;
             </SummaryRow>
             <SummaryRow label="Reply-to">{campaign.replyTo}</SummaryRow>
+            <SummaryRow label="Format">{EMAIL_FORMAT_LABELS[campaign.format]}</SummaryRow>
             <Separator />
             <SummaryRow label="Lists">{names(audience.listIds, "lists") || "—"}</SummaryRow>
             {audience.segmentIds.length > 0 && (
@@ -438,7 +383,7 @@ export function ReviewStep({
             )}
             <Separator />
             <SummaryRow label="Tracking">
-              {[campaign.trackOpens && "Opens", campaign.trackClicks && "Clicks"].filter(Boolean).join(" & ") || "Off"}
+              {[opensTracked && "Opens", campaign.trackClicks && "Clicks"].filter(Boolean).join(" & ") || "Off"}
             </SummaryRow>
             <SummaryRow label="Attachments">
               {campaign.attachments.length ? campaign.attachments.map((a) => a.filename).join(", ") : "None"}
@@ -450,7 +395,7 @@ export function ReviewStep({
             <CardTitle>Preview</CardTitle>
           </CardHeader>
           <CardContent className="p-0">
-            {campaign.html ? (
+            {hasBody ? (
               <iframe
                 title="Email preview"
                 src={campaign.previewUrl}

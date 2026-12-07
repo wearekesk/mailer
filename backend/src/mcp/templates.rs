@@ -12,7 +12,7 @@ use rmcp::{
 use serde::{Deserialize, Serialize};
 
 use super::MailerMcpServer;
-use super::common::{Ack, actor, err};
+use super::common::{Ack, FormatArg, actor, err, new_content_format};
 use crate::database::entities::template;
 use crate::services::pagination::PageRequest;
 use crate::services::templates as svc;
@@ -28,6 +28,9 @@ pub struct TemplateOut {
     pub reply_to: Option<String>,
     pub html_text: Option<String>,
     pub plain_text: Option<String>,
+    /// `plain` (text only; opens can't be tracked), `html` (HTML only) or
+    /// `both` (HTML plus plain text).
+    pub format: FormatArg,
 }
 
 impl From<template::Model> for TemplateOut {
@@ -41,6 +44,7 @@ impl From<template::Model> for TemplateOut {
             reply_to: t.reply_to,
             html_text: t.html_text,
             plain_text: t.plain_text,
+            format: t.body_format.into(),
         }
     }
 }
@@ -75,6 +79,10 @@ pub struct CreateTemplateArgs {
     /// Compiled HTML body (MJML is also accepted and compiled at send time).
     pub html_text: Option<String>,
     pub plain_text: Option<String>,
+    /// `plain` (text only; opens can't be tracked), `html` (HTML only) or
+    /// `both` (HTML plus plain text). Defaults to `plain` when only
+    /// `plain_text` is given, else `both`.
+    pub format: Option<FormatArg>,
     pub from_name: Option<String>,
     pub from_email: Option<String>,
     pub reply_to: Option<String>,
@@ -87,6 +95,9 @@ pub struct UpdateTemplateArgs {
     pub name: Option<String>,
     pub html_text: Option<String>,
     pub plain_text: Option<String>,
+    /// `plain` (text only; opens can't be tracked), `html` (HTML only) or
+    /// `both` (HTML plus plain text).
+    pub format: Option<FormatArg>,
     pub from_name: Option<String>,
     pub from_email: Option<String>,
     pub reply_to: Option<String>,
@@ -183,6 +194,11 @@ impl MailerMcpServer {
             a.brand_id.raw(),
             svc::TemplateInput {
                 name: a.name,
+                format: new_content_format(
+                    a.format,
+                    a.html_text.as_deref(),
+                    a.plain_text.as_deref(),
+                ),
                 html_text: a.html_text,
                 plain_text: a.plain_text,
                 template_json: None,
@@ -222,6 +238,7 @@ impl MailerMcpServer {
                 html_text: a.html_text,
                 plain_text: a.plain_text,
                 template_json: None,
+                format: a.format.map(Into::into),
                 from_name: a.from_name,
                 from_email: a.from_email,
                 reply_to: a.reply_to,

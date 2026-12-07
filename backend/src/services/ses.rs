@@ -86,7 +86,26 @@ pub struct SesCredentials {
     pub region: String,
 }
 
+/// Trimmed, non-empty value of a stored credential field.
+pub fn clean_key(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
 impl SesCredentials {
+    /// The owner's stored SES credentials, if both keys are set. Values are
+    /// trimmed: a pasted secret with stray whitespace fails SigV4 with
+    /// `SignatureDoesNotMatch`.
+    pub fn from_login(user: &crate::database::entities::login::Model) -> Option<Self> {
+        Some(Self {
+            access_key: clean_key(user.s3_key.as_deref())?,
+            secret_key: clean_key(user.s3_secret.as_deref())?,
+            region: region_from_endpoint(user.ses_endpoint.as_deref().unwrap_or("").trim()),
+        })
+    }
+
     pub fn sesv2(&self) -> Client {
         client(&self.access_key, &self.secret_key, &self.region)
     }
@@ -232,4 +251,19 @@ pub async fn list_identities(
         }
     }
     Ok(identities)
+}
+
+#[cfg(test)]
+mod clean_key_tests {
+    use super::clean_key;
+
+    #[test]
+    fn trims_pasted_whitespace() {
+        assert_eq!(
+            clean_key(Some(" abc/def+1\n")).as_deref(),
+            Some("abc/def+1")
+        );
+        assert_eq!(clean_key(Some(" \t\n")), None);
+        assert_eq!(clean_key(None), None);
+    }
 }

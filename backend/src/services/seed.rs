@@ -1,23 +1,23 @@
 //! Automated database seeding on application startup.
 //!
 //! Creates the initial admin login row (from `MAILER_ADMIN_EMAIL` /
-//! `MAILER_ADMIN_PASSWORD` or fallback `SENDY_ADMIN_EMAIL`), plus
-//! demo brands and lists so the dashboard isn't empty on a clean installation.
+//! `MAILER_ADMIN_PASSWORD` or fallback `SENDY_ADMIN_EMAIL`). No brands or
+//! lists are created: a fresh install starts empty.
 //!
 //! Runs only on a fresh install: when the `login` table has no account
 //! owner (a row with `tied_to IS NULL`) at all. Once an owner exists the
-//! seed does nothing, so renaming the admin, changing its email or deleting
-//! the demo brands and lists is never undone on restart.
+//! seed does nothing, so renaming the admin or changing its email is never
+//! undone on restart.
 
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    EntityTrait, PaginatorTrait, QueryFilter, TransactionTrait,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
+    PaginatorTrait, QueryFilter,
 };
 
-use crate::database::entities::{apps, lists, login};
+use crate::database::entities::login;
 use crate::services::auth;
 
-/// Checks and seeds the database with the default admin user and demo brands.
+/// Checks and seeds the database with the default admin user.
 pub async fn seed_if_needed(db: &DatabaseConnection) -> anyhow::Result<()> {
     let email = std::env::var("MAILER_ADMIN_EMAIL")
         .or_else(|_| std::env::var("SENDY_ADMIN_EMAIL"))
@@ -40,8 +40,6 @@ pub async fn seed_if_needed(db: &DatabaseConnection) -> anyhow::Result<()> {
     let hashed = auth::hash_password(&password.value)?;
     let auth_salt = crate::utils::crypto::random_alphanumeric(16);
 
-    // One transaction: either the owner and the demo data exist, or nothing.
-    let txn = db.begin().await?;
     let admin = login::ActiveModel {
         username: Set(Some(email.clone())),
         password: Set(Some(hashed)),
@@ -53,12 +51,9 @@ pub async fn seed_if_needed(db: &DatabaseConnection) -> anyhow::Result<()> {
         cron: Set(Some(0)),
         ..Default::default()
     }
-    .insert(&txn)
+    .insert(db)
     .await?;
     tracing::info!(user_id = admin.id, %email, "Created admin user");
-    let demo_brands = seed_demo_brands(&txn, admin.id).await?;
-    txn.commit().await?;
-    tracing::info!(admin_email = %email, brands = ?demo_brands, "Database seeding complete");
     if password.generated {
         // Shown once, on the very first start; change it after signing in.
         tracing::warn!(
@@ -99,81 +94,14 @@ fn admin_password(configured: Option<String>, dev: bool) -> AdminPassword {
     }
 }
 
-struct DemoBrand {
-    name: &'static str,
-    from_name: &'static str,
-    from_email: &'static str,
-    reply_to: &'static str,
-    lists: &'static [&'static str],
-}
-
-const DEMO_BRANDS: &[DemoBrand] = &[
-    DemoBrand {
-        name: "Acme Newsletter",
-        from_name: "Acme Inc",
-        from_email: "newsletter@acme.example",
-        reply_to: "support@acme.example",
-        lists: &["Weekly digest", "Product updates", "Customer announcements"],
-    },
-    DemoBrand {
-        name: "Globex Marketing",
-        from_name: "Globex",
-        from_email: "hello@globex.example",
-        reply_to: "hello@globex.example",
-        lists: &["Promotions", "Beta program"],
-    },
-];
-
-async fn seed_demo_brands<C: ConnectionTrait>(db: &C, user_id: i32) -> anyhow::Result<Vec<String>> {
-    let mut names = Vec::with_capacity(DEMO_BRANDS.len());
-    for spec in DEMO_BRANDS {
-        let app_key = crate::utils::crypto::random_alphanumeric(32);
-        let brand = apps::ActiveModel {
-            user_id: Set(Some(user_id)),
-            app_name: Set(Some(spec.name.to_string())),
-            from_name: Set(Some(spec.from_name.to_string())),
-            from_email: Set(Some(spec.from_email.to_string())),
-            reply_to: Set(Some(spec.reply_to.to_string())),
-            app_key: Set(Some(app_key)),
-            opens_tracking: Set(Some(1)),
-            links_tracking: Set(Some(1)),
-            // Demo brands send to a local Mailpit. Inside docker-compose the
-            // host is the `mailpit` service, not localhost.
-            smtp_host: Set(Some(
-                std::env::var("SEED_SMTP_HOST").unwrap_or_else(|_| "localhost".into()),
-            )),
-            smtp_port: Set(Some(
-                std::env::var("SEED_SMTP_PORT").unwrap_or_else(|_| "1025".into()),
-            )),
-            ..Default::default()
-        }
-        .insert(db)
-        .await?;
-        tracing::info!(brand_id = brand.id, name = spec.name, "created demo brand");
-        for list_name in spec.lists {
-            lists::ActiveModel {
-                app: Set(Some(brand.id)),
-                user_id: Set(Some(user_id)),
-                name: Set(Some(list_name.to_string())),
-                opt_in: Set(Some(0)),
-                hide: Set(Some(0)),
-                ..Default::default()
-            }
-            .insert(db)
-            .await?;
-        }
-        names.push(spec.name.to_string());
-    }
-    Ok(names)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::entities::{apps, lists};
     use sea_orm_migration::MigratorTrait;
 
     /// Seeds once on an empty install, then never again (even after the
-    /// admin's email changes or the demo brands are deleted). Needs a
+    /// admin's email changes), and creates no brands or lists. Needs a
     /// dedicated, disposable database in `MAILER_TEST_EMPTY_SEED_DATABASE_URL`
     /// (its lists, brands and logins are wiped); skipped otherwise.
     #[tokio::test]
@@ -196,15 +124,13 @@ mod tests {
                 .all(&db)
         };
         let admin = owners().await.unwrap().pop().unwrap();
-        let brands = apps::Entity::find().count(&db).await.unwrap();
-        assert_eq!(brands as usize, DEMO_BRANDS.len());
+        assert_eq!(apps::Entity::find().count(&db).await.unwrap(), 0);
+        assert_eq!(lists::Entity::find().count(&db).await.unwrap(), 0);
 
-        // Owner renames their login and deletes the demo data.
+        // Owner renames their login.
         let mut a: login::ActiveModel = admin.into();
         a.username = Set(Some("someone-else@example.com".into()));
         a.update(&db).await.unwrap();
-        lists::Entity::delete_many().exec(&db).await.unwrap();
-        apps::Entity::delete_many().exec(&db).await.unwrap();
 
         seed_if_needed(&db).await.unwrap();
         assert_eq!(owners().await.unwrap().len(), 1);

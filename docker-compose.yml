@@ -56,8 +56,6 @@ services:
       # port 3000 and set TRUSTED_PROXIES to this compose network (e.g.
       # 172.16.0.0/12): the backend then takes the address that proxy added.
       TRUSTED_PROXIES: "${TRUSTED_PROXIES:-127.0.0.0/8,::1/128}"
-      # Demo brands created on first start send to the Mailpit service.
-      SEED_SMTP_HOST: "mailpit"
       RUST_LOG: "info,sqlx=warn,sea_orm=warn"
     depends_on:
       postgres:

@@ -63,6 +63,9 @@ pub struct ReportHeader {
     pub lists: Vec<(i32, String)>,
     /// `(segment id, name)` of the audience segments.
     pub segments: Vec<(i32, String)>,
+    /// Sent as plain text only: there is no pixel, so opens aren't tracked
+    /// (clicks still count as implicit opens, but rates would mislead).
+    pub opens_untracked: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -146,7 +149,11 @@ impl ReportSummary {
     }
 
     pub fn score(&self) -> Score {
-        Score::compute(&self.rates(), self.sent())
+        if self.header.opens_untracked {
+            Score::compute_without_opens(&self.rates(), self.sent())
+        } else {
+            Score::compute(&self.rates(), self.sent())
+        }
     }
 }
 
@@ -229,6 +236,17 @@ impl Score {
     ///
     /// The sum is rounded and clamped to 0..=100. Nothing sent → 0.
     pub fn compute(r: &Rates, sent: i64) -> Self {
+        Self::build(r, sent, true)
+    }
+
+    /// [`Score::compute`] for emails whose opens aren't tracked (plain
+    /// text): the open factor is left out and the click factor carries its
+    /// weight (`+70 × min(click / 0.025, 1.5) / 1.5`).
+    pub fn compute_without_opens(r: &Rates, sent: i64) -> Self {
+        Self::build(r, sent, false)
+    }
+
+    fn build(r: &Rates, sent: i64, opens: bool) -> Self {
         if sent <= 0 {
             return Self {
                 value: 0,
@@ -236,15 +254,19 @@ impl Score {
             };
         }
         let scaled = |rate: f64, base: f64| 35.0 * (rate / base).min(1.5) / 1.5;
-        let factors = vec![
-            ScoreFactor {
+        let mut factors = Vec::with_capacity(6);
+        if opens {
+            factors.push(ScoreFactor {
                 label: "Open rate",
                 impact: scaled(r.open_rate, BASELINE_OPEN_RATE),
                 value: r.open_rate,
-            },
+            });
+        }
+        let click_weight = if opens { 1.0 } else { 2.0 };
+        factors.extend([
             ScoreFactor {
                 label: "Click rate",
-                impact: scaled(r.click_rate, BASELINE_CLICK_RATE),
+                impact: click_weight * scaled(r.click_rate, BASELINE_CLICK_RATE),
                 value: r.click_rate,
             },
             ScoreFactor {
@@ -268,7 +290,7 @@ impl Score {
                     .min(20.0),
                 value: r.unsubscribe_rate,
             },
-        ];
+        ]);
         let total: f64 = factors.iter().map(|f| f.impact).sum();
         let factors = factors
             .into_iter()
@@ -675,6 +697,7 @@ async fn header<C: ConnectionTrait>(
                 from_email: c.from_email.clone(),
                 lists: names::<lists::Entity, _>(db, &audience.lists).await?,
                 segments: names::<seg::Entity, _>(db, &audience.segments).await?,
+                opens_untracked: !c.body_format.tracks_opens(),
             };
             Ok((
                 h,
@@ -704,6 +727,7 @@ async fn header<C: ConnectionTrait>(
                 lists: names::<lists::Entity, _>(db, &list_id.into_iter().collect::<Vec<_>>())
                     .await?,
                 segments: names::<seg::Entity, _>(db, &segs).await?,
+                opens_untracked: !e.body_format.tracks_opens(),
             };
             let r = e.recipients.unwrap_or(0) as i64;
             Ok((h, r, r))
@@ -1059,8 +1083,25 @@ pub async fn csv<C: ConnectionTrait>(
 ) -> AppResult<Vec<u8>> {
     let r = report(db, actor, source).await?;
     let rates = r.rates();
+    // Text-only emails have no pixel: leave open metrics out.
+    let opens = !r.header.opens_untracked;
+    let open_metric = |k: &str| {
+        opens
+            || !matches!(
+                k,
+                "unique_opens"
+                    | "total_opens"
+                    | "machine_opens"
+                    | "unopened"
+                    | "open_rate"
+                    | "click_to_open_rate"
+            )
+    };
     let mut w = crate::utils::csv::SafeWriter::new();
     w.record(["metric", "value"])?;
+    if !opens {
+        w.record(["opens_tracked", "false"])?;
+    }
     for (k, v) in [
         ("recipients", r.recipients),
         ("to_send", r.to_send),
@@ -1078,7 +1119,10 @@ pub async fn csv<C: ConnectionTrait>(
         ("bounced_soft", r.bounced_soft),
         ("complained", r.complained),
         ("score", r.score().value as i64),
-    ] {
+    ]
+    .into_iter()
+    .filter(|(k, _)| open_metric(k))
+    {
         w.record([k, &v.to_string()])?;
     }
     for (k, v) in [
@@ -1089,7 +1133,10 @@ pub async fn csv<C: ConnectionTrait>(
         ("bounce_rate", rates.bounce_rate),
         ("complaint_rate", rates.complaint_rate),
         ("unsubscribe_rate", rates.unsubscribe_rate),
-    ] {
+    ]
+    .into_iter()
+    .filter(|(k, _)| open_metric(k))
+    {
         w.record([k, &format!("{v:.4}")])?;
     }
     w.record(["", ""])?;
@@ -1098,7 +1145,8 @@ pub async fn csv<C: ConnectionTrait>(
         w.record([l.url.as_str(), &l.clicks.to_string()])?;
     }
     w.record(["", ""])?;
-    w.record(["country", "opens"])?;
+    // Without a pixel the counts are clicks only.
+    w.record(["country", if opens { "opens" } else { "engaged" }])?;
     for (c, n) in &r.countries {
         w.record([c.as_str(), &n.to_string()])?;
     }
@@ -1406,6 +1454,26 @@ mod tests {
         assert_eq!(Score::compute(&awful, 100).value, 0);
         // Deterministic.
         assert_eq!(Score::compute(&bad, 100), Score::compute(&bad, 100));
+    }
+
+    #[test]
+    fn score_without_opens_weights_clicks() {
+        let base = Rates {
+            delivery_rate: 1.0,
+            open_rate: 0.0,
+            click_rate: 0.025,
+            ..Default::default()
+        };
+        let s = Score::compute_without_opens(&base, 100);
+        assert_eq!(s.factors.len(), 5);
+        assert!(s.factors.iter().all(|f| f.label != "Open rate"));
+        assert_eq!(s.value, 77); // 46.7 + 30, same as a baseline tracked campaign
+        let mut plain = tracked();
+        plain.header.opens_untracked = true;
+        assert_eq!(
+            plain.score(),
+            Score::compute_without_opens(&plain.rates(), plain.sent())
+        );
     }
 
     #[test]

@@ -46,6 +46,7 @@ query AutorespondersEmail($id: AresEmailId!) {
     replyTo
     html
     plainText
+    format
     templateJson
     delayAmount
     delayUnit

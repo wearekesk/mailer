@@ -17,7 +17,7 @@ use sea_orm::{
 use crate::auth::{Actor, Scope};
 use crate::database::entities::{apps, login};
 use crate::services::authz;
-use crate::services::ses::{SesCredentials, region_from_endpoint};
+use crate::services::ses::SesCredentials;
 use crate::utils::errors::{AppError, AppResult};
 use crate::utils::opaque_id::{Brand, OpaqueId};
 
@@ -319,16 +319,7 @@ pub async fn credentials<C: ConnectionTrait>(
     let Some(user) = login::Entity::find_by_id(owner).one(db).await? else {
         return Ok(None);
     };
-    let key = user.s3_key.filter(|s| !s.trim().is_empty());
-    let secret = user.s3_secret.filter(|s| !s.trim().is_empty());
-    Ok(match (key, secret) {
-        (Some(access_key), Some(secret_key)) => Some(SesCredentials {
-            access_key,
-            secret_key,
-            region: region_from_endpoint(user.ses_endpoint.as_deref().unwrap_or("")),
-        }),
-        _ => None,
-    })
+    Ok(SesCredentials::from_login(&user))
 }
 
 /// Status of the brand's event setup (read-only AWS calls).
@@ -425,8 +416,27 @@ impl AwsSesEventsApi {
     }
 }
 
-fn ctx<E: std::error::Error + Send + Sync + 'static>(op: &str, e: E) -> anyhow::Error {
-    anyhow::anyhow!("{op}: {}", aws_sdk_sesv2::error::DisplayErrorContext(e))
+fn ctx<E>(op: &str, e: E) -> anyhow::Error
+where
+    E: std::error::Error + aws_sdk_sesv2::error::ProvideErrorMetadata + Send + Sync + 'static,
+{
+    match e.code() {
+        Some("SignatureDoesNotMatch") => anyhow::anyhow!(
+            "{op}: AWS rejected the secret access key. Re-enter the access key ID and its \
+             secret access key together in account settings (the secret must belong to that \
+             key ID; an SES SMTP password will not work)"
+        ),
+        Some("InvalidClientTokenId" | "UnrecognizedClientException") => anyhow::anyhow!(
+            "{op}: AWS does not recognise the access key ID; check it in account settings"
+        ),
+        Some(code @ ("AccessDenied" | "AccessDeniedException" | "AuthorizationError")) => {
+            anyhow::anyhow!(
+                "{op}: {code}: the IAM user needs SES and SNS permissions ({})",
+                e.message().unwrap_or_default()
+            )
+        }
+        _ => anyhow::anyhow!("{op}: {}", aws_sdk_sesv2::error::DisplayErrorContext(e)),
+    }
 }
 
 #[async_trait]

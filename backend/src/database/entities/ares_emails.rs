@@ -12,6 +12,7 @@ pub struct Model {
     pub title: Option<String>,
     pub plain_text: Option<String>,
     pub html_text: Option<String>,
+    pub body_format: super::email_format::EmailFormat,
     pub query_string: Option<String>,
     pub time_condition: Option<String>,
     pub timezone: Option<String>,

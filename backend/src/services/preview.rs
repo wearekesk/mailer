@@ -11,6 +11,7 @@
 //! `[Name]`, `[Email]`, `[unsubscribe]`, `<unsubscribe>` resolve to
 //! concrete strings rather than leaking literal brackets.
 
+use crate::database::entities::email_format::EmailFormat;
 use crate::database::entities::subscribers as subs_entity;
 use crate::services::personalization::{Context, render};
 
@@ -81,10 +82,19 @@ impl PreviewMode {
 pub fn build_preview(
     html_body: &str,
     plain_body: &str,
+    format: EmailFormat,
     mode: PreviewMode,
     meta: PreviewMeta<'_>,
     ctx: &Context,
 ) -> String {
+    // Single-part formats show only the part that is sent.
+    let mode = fixed_mode(format).unwrap_or(mode);
+    let fixed = fixed_mode(format).is_some();
+    let format_label = match format {
+        EmailFormat::Plain => "Text only",
+        EmailFormat::Html => "HTML only",
+        EmailFormat::Both => "HTML + text",
+    };
     let rendered_subject = render(meta.subject, ctx);
     let rendered_html = render(html_body, ctx);
     let rendered_plain = render(plain_body, ctx);
@@ -171,7 +181,8 @@ pub fn build_preview(
   <span class="badge">Preview</span>
   <span class="meta"><b>{kind}:</b> {subject}</span>
   <span class="meta">From <b>{from_name}</b> &lt;{from_email}&gt;</span>
-  <span class="toggle" role="tablist" aria-label="View mode">
+  <span class="meta">{format_label}</span>
+  <span class="toggle" role="tablist" aria-label="View mode"{toggle_style}>
     <button type="button" id="mailer-html-btn" class="{html_btn_active}" onclick="mailerSwitch('html')">
       <i class="fa-solid fa-code"></i> HTML
     </button>
@@ -207,7 +218,7 @@ function mailerSwitch(which) {{
 (function () {{
   try {{
     var v = new URL(window.location.href).searchParams.get('view');
-    if (v === 'plain' || v === 'html') mailerSwitch(v);
+    if (!{fixed} && (v === 'plain' || v === 'html')) mailerSwitch(v);
   }} catch (e) {{}}
 }})();
 </script>
@@ -227,7 +238,19 @@ function mailerSwitch(which) {{
         plain_btn_active = plain_btn_active,
         html_url = html_url,
         plain_url = plain_url,
+        format_label = format_label,
+        toggle_style = if fixed { " style=\"display:none\"" } else { "" },
+        fixed = fixed,
     )
+}
+
+/// The only view of a single-part format.
+fn fixed_mode(format: EmailFormat) -> Option<PreviewMode> {
+    match format {
+        EmailFormat::Plain => Some(PreviewMode::Plain),
+        EmailFormat::Html => Some(PreviewMode::Html),
+        EmailFormat::Both => None,
+    }
 }
 
 fn html_escape(s: &str) -> String {
@@ -260,7 +283,7 @@ pub async fn render_for<C: sea_orm::ConnectionTrait>(
 ) -> crate::utils::errors::AppResult<String> {
     use crate::services::{autoresponders, campaigns, templates};
 
-    let (kind, subject, from_name, from_email, html, plain, campaign_id) = match target {
+    let (kind, subject, from_name, from_email, html, plain, format, campaign_id) = match target {
         PreviewTarget::Campaign(id) => {
             let c = campaigns::get(db, actor, id).await?;
             (
@@ -270,6 +293,7 @@ pub async fn render_for<C: sea_orm::ConnectionTrait>(
                 c.from_email,
                 c.html_text,
                 c.plain_text,
+                c.body_format,
                 id,
             )
         }
@@ -282,6 +306,7 @@ pub async fn render_for<C: sea_orm::ConnectionTrait>(
                 t.from_email,
                 t.html_text,
                 t.plain_text,
+                t.body_format,
                 0,
             )
         }
@@ -294,14 +319,16 @@ pub async fn render_for<C: sea_orm::ConnectionTrait>(
                 e.from_email,
                 e.html_text,
                 e.plain_text,
+                e.body_format,
                 0,
             )
         }
     };
     let dummy = dummy_subscriber("preview@example.com", "Preview Recipient");
     let ctx = Context::build(&dummy, 0, campaign_id, "", app_url);
-    let html = html.unwrap_or_default();
-    let plain = plain.unwrap_or_default();
+    let (html, plain) =
+        crate::services::email_content::sendable(format, html.as_deref(), plain.as_deref());
+    let mode = fixed_mode(format).unwrap_or(mode);
     if !chrome {
         return Ok(match mode {
             PreviewMode::Html => render(&html, &ctx),
@@ -314,6 +341,7 @@ pub async fn render_for<C: sea_orm::ConnectionTrait>(
     Ok(build_preview(
         &html,
         &plain,
+        format,
         mode,
         PreviewMeta {
             kind,

@@ -14,7 +14,7 @@ use rmcp::{
 use serde::{Deserialize, Serialize};
 
 use super::MailerMcpServer;
-use super::common::{Ack, actor, err};
+use super::common::{Ack, FormatArg, actor, err, new_content_format};
 use crate::database::entities::campaigns;
 use crate::services::campaigns::{self as svc, Audience, CampaignStatus};
 use crate::services::pagination::PageRequest;
@@ -93,6 +93,9 @@ pub struct CampaignOut {
     pub reply_to: Option<String>,
     pub html: Option<String>,
     pub plain_text: Option<String>,
+    /// `plain` (text only; opens can't be tracked), `html` (HTML only) or
+    /// `both` (HTML plus plain text).
+    pub format: FormatArg,
     pub query_string: Option<String>,
     pub track_opens: bool,
     pub track_clicks: bool,
@@ -112,6 +115,7 @@ impl From<campaigns::Model> for CampaignOut {
             reply_to: c.reply_to,
             html: c.html_text,
             plain_text: c.plain_text,
+            format: c.body_format.into(),
             query_string: c.query_string,
             track_opens: c.opens_tracking.unwrap_or(1) != 0,
             track_clicks: c.links_tracking.unwrap_or(1) != 0,
@@ -168,6 +172,11 @@ pub struct CreateCampaignArgs {
     /// HTML body (MJML is compiled at send time).
     pub html: Option<String>,
     pub plain_text: Option<String>,
+    /// `plain` (text only; opens can't be tracked), `html` (HTML only) or
+    /// `both` (HTML plus plain text). Without a body the
+    /// template's format is kept; otherwise defaults to `plain` when only
+    /// `plain_text` is given, else `both`.
+    pub format: Option<FormatArg>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -186,6 +195,9 @@ pub struct UpdateCampaignArgs {
     /// Replaces the HTML body (the editor JSON is cleared).
     pub html: Option<String>,
     pub plain_text: Option<String>,
+    /// `plain` (text only; opens can't be tracked), `html` (HTML only) or
+    /// `both` (HTML plus plain text).
+    pub format: Option<FormatArg>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema, Default)]
@@ -340,15 +352,29 @@ impl MailerMcpServer {
         )
         .await
         .map_err(err)?;
-        if let Some(html) = a.html {
+        if a.html.is_some() || a.plain_text.is_some() || a.format.is_some() {
+            let format = new_content_format(a.format, a.html.as_deref(), a.plain_text.as_deref());
+            let template_json = if a.html.is_some() {
+                None
+            } else {
+                c.template_json.clone()
+            };
+            // New HTML without text: regenerate rather than keep the
+            // template's text part.
+            let regenerate = a.html.is_some() && a.plain_text.is_none();
             c = svc::update_content(
                 db,
                 &actor,
                 c.id,
                 svc::EmailContent {
-                    template_json: None,
-                    html,
-                    plain_text: a.plain_text,
+                    template_json,
+                    html: a.html.or(c.html_text.clone()).unwrap_or_default(),
+                    plain_text: if regenerate {
+                        None
+                    } else {
+                        a.plain_text.or(c.plain_text.clone())
+                    },
+                    format,
                 },
             )
             .await
@@ -408,7 +434,8 @@ impl MailerMcpServer {
         } else {
             c
         };
-        if a.html.is_some() || a.plain_text.is_some() {
+        if a.html.is_some() || a.plain_text.is_some() || a.format.is_some() {
+            let regenerate = a.html.is_some() && a.plain_text.is_none();
             c = svc::update_content(
                 db,
                 &actor,
@@ -420,7 +447,12 @@ impl MailerMcpServer {
                         c.template_json.clone()
                     },
                     html: a.html.or(c.html_text.clone()).unwrap_or_default(),
-                    plain_text: a.plain_text.or(c.plain_text.clone()),
+                    plain_text: if regenerate {
+                        None
+                    } else {
+                        a.plain_text.or(c.plain_text.clone())
+                    },
+                    format: a.format.map_or(c.body_format, Into::into),
                 },
             )
             .await

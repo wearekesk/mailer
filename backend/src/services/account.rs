@@ -336,6 +336,8 @@ pub struct SesCredentials {
     /// `None` keeps the stored secret.
     pub secret_key: Option<String>,
     pub endpoint: Option<String>,
+    /// Remove the stored keys.
+    pub clear_keys: bool,
 }
 
 pub async fn update_ses_credentials<C: ConnectionTrait>(
@@ -345,13 +347,36 @@ pub async fn update_ses_credentials<C: ConnectionTrait>(
 ) -> AppResult<login::Model> {
     actor.require_session()?;
     actor.require_main_user()?;
+    use crate::services::ses::clean_key;
     let user = me_session(db, actor).await?;
+    let access_key = clean_key(input.access_key.as_deref());
+    let secret_key = clean_key(input.secret_key.as_deref());
+    // A new access key ID with the old secret is a mismatched pair; AWS
+    // rejects every call with `SignatureDoesNotMatch`.
+    if !input.clear_keys
+        && let Some(key) = &access_key
+        && secret_key.is_none()
+        && clean_key(user.s3_key.as_deref()).as_ref() != Some(key)
+    {
+        return Err(AppError::BadRequest(
+            "Enter the secret access key that belongs to the new access key ID".into(),
+        ));
+    }
     let mut active: login::ActiveModel = user.into();
-    active.s3_key = Set(input.access_key.filter(|s| !s.trim().is_empty()));
-    if let Some(secret) = input.secret_key.filter(|s| !s.trim().is_empty()) {
+    if input.clear_keys {
+        active.s3_key = Set(None);
+        active.s3_secret = Set(None);
+        active.ses_endpoint = Set(clean_key(input.endpoint.as_deref()));
+        return Ok(active.update(db).await?);
+    }
+    // Empty fields keep the stored keys.
+    if let Some(key) = access_key {
+        active.s3_key = Set(Some(key));
+    }
+    if let Some(secret) = secret_key {
         active.s3_secret = Set(Some(secret));
     }
-    active.ses_endpoint = Set(input.endpoint.filter(|s| !s.trim().is_empty()));
+    active.ses_endpoint = Set(clean_key(input.endpoint.as_deref()));
     Ok(active.update(db).await?)
 }
 

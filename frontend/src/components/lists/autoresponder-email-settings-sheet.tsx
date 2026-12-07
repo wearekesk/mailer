@@ -202,8 +202,16 @@ function SettingsBody({ email, onDone }: { email: AresEmail; onDone: () => void 
               <Field orientation="horizontal">
                 <FieldContent>
                   <FieldLabel htmlFor="ares-opens">Track opens</FieldLabel>
+                  {email.format === "PLAIN" && (
+                    <FieldDescription>Text-only emails can&apos;t track opens (there is no pixel).</FieldDescription>
+                  )}
                 </FieldContent>
-                <Switch id="ares-opens" checked={draft.trackOpens} onCheckedChange={(v) => set("trackOpens", v)} />
+                <Switch
+                  id="ares-opens"
+                  checked={email.format === "PLAIN" ? false : draft.trackOpens}
+                  disabled={email.format === "PLAIN"}
+                  onCheckedChange={(v) => set("trackOpens", v)}
+                />
               </Field>
               <Field orientation="horizontal">
                 <FieldContent>

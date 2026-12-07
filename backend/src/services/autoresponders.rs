@@ -439,16 +439,32 @@ async fn apply_input<C: ConnectionTrait>(
         a.segs_excl = Set(ids_csv(&ids));
     }
     if let Some(c) = input.content {
-        crate::services::personalization::validate_email(
-            Some(&c.html),
-            c.plain_text.as_deref(),
-            None,
-        )?;
-        a.plain_text = Set(Some(crate::services::plain_text::or_generate(
-            c.plain_text,
-            &c.html,
-        )));
-        a.html_text = Set(Some(c.html));
+        set_content(a, c)?;
+    }
+    Ok(())
+}
+
+/// Apply `c` to `a` under its format's rules (see `services::email_content`).
+fn set_content(a: &mut ares_emails::ActiveModel, c: EmailContent) -> AppResult<()> {
+    let stored = |v: &sea_orm::ActiveValue<Option<String>>| match v {
+        sea_orm::ActiveValue::Set(v) | sea_orm::ActiveValue::Unchanged(v) => v.clone(),
+        sea_orm::ActiveValue::NotSet => None,
+    };
+    let body = crate::services::email_content::merge(
+        c.format,
+        Some(c.html),
+        c.plain_text,
+        stored(&a.html_text).as_deref(),
+        stored(&a.plain_text).as_deref(),
+    )?;
+    a.body_format = Set(c.format);
+    if let Some(v) = body.html {
+        a.html_text = Set(Some(v));
+    }
+    if let Some(v) = body.plain {
+        a.plain_text = Set(Some(v));
+    }
+    if body.replace_design {
         a.template_json = Set(c.template_json);
     }
     Ok(())
@@ -475,6 +491,7 @@ async fn record_version<C: ConnectionTrait>(
             html: e.html_text.clone(),
             plain_text: e.plain_text.clone(),
             subject: e.title.clone(),
+            format: e.body_format,
         },
         mode,
     )
@@ -568,21 +585,8 @@ pub async fn update_email_content_with(
 )> {
     actor.require(Scope::AutorespondersWrite)?;
     let (row, _, list) = authz::autoresponder_email(db, actor, id).await?;
-    if content.html.len() > crate::services::remote_fetch::MAX_BODY_BYTES {
-        return Err(AppError::validation("html", "Content is too large"));
-    }
-    crate::services::personalization::validate_email(
-        Some(&content.html),
-        content.plain_text.as_deref(),
-        None,
-    )?;
     let mut a: ares_emails::ActiveModel = row.into();
-    a.plain_text = Set(Some(crate::services::plain_text::or_generate(
-        content.plain_text,
-        &content.html,
-    )));
-    a.html_text = Set(Some(content.html));
-    a.template_json = Set(content.template_json);
+    set_content(&mut a, content)?;
     let txn = db.begin().await?;
     let row = a.update(&txn).await?;
     let version = record_version(&txn, actor, &row, list.app.unwrap_or_default(), mode).await?;
@@ -598,9 +602,20 @@ pub async fn set_email_enabled<C: ConnectionTrait>(
 ) -> AppResult<ares_emails::Model> {
     actor.require(Scope::AutorespondersWrite)?;
     let (row, _, _) = authz::autoresponder_email(db, actor, id).await?;
-    if enabled && row.html_text.as_deref().unwrap_or("").trim().is_empty() {
+    if enabled
+        && !crate::services::email_content::has_body(
+            row.body_format,
+            row.html_text.as_deref(),
+            row.plain_text.as_deref(),
+        )
+    {
+        let field = if row.body_format.has_html() {
+            "html"
+        } else {
+            "plainText"
+        };
         return Err(AppError::validation(
-            "html",
+            field,
             "Add content before enabling the email",
         ));
     }
@@ -627,6 +642,7 @@ pub async fn duplicate_email<C: ConnectionTrait>(
         plain_text: Set(row.plain_text.clone()),
         html_text: Set(row.html_text.clone()),
         template_json: Set(row.template_json.clone()),
+        body_format: Set(row.body_format),
         query_string: Set(row.query_string.clone()),
         time_condition: Set(row.time_condition.clone()),
         timezone: Set(row.timezone.clone()),
@@ -850,6 +866,13 @@ pub async fn web_version(
         p::render(email.title.as_deref().unwrap_or(""), &ctx),
         ar.name.clone().unwrap_or_default(),
     );
+    if !email.body_format.has_html() {
+        let text = email.plain_text.unwrap_or_default();
+        return Ok(crate::services::plain_text::to_web_html(&p::render_text(
+            &p::Prepared::new(&text),
+            &ctx,
+        )));
+    }
     let html = email
         .html_text
         .filter(|h| !h.trim().is_empty())

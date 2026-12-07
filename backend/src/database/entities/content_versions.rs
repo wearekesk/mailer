@@ -22,6 +22,8 @@ pub struct Model {
     pub plain_text: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub subject: Option<String>,
+    /// `None` for versions recorded before formats existed (= both).
+    pub body_format: Option<super::email_format::EmailFormat>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

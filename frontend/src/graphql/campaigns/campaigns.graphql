@@ -12,6 +12,7 @@ fragment CampaignRowFields on Campaign {
   timezone
   stats {
     recipients
+    opensTracked
     openRate
     clickRate
     uniqueOpens

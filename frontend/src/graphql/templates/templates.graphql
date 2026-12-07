@@ -30,6 +30,7 @@ query TemplatesEditor($id: TemplateId!) {
     name
     html
     plainText
+    format
     templateJson
     fromName
     fromEmail
