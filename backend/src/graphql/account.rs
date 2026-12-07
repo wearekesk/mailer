@@ -177,8 +177,8 @@ impl Me {
         if !self.actor.is_main_user() {
             return None;
         }
-        let key = self.user.s3_key.clone().filter(|s| !s.is_empty());
-        let secret = self.user.s3_secret.clone().filter(|s| !s.is_empty());
+        let key = crate::services::ses::clean_key(self.user.s3_key.as_deref());
+        let secret = crate::services::ses::clean_key(self.user.s3_secret.as_deref());
         Some(SesSettings {
             endpoint: self.user.ses_endpoint.clone().filter(|s| !s.is_empty()),
             access_key_configured: key.is_some() && secret.is_some(),

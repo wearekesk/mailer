@@ -858,16 +858,8 @@ async fn ses_credentials<C: ConnectionTrait>(
     let Some(user) = login::Entity::find_by_id(owner).one(db).await? else {
         return Ok(None);
     };
-    let key = user.s3_key.filter(|s| !s.trim().is_empty());
-    let secret = user.s3_secret.filter(|s| !s.trim().is_empty());
-    Ok(match (key, secret) {
-        (Some(k), Some(s)) => Some((
-            k,
-            s,
-            crate::services::ses::region_from_endpoint(user.ses_endpoint.as_deref().unwrap_or("")),
-        )),
-        _ => None,
-    })
+    Ok(crate::services::ses::SesCredentials::from_login(&user)
+        .map(|c| (c.access_key, c.secret_key, c.region)))
 }
 
 pub async fn ses_identity_status<C: ConnectionTrait>(
