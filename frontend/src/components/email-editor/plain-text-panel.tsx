@@ -54,6 +54,8 @@ export function usePlainTextContent({
   )
   const [choice, setChoice] = React.useState<Mode | null>(norm(plainText) ? null : "auto")
   const [text, setText] = React.useState(plainText ?? "")
+  // The stored text the auto/manual check compares against (updated by restores).
+  const [storedText, setStoredText] = React.useState<string | null | undefined>(plainText)
   const [previewHtml, setPreviewHtml] = React.useState(html ?? "")
 
   const preview = useSdkQuery(
@@ -72,7 +74,7 @@ export function usePlainTextContent({
       ? "manual"
       : generated === undefined
         ? "loading"
-        : norm(generated) === norm(plainText)
+        : norm(generated) === norm(storedText)
           ? "auto"
           : "manual"))
 
@@ -211,16 +213,19 @@ export function usePlainTextContent({
 
   /** Take over a restored version's format and text (already saved by the server). */
   const adoptRestored = React.useCallback(
-    (v: { format: EmailFormat; plainText: string | null }) => {
+    (v: { format: EmailFormat; plainText: string | null; html: string | null; templateJson: unknown }) => {
       if (timer.current) clearTimeout(timer.current)
       pendingText.current = null
       setTextDirty(false)
+      // Later saves (text edits, format switches) must carry the restored design.
+      latest.current = { templateJson: v.templateJson, html: v.html ?? "" }
       formatRef.current = v.format
       setFormatState(v.format)
       setText(v.plainText ?? "")
+      setStoredText(v.plainText)
       // Under BOTH, re-derive auto vs manual from the restored text.
       setChoice(v.format === "PLAIN" ? "manual" : null)
-      setPreviewHtml(latest.current.html)
+      setPreviewHtml(v.html ?? "")
     },
     []
   )

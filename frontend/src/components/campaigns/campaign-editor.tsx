@@ -19,6 +19,7 @@ import { ContentStep } from "./content-step"
 import { DetailsStep } from "./details-step"
 import { ReviewStep } from "./review-step"
 import { audienceFromCampaign, type EditableCampaign } from "./types"
+import { hasEmailBody } from "@/components/email-editor/email-format"
 
 const STEPS = [
   { value: "details", label: "Details" },
@@ -34,7 +35,7 @@ function stepDone(step: Step, c: EditableCampaign) {
     case "details":
       return !!c.subject && !!c.fromEmail
     case "content":
-      return !!c.html
+      return hasEmailBody(c.format, c.html, c.plainText)
     case "audience": {
       const a = audienceFromCampaign(c)
       return a.listIds.length + a.segmentIds.length > 0

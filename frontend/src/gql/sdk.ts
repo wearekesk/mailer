@@ -2801,8 +2801,12 @@ export type SchemaSendTestEmailInput = {
 };
 
 export type SchemaSesCredentialsInput = {
+  /** Empty keeps the stored key ID. */
   accessKey?: InputMaybe<Scalars['String']['input']>;
+  /** Remove the stored keys (the key fields are ignored). */
+  clearKeys?: Scalars['Boolean']['input'];
   endpoint?: InputMaybe<Scalars['String']['input']>;
+  /** Empty keeps the stored secret. */
   secretKey?: InputMaybe<Scalars['String']['input']>;
 };
 
@@ -3691,8 +3695,12 @@ export type SendTestEmailInput = {
 };
 
 export type SesCredentialsInput = {
+  /** Empty keeps the stored key ID. */
   accessKey?: string | null | undefined;
+  /** Remove the stored keys (the key fields are ignored). */
+  clearKeys?: boolean;
   endpoint?: string | null | undefined;
+  /** Empty keeps the stored secret. */
   secretKey?: string | null | undefined;
 };
 

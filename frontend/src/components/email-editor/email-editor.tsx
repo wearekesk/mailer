@@ -58,7 +58,12 @@ export interface EmailEditorProps {
   onDirtyChange?: (dirty: boolean) => void
   onError?: (error: Error) => void
   /** A version was restored: its body format and text are now saved. */
-  onRestored?: (version: { format: SchemaEmailFormat; plainText: string | null }) => void
+  onRestored?: (version: {
+    format: SchemaEmailFormat
+    plainText: string | null
+    html: string | null
+    templateJson: unknown
+  }) => void
   /** Test email / preview context. */
   testEmail?: {
     subject: string
@@ -401,7 +406,12 @@ export const EmailEditor = React.forwardRef<EmailEditorHandle, EmailEditorProps>
           restore: async (id, versionId) => {
             // Append-only on the server: the restored content becomes a new version.
             const { restoreContentVersion: v } = await sdk().RestoreContentVersion({ id: versionId })
-            latest.current.onRestored?.({ format: v.format, plainText: v.plainText })
+            latest.current.onRestored?.({
+              format: v.format,
+              plainText: v.plainText,
+              html: v.html,
+              templateJson: v.content,
+            })
             return { id, content: versionContent(v), updatedAt: v.createdAt }
           },
         },

@@ -55,8 +55,9 @@ pub fn prepare(
             }
         }
         EmailFormat::Html => {
+            // The text part isn't sent: a stale one mustn't block saves.
             let html = html.unwrap_or_default();
-            personalization::validate_email(Some(&html), plain.as_deref(), None)?;
+            personalization::validate_email(Some(&html), None, None)?;
             Prepared {
                 plain,
                 html: Some(html),
@@ -166,6 +167,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p.plain.as_deref(), Some("Own"));
+    }
+
+    #[test]
+    fn html_ignores_broken_unsent_text() {
+        let p = prepare(
+            EmailFormat::Html,
+            Some("<p>Hi</p>".into()),
+            Some("{% if x %} unclosed".into()),
+        )
+        .unwrap();
+        assert_eq!(p.html.as_deref(), Some("<p>Hi</p>"));
+        assert!(
+            prepare(
+                EmailFormat::Both,
+                Some("<p>Hi</p>".into()),
+                Some("{% if x %} unclosed".into())
+            )
+            .is_err()
+        );
     }
 
     #[test]

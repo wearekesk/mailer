@@ -3,6 +3,7 @@
 import * as React from "react"
 import { Controller, useForm } from "react-hook-form"
 
+import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
@@ -120,7 +121,23 @@ export function SesCard({ ses }: { ses: AccountMeFieldsFragment["ses"] }) {
             />
           </FieldGroup>
         </CardContent>
-        <CardFooter className="justify-end border-t">
+        <CardFooter className="justify-end gap-2 border-t">
+          {ses?.accessKeyConfigured && (
+            <ConfirmDialog
+              trigger={
+                <Button type="button" variant="ghost" disabled={update.isPending}>
+                  Remove keys
+                </Button>
+              }
+              title="Remove the Amazon SES keys?"
+              description="Brands without their own SMTP server can't send until you add keys again."
+              confirmLabel="Remove keys"
+              onConfirm={async () => {
+                await update.mutateAsync({ input: { clearKeys: true, endpoint: form.getValues("endpoint").trim() || null } })
+                form.reset({ accessKey: "", secretKey: "", endpoint: form.getValues("endpoint") })
+              }}
+            />
+          )}
           <Button type="submit" disabled={update.isPending}>
             {update.isPending && <Spinner data-icon="inline-start" />}
             Save SES settings

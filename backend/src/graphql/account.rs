@@ -282,9 +282,14 @@ pub struct ChangePasswordInput {
 
 #[derive(InputObject)]
 pub struct SesCredentialsInput {
+    /// Empty keeps the stored key ID.
     pub access_key: Option<String>,
+    /// Empty keeps the stored secret.
     pub secret_key: Option<String>,
     pub endpoint: Option<String>,
+    /// Remove the stored keys (the key fields are ignored).
+    #[graphql(default)]
+    pub clear_keys: bool,
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -538,6 +543,7 @@ impl AccountMutation {
                 access_key: input.access_key,
                 secret_key: input.secret_key,
                 endpoint: input.endpoint,
+                clear_keys: input.clear_keys,
             },
         )
         .await?;

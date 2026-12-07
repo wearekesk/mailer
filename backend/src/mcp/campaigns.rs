@@ -359,6 +359,9 @@ impl MailerMcpServer {
             } else {
                 c.template_json.clone()
             };
+            // New HTML without text: regenerate rather than keep the
+            // template's text part.
+            let regenerate = a.html.is_some() && a.plain_text.is_none();
             c = svc::update_content(
                 db,
                 &actor,
@@ -366,7 +369,11 @@ impl MailerMcpServer {
                 svc::EmailContent {
                     template_json,
                     html: a.html.or(c.html_text.clone()).unwrap_or_default(),
-                    plain_text: a.plain_text.or(c.plain_text.clone()),
+                    plain_text: if regenerate {
+                        None
+                    } else {
+                        a.plain_text.or(c.plain_text.clone())
+                    },
                     format,
                 },
             )

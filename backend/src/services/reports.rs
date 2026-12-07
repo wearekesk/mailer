@@ -1083,8 +1083,25 @@ pub async fn csv<C: ConnectionTrait>(
 ) -> AppResult<Vec<u8>> {
     let r = report(db, actor, source).await?;
     let rates = r.rates();
+    // Text-only emails have no pixel: leave open metrics out.
+    let opens = !r.header.opens_untracked;
+    let open_metric = |k: &str| {
+        opens
+            || !matches!(
+                k,
+                "unique_opens"
+                    | "total_opens"
+                    | "machine_opens"
+                    | "unopened"
+                    | "open_rate"
+                    | "click_to_open_rate"
+            )
+    };
     let mut w = crate::utils::csv::SafeWriter::new();
     w.record(["metric", "value"])?;
+    if !opens {
+        w.record(["opens_tracked", "false"])?;
+    }
     for (k, v) in [
         ("recipients", r.recipients),
         ("to_send", r.to_send),
@@ -1102,7 +1119,10 @@ pub async fn csv<C: ConnectionTrait>(
         ("bounced_soft", r.bounced_soft),
         ("complained", r.complained),
         ("score", r.score().value as i64),
-    ] {
+    ]
+    .into_iter()
+    .filter(|(k, _)| open_metric(k))
+    {
         w.record([k, &v.to_string()])?;
     }
     for (k, v) in [
@@ -1113,7 +1133,10 @@ pub async fn csv<C: ConnectionTrait>(
         ("bounce_rate", rates.bounce_rate),
         ("complaint_rate", rates.complaint_rate),
         ("unsubscribe_rate", rates.unsubscribe_rate),
-    ] {
+    ]
+    .into_iter()
+    .filter(|(k, _)| open_metric(k))
+    {
         w.record([k, &format!("{v:.4}")])?;
     }
     w.record(["", ""])?;
