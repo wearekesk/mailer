@@ -1,52 +1,34 @@
-"use client";
+"use client"
 
-import * as React from "react";
-import { Controller, useForm } from "react-hook-form";
+import * as React from "react"
+import { Controller, useForm } from "react-hook-form"
 
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-} from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Progress } from "@/components/ui/progress";
-import { Spinner } from "@/components/ui/spinner";
-import type { AccountMeFieldsFragment } from "@/gql/sdk";
-import { formatNumber } from "@/lib/format";
-import { useSdkMutation } from "@/lib/graphql/hooks";
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { Progress } from "@/components/ui/progress"
+import { Spinner } from "@/components/ui/spinner"
+import type { AccountMeFieldsFragment } from "@/gql/sdk"
+import { formatNumber } from "@/lib/format"
+import { useSdkMutation } from "@/lib/graphql/hooks"
 
 interface Values {
-  accessKey: string;
-  secretKey: string;
-  endpoint: string;
+  accessKey: string
+  secretKey: string
+  endpoint: string
 }
 
 export function SesCard({ ses }: { ses: AccountMeFieldsFragment["ses"] }) {
   const form = useForm<Values>({
-    defaultValues: {
-      accessKey: "",
-      secretKey: "",
-      endpoint: ses?.endpoint ?? "",
-    },
-  });
+    defaultValues: { accessKey: "", secretKey: "", endpoint: ses?.endpoint ?? "" },
+  })
   const update = useSdkMutation("AccountUpdateSesCredentials", {
     invalidate: ["AccountMe"],
     successMessage: "Amazon SES settings saved",
-  });
-  const quota = ses?.sendQuota;
+  })
+  const quota = ses?.sendQuota
 
   async function onSubmit(values: Values) {
     await update.mutateAsync({
@@ -55,23 +37,17 @@ export function SesCard({ ses }: { ses: AccountMeFieldsFragment["ses"] }) {
         secretKey: values.secretKey.trim() || undefined,
         endpoint: values.endpoint.trim() || null,
       },
-    });
-    form.reset({ accessKey: "", secretKey: "", endpoint: values.endpoint });
+    })
+    form.reset({ accessKey: "", secretKey: "", endpoint: values.endpoint })
   }
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>Amazon SES</CardTitle>
-        <CardDescription>
-          Brands without their own SMTP server send through SES.
-        </CardDescription>
+        <CardDescription>Brands without their own SMTP server send through SES.</CardDescription>
         <CardAction>
-          {ses?.accessKeyConfigured ? (
-            <Badge>Connected</Badge>
-          ) : (
-            <Badge variant="outline">Not configured</Badge>
-          )}
+          {ses?.accessKeyConfigured ? <Badge>Connected</Badge> : <Badge variant="outline">Not configured</Badge>}
         </CardAction>
       </CardHeader>
       <form onSubmit={form.handleSubmit(onSubmit)}>
@@ -80,18 +56,10 @@ export function SesCard({ ses }: { ses: AccountMeFieldsFragment["ses"] }) {
             {quota && (
               <Field>
                 <FieldLabel>Sending quota (last 24 hours)</FieldLabel>
-                <Progress
-                  value={
-                    quota.max24HourSend > 0
-                      ? (quota.sentLast24Hours / quota.max24HourSend) * 100
-                      : 0
-                  }
-                />
+                <Progress value={quota.max24HourSend > 0 ? (quota.sentLast24Hours / quota.max24HourSend) * 100 : 0} />
                 <FieldDescription>
-                  {formatNumber(quota.sentLast24Hours)} of{" "}
-                  {formatNumber(quota.max24HourSend)} sent · max{" "}
-                  {formatNumber(quota.maxSendRate)}/s
-                  {ses?.region ? ` · ${ses.region}` : ""}
+                  {formatNumber(quota.sentLast24Hours)} of {formatNumber(quota.max24HourSend)} sent · max{" "}
+                  {formatNumber(quota.maxSendRate)}/s{ses?.region ? ` · ${ses.region}` : ""}
                 </FieldDescription>
               </Field>
             )}
@@ -105,11 +73,7 @@ export function SesCard({ ses }: { ses: AccountMeFieldsFragment["ses"] }) {
                     <Input
                       id="accessKey"
                       autoComplete="off"
-                      placeholder={
-                        ses?.accessKeyConfigured
-                          ? "•••••••• (unchanged)"
-                          : "AKIA…"
-                      }
+                      placeholder={ses?.accessKeyConfigured ? "•••••••• (unchanged)" : "AKIA…"}
                       {...field}
                     />
                   </Field>
@@ -126,22 +90,16 @@ export function SesCard({ ses }: { ses: AccountMeFieldsFragment["ses"] }) {
                 }}
                 render={({ field, fieldState }) => (
                   <Field data-invalid={fieldState.invalid || undefined}>
-                    <FieldLabel htmlFor="secretKey">
-                      Secret access key
-                    </FieldLabel>
+                    <FieldLabel htmlFor="secretKey">Secret access key</FieldLabel>
                     <Input
                       id="secretKey"
                       type="password"
                       autoComplete="off"
-                      placeholder={
-                        ses?.accessKeyConfigured ? "•••••••• (unchanged)" : ""
-                      }
+                      placeholder={ses?.accessKeyConfigured ? "•••••••• (unchanged)" : ""}
                       aria-invalid={fieldState.invalid || undefined}
                       {...field}
                     />
-                    {fieldState.error && (
-                      <FieldError>{fieldState.error.message}</FieldError>
-                    )}
+                    {fieldState.error && <FieldError>{fieldState.error.message}</FieldError>}
                   </Field>
                 )}
               />
@@ -152,15 +110,10 @@ export function SesCard({ ses }: { ses: AccountMeFieldsFragment["ses"] }) {
               render={({ field }) => (
                 <Field>
                   <FieldLabel htmlFor="endpoint">Endpoint</FieldLabel>
-                  <Input
-                    id="endpoint"
-                    placeholder="email.us-east-1.amazonaws.com"
-                    {...field}
-                  />
+                  <Input id="endpoint" placeholder="email.us-east-1.amazonaws.com" {...field} />
                   <FieldDescription>
-                    Leave both keys empty to keep the stored credentials. To
-                    change keys, enter the access key ID and its secret access
-                    key together.
+                    Leave both keys empty to keep the stored credentials. To change keys, enter the access key ID and
+                    its secret access key together.
                   </FieldDescription>
                 </Field>
               )}
@@ -175,5 +128,5 @@ export function SesCard({ ses }: { ses: AccountMeFieldsFragment["ses"] }) {
         </CardFooter>
       </form>
     </Card>
-  );
+  )
 }
