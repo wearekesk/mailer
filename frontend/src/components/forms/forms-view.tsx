@@ -28,7 +28,7 @@ import { formatCount, formatDate, formatNumber } from "@/lib/format"
 import { useSdkMutation, useSdkQuery } from "@/lib/graphql/hooks"
 import { brandHref } from "@/lib/routes"
 import { FormDialog } from "./form-dialog"
-import { MODE_LABEL } from "./form-utils"
+import { canEditForms, MODE_LABEL } from "./form-utils"
 
 type FormRow = FormDetailFieldsFragment
 
@@ -54,7 +54,7 @@ function RowActions({ brandId, form, onEdit }: { brandId: string; form: FormRow;
               <FileInputIcon />
               Open
             </DropdownMenuItem>
-            {access.writeForms && access.lists && (
+            {canEditForms(access) && (
               <DropdownMenuItem onClick={onEdit}>
                 <PencilIcon />
                 Edit
@@ -92,7 +92,7 @@ function RowActions({ brandId, form, onEdit }: { brandId: string; form: FormRow;
 
 export function FormsView({ brandId }: { brandId: string }) {
   const access = useAccess()
-  const canCreate = access.writeForms && access.lists
+  const canCreate = canEditForms(access)
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()

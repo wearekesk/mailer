@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 import {
+  canEditForms,
   displayValue,
   emptyField,
   exampleCurl,
@@ -208,5 +209,14 @@ describe("displayValue", () => {
     expect(displayValue(null)).toBe("—")
     expect(displayValue("")).toBe("—")
     expect(displayValue(3)).toBe("3")
+  })
+})
+
+describe("canEditForms", () => {
+  test("needs forms:write, lists:read and subscribers:write", () => {
+    expect(canEditForms({ writeForms: true, lists: true, writeSubscribers: true })).toBe(true)
+    expect(canEditForms({ writeForms: false, lists: true, writeSubscribers: true })).toBe(false)
+    expect(canEditForms({ writeForms: true, lists: false, writeSubscribers: true })).toBe(false)
+    expect(canEditForms({ writeForms: true, lists: true, writeSubscribers: false })).toBe(false)
   })
 })

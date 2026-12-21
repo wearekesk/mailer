@@ -49,6 +49,16 @@ export const OUTCOME_LABEL: Record<SchemaSubscribeOutcome, string> = {
   SUPPRESSED: "Suppressed",
   BOUNCED: "Bounced",
   INVALID_LIST: "List missing",
+  UNSUBSCRIBED: "Unsubscribed earlier",
+}
+
+/**
+ * Whether the viewer may create or edit forms. A form's list is part of its
+ * definition, and binding a list lets submissions subscribe people, so the
+ * server wants lists:read and subscribers:write as well as forms:write.
+ */
+export function canEditForms(access: { writeForms: boolean; lists: boolean; writeSubscribers: boolean }): boolean {
+  return access.writeForms && access.lists && access.writeSubscribers
 }
 
 export const MAX_FIELDS = 50

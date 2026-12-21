@@ -1388,7 +1388,10 @@ export type SchemaFormInput = {
   fields?: Array<SchemaFormFieldInput>;
   /**
    * List of the form's brand to subscribe people to. Required unless the
-   * mode is NEVER.
+   * mode is NEVER. With any other mode the caller also needs
+   * `subscribers:write` and `lists:read` (FORBIDDEN otherwise): binding
+   * the list is what lets `submitForm` subscribe people with only
+   * `forms:write`.
    */
   listId?: InputMaybe<Scalars['ListId']['input']>;
   /** At most 150 characters. */
@@ -1450,7 +1453,7 @@ export type SchemaFormSubmission = {
   name: Maybe<Scalars['String']['output']>;
   /**
    * Result of subscribing the submitter; null when the form did not
-   * subscribe them.
+   * subscribe them or the subscribe step has not finished.
    */
   outcome: Maybe<SchemaSubscribeOutcome>;
   /** Page the form was submitted from. */
@@ -1976,6 +1979,12 @@ export type SchemaMutation = {
    * form and calls this with an API key that has `forms:write`. Any other
    * caller, including a signed-in browser session, gets FORBIDDEN. There
    * is no public endpoint, hosted page or embed for forms.
+   *
+   * The key needs no `subscribers:write`: the authority to subscribe
+   * people through the form was granted by whoever bound it to its list,
+   * as with a public signup form. Someone who unsubscribed from the list
+   * is only resubscribed when `consent.marketing` is true; otherwise the
+   * outcome is UNSUBSCRIBED.
    */
   submitForm: SchemaSubmitFormResult;
   subscribe: SchemaSubscribeResult;
@@ -3018,7 +3027,10 @@ export type SchemaRuleInput = {
 export type SchemaRuleTrigger =
   | 'CAMPAIGN_SENDING'
   | 'CAMPAIGN_SENT'
-  /** A form of the brand stored a new submission. */
+  /**
+   * A form of the brand stored a new submission. Creating or saving such
+   * a rule needs `forms:read`.
+   */
   | 'FORM_SUBMITTED'
   | 'SUBSCRIBE'
   | 'UNSUBSCRIBE';
@@ -3358,7 +3370,10 @@ export type SchemaSubmitFormInput = {
   clientIp?: InputMaybe<Scalars['String']['input']>;
   /** The consent the submitter gave; `processing` must be true. */
   consent: SchemaFormConsentInput;
-  /** The submitter's email; trimmed and lowercased. */
+  /**
+   * The submitter's email; trimmed and lowercased. At most 100 characters
+   * when the submission subscribes them, 254 otherwise.
+   */
   email: Scalars['String']['input'];
   /**
    * JSON object of field name → value. Unknown names, missing required
@@ -3380,7 +3395,7 @@ export type SchemaSubmitFormInput = {
   locale?: InputMaybe<Scalars['String']['input']>;
   /** Free-text message (at most 5000 characters). */
   message?: InputMaybe<Scalars['String']['input']>;
-  /** At most 150 characters; also set on the subscriber. */
+  /** At most 150 characters; also set on the subscriber, cut to 100. */
   name?: InputMaybe<Scalars['String']['input']>;
   /** Page, referrer and UTM parameters of the submission. */
   source?: InputMaybe<SchemaFormSourceInput>;
@@ -3391,7 +3406,8 @@ export type SchemaSubmitFormResult = {
   __typename?: 'SubmitFormResult';
   /**
    * Result of subscribing the submitter; null when the form's mode did
-   * not subscribe them.
+   * not subscribe them, or on a retry while the first attempt is still
+   * subscribing them.
    */
   outcome: Maybe<SchemaSubscribeOutcome>;
   /** The stored submission (the original one on an idempotent retry). */
@@ -3414,7 +3430,12 @@ export type SchemaSubscribeOutcome =
    * On the brand's suppression list, a blocked domain, or a past
    * complaint; not subscribed.
    */
-  | 'SUPPRESSED';
+  | 'SUPPRESSED'
+  /**
+   * The person had unsubscribed from the list and gave no marketing
+   * consent, so they were not resubscribed.
+   */
+  | 'UNSUBSCRIBED';
 
 export type SchemaSubscribeResult = {
   __typename?: 'SubscribeResult';
@@ -4076,7 +4097,10 @@ export type FormInput = {
   fields?: Array<FormFieldInput>;
   /**
    * List of the form's brand to subscribe people to. Required unless the
-   * mode is NEVER.
+   * mode is NEVER. With any other mode the caller also needs
+   * `subscribers:write` and `lists:read` (FORBIDDEN otherwise): binding
+   * the list is what lets `submitForm` subscribe people with only
+   * `forms:write`.
    */
   listId?: string | null | undefined;
   /** At most 150 characters. */
@@ -4202,7 +4226,10 @@ export type RuleInput = {
 export type RuleTrigger =
   | 'CAMPAIGN_SENDING'
   | 'CAMPAIGN_SENT'
-  /** A form of the brand stored a new submission. */
+  /**
+   * A form of the brand stored a new submission. Creating or saving such
+   * a rule needs `forms:read`.
+   */
   | 'FORM_SUBMITTED'
   | 'SUBSCRIBE'
   | 'UNSUBSCRIBE';
@@ -4363,7 +4390,12 @@ export type SubscribeOutcome =
    * On the brand's suppression list, a blocked domain, or a past
    * complaint; not subscribed.
    */
-  | 'SUPPRESSED';
+  | 'SUPPRESSED'
+  /**
+   * The person had unsubscribed from the list and gave no marketing
+   * consent, so they were not resubscribed.
+   */
+  | 'UNSUBSCRIBED';
 
 export type SubscriberSource =
   | 'API'

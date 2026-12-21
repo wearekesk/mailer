@@ -48,6 +48,9 @@ pub const MAX_MESSAGE: usize = 5000;
 pub const MAX_LOCALE: usize = 35;
 pub const MAX_PAGE_URL: usize = 2000;
 pub const MAX_REFERRER: usize = 500;
+/// `subscribers.email` and `subscribers.name` hold 100 characters.
+pub const MAX_SUBSCRIBER_EMAIL: usize = 100;
+pub const MAX_SUBSCRIBER_NAME: usize = 100;
 pub const MAX_UTM: usize = 500;
 pub const MAX_CONSENT_TEXT: usize = 5000;
 pub const MAX_IDEMPOTENCY_KEY: usize = 128;
@@ -180,11 +183,19 @@ pub fn fields_of(form: &forms::Model) -> Vec<FieldDef> {
     serde_json::from_value(form.fields_def.clone()).unwrap_or_default()
 }
 
-/// The stored subscribe outcome of a submission.
+/// `outcome` of a stored submission whose planned subscribe has not run.
+const PENDING: &str = "pending";
+/// `outcome` while one caller runs the planned subscribe (see [`claim`]).
+const PROCESSING: &str = "processing";
+
+/// The stored subscribe outcome of a submission; `None` when no subscribe
+/// was planned or it has not finished (the internal `pending` and
+/// `processing` states are never exposed).
 pub fn outcome_of(s: &fs::Model) -> Option<SubscribeOutcome> {
-    s.outcome
-        .as_deref()
-        .and_then(|v| serde_json::from_value(Json::String(v.to_string())).ok())
+    match s.outcome.as_deref() {
+        None | Some(PENDING | PROCESSING) => None,
+        Some(v) => serde_json::from_value(Json::String(v.to_string())).ok(),
+    }
 }
 
 fn outcome_str(o: SubscribeOutcome) -> Option<String> {
@@ -357,11 +368,19 @@ pub fn check_sync(defs: &[FieldDef], list_fields: Option<&[CustomField]>) -> App
 }
 
 /// Validate `input` against `brand_id`; returns the clean name and fields.
+/// Binding a subscribing form to a list needs `subscribers:write` and
+/// `lists:read` on top of `forms:write` (FORBIDDEN otherwise): `submit`
+/// then subscribes on that authority with `forms:write` alone, like a
+/// public signup form.
 async fn validate<C: ConnectionTrait>(
     db: &C,
+    actor: &Actor,
     brand_id: i32,
     input: FormInput,
 ) -> AppResult<(String, Vec<FieldDef>)> {
+    if input.list_id.is_some() && input.subscribe_mode != SubscribeMode::Never {
+        actor.require_all(&[Scope::SubscribersWrite, Scope::ListsRead])?;
+    }
     let name = clean_form_name(&input.name)?;
     let fields = validate_defs(input.fields)?;
     let list = match input.list_id {
@@ -418,7 +437,7 @@ pub async fn create<C: ConnectionTrait>(
     actor.require(Scope::FormsWrite)?;
     authz::brand(db, actor, brand_id).await?;
     let (list_id, mode) = (input.list_id, input.subscribe_mode);
-    let (name, fields) = validate(db, brand_id, input).await?;
+    let (name, fields) = validate(db, actor, brand_id, input).await?;
     let now = chrono::Utc::now().timestamp();
     Ok(forms::ActiveModel {
         brand_id: Set(brand_id),
@@ -444,7 +463,7 @@ pub async fn update<C: ConnectionTrait>(
     actor.require(Scope::FormsWrite)?;
     let row = authz::form(db, actor, id).await?;
     let (list_id, mode) = (input.list_id, input.subscribe_mode);
-    let (name, fields) = validate(db, row.brand_id, input).await?;
+    let (name, fields) = validate(db, actor, row.brand_id, input).await?;
     let mut active: forms::ActiveModel = row.into();
     active.name = Set(name);
     active.list_id = Set(list_id);
@@ -876,26 +895,20 @@ async fn find_by_key<C: ConnectionTrait>(
         .await?)
 }
 
-/// The list a submission subscribes to and the custom-field values to
-/// write, or `None` when the form's mode does not subscribe it. Fails when
-/// a synced value cannot be stored on the list, so this runs before
-/// anything is written.
-async fn subscribe_plan<C: ConnectionTrait>(
+/// A planned subscribe: the list to join and the custom-field values to
+/// write.
+type Plan = (lists::Model, Vec<(String, Option<String>)>);
+
+/// The plan for joining list `list_id` with the submitted `values`, or
+/// `None` when the list no longer exists. Fails when a synced value cannot
+/// be stored on the list.
+async fn plan_for_list<C: ConnectionTrait>(
     db: &C,
-    form: &forms::Model,
+    list_id: i32,
     defs: &[FieldDef],
     values: &Map<String, Json>,
     locale: Option<&str>,
-    consent_marketing: bool,
-) -> AppResult<Option<(lists::Model, Vec<(String, Option<String>)>)>> {
-    let subscribes = match mode_of(form) {
-        SubscribeMode::Always => true,
-        SubscribeMode::WithMarketingConsent => consent_marketing,
-        SubscribeMode::Never => false,
-    };
-    let Some(list_id) = form.list_id.filter(|_| subscribes) else {
-        return Ok(None);
-    };
+) -> AppResult<Option<Plan>> {
     let Some(list) = lists::Entity::find_by_id(list_id).one(db).await? else {
         return Ok(None);
     };
@@ -907,27 +920,66 @@ async fn subscribe_plan<C: ConnectionTrait>(
     Ok(Some((list, pairs)))
 }
 
+/// The list a submission subscribes to and the custom-field values to
+/// write, or `None` when the form's mode does not subscribe it. Fails when
+/// a synced value cannot be stored on the list, so this runs before
+/// anything is written.
+async fn subscribe_plan<C: ConnectionTrait>(
+    db: &C,
+    form: &forms::Model,
+    defs: &[FieldDef],
+    values: &Map<String, Json>,
+    locale: Option<&str>,
+    consent_marketing: bool,
+) -> AppResult<Option<Plan>> {
+    let subscribes = match mode_of(form) {
+        SubscribeMode::Always => true,
+        SubscribeMode::WithMarketingConsent => consent_marketing,
+        SubscribeMode::Never => false,
+    };
+    let Some(list_id) = form.list_id.filter(|_| subscribes) else {
+        return Ok(None);
+    };
+    plan_for_list(db, list_id, defs, values, locale).await
+}
+
 /// Subscribe the submitter of the stored `row` as planned and record the
-/// subscriber and outcome on the row.
+/// subscriber and outcome on the row. Someone who unsubscribed from the
+/// list is only resubscribed with marketing consent; otherwise they are
+/// left alone and the outcome is UNSUBSCRIBED.
 async fn finish_subscribe(
     db: &DatabaseConnection,
     app_url: &str,
     row: fs::Model,
-    (list, pairs): (lists::Model, Vec<(String, Option<String>)>),
+    (list, pairs): Plan,
 ) -> AppResult<(fs::Model, Option<SubscribeOutcome>)> {
-    let mut params = SubscribeParams::new(list.id, row.email.clone(), app_url);
-    params.name = row.name.clone();
-    params.ip = row.ip.clone();
-    params.country = row.country.clone();
-    // `subscribers.referrer` holds 500 characters, like a submission's referrer.
-    params.referrer = truncate(row.page_url.clone().or(row.referrer.clone()), MAX_REFERRER);
-    params.gdpr = row.consent_processing;
-    params.custom_fields = pairs.clone();
-    params.source = Source::Form;
-    let outcome = subs::subscribe(db, params).await?;
-    if outcome == SubscribeOutcome::AlreadySubscribed {
-        subs::update_from_form(db, list.id, &row.email, row.name.clone(), &pairs).await?;
-    }
+    let existing = subscribers::Entity::find()
+        .filter(subscribers::Column::Email.eq(&row.email))
+        .filter(subscribers::Column::List.eq(list.id))
+        .one(db)
+        .await?;
+    let unsubscribed = existing.as_ref().is_some_and(|s| s.unsubscribed == Some(1));
+    // The submission keeps the full name; the subscriber gets what fits.
+    let name = truncate(row.name.clone(), MAX_SUBSCRIBER_NAME);
+    let outcome = if unsubscribed && !row.consent_marketing {
+        SubscribeOutcome::Unsubscribed
+    } else {
+        let mut params = SubscribeParams::new(list.id, row.email.clone(), app_url);
+        params.name = name.clone();
+        params.ip = row.ip.clone();
+        params.country = row.country.clone();
+        // `subscribers.referrer` holds 500 characters, like a submission's
+        // referrer.
+        params.referrer = truncate(row.page_url.clone().or(row.referrer.clone()), MAX_REFERRER);
+        params.gdpr = row.consent_processing;
+        params.custom_fields = pairs.clone();
+        params.source = Source::Form;
+        let outcome = subs::subscribe(db, params).await?;
+        if outcome == SubscribeOutcome::AlreadySubscribed {
+            subs::update_from_form(db, list.id, &row.email, name, &pairs).await?;
+        }
+        outcome
+    };
     let subscriber_id = subscribers::Entity::find()
         .filter(subscribers::Column::Email.eq(&row.email))
         .filter(subscribers::Column::List.eq(list.id))
@@ -940,33 +992,119 @@ async fn finish_subscribe(
     Ok((active.update(db).await?, Some(outcome)))
 }
 
-/// An idempotent retry: the stored submission and its outcome. When an
-/// earlier attempt stored the row but failed to subscribe (no outcome yet),
-/// the subscribe step is finished now, from the stored values.
+/// Move submission `id` from `pending` to `processing`. Atomic, so of any
+/// number of concurrent callers exactly one gets `true` and runs the
+/// subscribe step.
+async fn claim(db: &DatabaseConnection, id: i32) -> AppResult<bool> {
+    let res = fs::Entity::update_many()
+        .col_expr(fs::Column::Outcome, Expr::value(PROCESSING))
+        .filter(fs::Column::Id.eq(id))
+        .filter(fs::Column::Outcome.eq(PENDING))
+        .exec(db)
+        .await?;
+    Ok(res.rows_affected == 1)
+}
+
+/// Set submission `id`'s outcome to `to` if it is still `from`.
+async fn move_outcome(
+    db: &DatabaseConnection,
+    id: i32,
+    from: &str,
+    to: Option<&str>,
+) -> AppResult<()> {
+    fs::Entity::update_many()
+        .col_expr(fs::Column::Outcome, Expr::value(to.map(str::to_string)))
+        .filter(fs::Column::Id.eq(id))
+        .filter(fs::Column::Outcome.eq(from))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+/// The submission as stored now (`row` itself if it was deleted meanwhile)
+/// and its outcome.
+async fn reload(
+    db: &DatabaseConnection,
+    row: fs::Model,
+) -> AppResult<(fs::Model, Option<SubscribeOutcome>)> {
+    let row = fs::Entity::find_by_id(row.id).one(db).await?.unwrap_or(row);
+    let outcome = outcome_of(&row);
+    Ok((row, outcome))
+}
+
+/// Run the planned subscribe of the stored `row` once (see
+/// [`run_claimed`]).
+async fn subscribe_once(
+    db: &DatabaseConnection,
+    app_url: &str,
+    row: fs::Model,
+    plan: Plan,
+) -> AppResult<(fs::Model, Option<SubscribeOutcome>)> {
+    run_claimed(db, row, |row| finish_subscribe(db, app_url, row, plan)).await
+}
+
+/// Run the subscribe `step` on the stored `row` when this caller
+/// [`claim`]s it. Any other caller (a concurrent request with the same
+/// idempotency key, or a retry while the first attempt is still running)
+/// gets the row as stored, without subscribing. When the subscribe step
+/// fails the row goes back to `pending`, so a retry with the key can finish
+/// it.
+///
+/// A process that dies between the claim and the end of the step leaves
+/// the row in `processing` for good: it is never retried (that could
+/// subscribe twice), and it reads as no outcome.
+async fn run_claimed<F, Fut>(
+    db: &DatabaseConnection,
+    row: fs::Model,
+    step: F,
+) -> AppResult<(fs::Model, Option<SubscribeOutcome>)>
+where
+    F: FnOnce(fs::Model) -> Fut,
+    Fut: std::future::Future<Output = AppResult<(fs::Model, Option<SubscribeOutcome>)>>,
+{
+    if !claim(db, row.id).await? {
+        return reload(db, row).await;
+    }
+    let id = row.id;
+    match step(row).await {
+        Ok(done) => Ok(done),
+        Err(e) => {
+            if let Err(release) = move_outcome(db, id, PROCESSING, Some(PENDING)).await {
+                tracing::warn!(error = %release, submission = id, "could not release a failed form subscribe");
+            }
+            Err(e)
+        }
+    }
+}
+
+/// An idempotent retry: the stored submission and its outcome. Only a row
+/// still `pending` (an earlier attempt stored it but did not finish the
+/// subscribe step) is subscribed now: to the list stored with it, from its
+/// stored values, never from the form's current mode or list. When that
+/// list no longer exists the row is left with no outcome.
 async fn replay(
     db: &DatabaseConnection,
     app_url: &str,
-    form: &forms::Model,
     defs: &[FieldDef],
     existing: fs::Model,
 ) -> AppResult<(fs::Model, Option<SubscribeOutcome>)> {
-    if existing.outcome.is_some() {
+    if existing.outcome.as_deref() != Some(PENDING) {
         let outcome = outcome_of(&existing);
         return Ok((existing, outcome));
     }
     let values = existing.fields.as_object().cloned().unwrap_or_default();
-    match subscribe_plan(
-        db,
-        form,
-        defs,
-        &values,
-        existing.locale.as_deref(),
-        existing.consent_marketing,
-    )
-    .await?
-    {
-        Some(plan) => finish_subscribe(db, app_url, existing, plan).await,
-        None => Ok((existing, None)),
+    let plan = match existing.subscribe_list_id {
+        Some(list_id) => {
+            plan_for_list(db, list_id, defs, &values, existing.locale.as_deref()).await?
+        }
+        None => None,
+    };
+    match plan {
+        Some(plan) => subscribe_once(db, app_url, existing, plan).await,
+        None => {
+            move_outcome(db, existing.id, PENDING, None).await?;
+            reload(db, existing).await
+        }
     }
 }
 
@@ -975,14 +1113,21 @@ async fn replay(
 /// written. Only API keys may submit (server-to-server); any other caller
 /// is FORBIDDEN.
 /// Returns the submission and the subscribe outcome (`None` when
-/// nobody was subscribed). A retry with the same idempotency key returns
-/// the stored submission and its outcome, first finishing the subscribe
-/// step if an earlier attempt stored the row but failed before it.
-/// `form_submitted` rules fire once, for the newly stored row.
+/// nobody was subscribed or the subscribe step is still running). A retry
+/// with the same idempotency key returns the stored submission and its
+/// outcome, first finishing the subscribe step if an earlier attempt stored
+/// the row but failed before it; concurrent requests with one key subscribe
+/// at most once. `form_submitted` rules fire once, for the newly stored row.
+///
+/// `forms:write` is enough to subscribe: binding the form to its list took
+/// `subscribers:write` and `lists:read` (see [`validate`]), like a public
+/// signup form.
 ///
 /// The subscriber's `gdpr` flag is set from `consent.processing`, which is
 /// required: on an ALWAYS form that consent covers the list's emails, and a
 /// WITH_MARKETING_CONSENT form only subscribes with marketing consent.
+/// Someone who unsubscribed from the list is never resubscribed without
+/// marketing consent (outcome UNSUBSCRIBED).
 pub async fn submit(
     db: &DatabaseConnection,
     actor: &Actor,
@@ -1031,7 +1176,14 @@ pub async fn submit(
     if let Some(k) = key.as_deref()
         && let Some(existing) = find_by_key(db, form.id, k).await?
     {
-        return replay(db, app_url, &form, &defs, existing).await;
+        return replay(db, app_url, &defs, existing).await;
+    }
+
+    if plan.is_some() && email.chars().count() > MAX_SUBSCRIBER_EMAIL {
+        return Err(AppError::validation(
+            "email",
+            "Email addresses longer than 100 characters can't join a list",
+        ));
     }
 
     let country = client_ip
@@ -1057,6 +1209,8 @@ pub async fn submit(
         utm: Set(utm_json(&input.source)),
         ip: Set(ip),
         country: Set(country),
+        subscribe_list_id: Set(plan.as_ref().map(|(list, _)| list.id)),
+        outcome: Set(plan.as_ref().map(|_| PENDING.to_string())),
         idempotency_key: Set(key.clone()),
         created_at: Set(chrono::Utc::now().timestamp()),
         ..Default::default()
@@ -1071,7 +1225,7 @@ pub async fn submit(
                 && matches!(e.sql_err(), Some(SqlErr::UniqueConstraintViolation(_)))
                 && let Some(existing) = find_by_key(db, form.id, k).await?
             {
-                return replay(db, app_url, &form, &defs, existing).await;
+                return replay(db, app_url, &defs, existing).await;
             }
             return Err(e.into());
         }
@@ -1089,7 +1243,7 @@ pub async fn submit(
     });
 
     match plan {
-        Some(plan) => finish_subscribe(db, app_url, row, plan).await,
+        Some(plan) => subscribe_once(db, app_url, row, plan).await,
         None => Ok((row, None)),
     }
 }
@@ -1227,7 +1381,7 @@ pub fn submissions_to_csv(defs: &[FieldDef], rows: &[fs::Model]) -> AppResult<Ve
                 .map(|k| json_cell(s.utm.as_ref().and_then(|u| u.get(*k)))),
         );
         rec.push(s.country.clone().unwrap_or_default());
-        rec.push(s.outcome.clone().unwrap_or_default());
+        rec.push(outcome_of(s).and_then(outcome_str).unwrap_or_default());
         w.record(&rec)?;
     }
     w.finish()
@@ -1306,6 +1460,7 @@ mod tests {
             SubscribeOutcome::Suppressed,
             SubscribeOutcome::Bounced,
             SubscribeOutcome::InvalidList,
+            SubscribeOutcome::Unsubscribed,
         ] {
             let s = outcome_str(o).unwrap();
             let row = fs::Model {
@@ -1326,6 +1481,7 @@ mod tests {
                 utm: None,
                 ip: None,
                 country: None,
+                subscribe_list_id: None,
                 subscriber_id: None,
                 outcome: Some(s),
                 idempotency_key: None,
@@ -1810,6 +1966,7 @@ mod tests {
             utm: Some(serde_json::json!({"campaign": "spring"})),
             ip: None,
             country: Some("FR".into()),
+            subscribe_list_id: None,
             subscriber_id: None,
             outcome: Some("subscribed".into()),
             idempotency_key: None,
@@ -2484,8 +2641,17 @@ mod tests {
         assert_eq!(o3, Some(SubscribeOutcome::AlreadySubscribed));
     }
 
-    /// A row stored by an attempt whose subscribe step then failed.
-    async fn stranded(e: &Env, form: &forms::Model, email: &str, key: &str, marketing: bool) {
+    /// A row stored by an attempt whose subscribe step did not finish.
+    /// `planned` is the list it was to join (outcome `pending`), or `None`
+    /// when no subscribe was planned.
+    async fn stranded(
+        e: &Env,
+        form: &forms::Model,
+        email: &str,
+        key: &str,
+        marketing: bool,
+        planned: Option<i32>,
+    ) -> fs::Model {
         fs::ActiveModel {
             brand_id: Set(e.brand.id),
             form_id: Set(form.id),
@@ -2496,13 +2662,38 @@ mod tests {
             consent_processing: Set(true),
             consent_marketing: Set(marketing),
             consent_given_at: Set(1_700_000_000),
+            subscribe_list_id: Set(planned),
+            outcome: Set(planned.map(|_| PENDING.to_string())),
             idempotency_key: Set(Some(key.into())),
             created_at: Set(1_700_000_000),
             ..Default::default()
         }
         .insert(&e.db)
         .await
-        .unwrap();
+        .unwrap()
+    }
+
+    fn retry_of(form: &forms::Model, email: &str, key: &str) -> SubmitInput {
+        let mut i = input(form.id, email, serde_json::json!({"City": "Paris"}));
+        i.idempotency_key = Some(key.into());
+        i
+    }
+
+    async fn stored(e: &Env, id: i32) -> fs::Model {
+        fs::Entity::find_by_id(id)
+            .one(&e.db)
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    async fn subscriber_count(e: &Env, email: &str) -> u64 {
+        subscribers::Entity::find()
+            .filter(subscribers::Column::Email.eq(email))
+            .filter(subscribers::Column::List.eq(e.list.id))
+            .count(&e.db)
+            .await
+            .unwrap()
     }
 
     #[tokio::test]
@@ -2512,12 +2703,11 @@ mod tests {
         };
         let f = e.form(SubscribeMode::Always, true).await;
         let (a, key) = (e.email("stranded"), format!("stranded-{}", e.tag));
-        stranded(&e, &f, &a, &key, false).await;
+        stranded(&e, &f, &a, &key, false, Some(e.list.id)).await;
         assert!(e.subscriber(&a).await.is_none());
 
         // The retry carries other values; the stored ones are what count.
-        let mut retry = input(f.id, &a, serde_json::json!({"City": "Paris"}));
-        retry.idempotency_key = Some(key.clone());
+        let retry = retry_of(&f, &a, &key);
         let (row, outcome) = submit(&e.db, &e.owner, APP, retry.clone()).await.unwrap();
         assert_eq!(outcome, Some(SubscribeOutcome::Subscribed));
         assert_eq!(outcome_of(&row), outcome);
@@ -2537,17 +2727,425 @@ mod tests {
         let (again, o) = submit(&e.db, &e.owner, APP, retry).await.unwrap();
         assert_eq!((again.id, o), (row.id, outcome));
 
-        // A stranded row the form does not subscribe for stays as it is: the
+        // A row stored without a planned subscribe stays as it is: the
         // stored consent decides, not the retry's.
         let m = e.form(SubscribeMode::WithMarketingConsent, true).await;
         let (b, key) = (e.email("nomarketing"), format!("nomarketing-{}", e.tag));
-        stranded(&e, &m, &b, &key, false).await;
-        let mut retry = input(m.id, &b, serde_json::json!({"City": "Lyon"}));
+        stranded(&e, &m, &b, &key, false, None).await;
+        let mut retry = retry_of(&m, &b, &key);
         retry.consent.marketing = true;
-        retry.idempotency_key = Some(key);
         let (row, outcome) = submit(&e.db, &e.owner, APP, retry).await.unwrap();
         assert_eq!((outcome, row.outcome), (None, None));
         assert!(e.subscriber(&b).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn db_replay_follows_the_stored_plan_not_the_form() {
+        let Some(e) = env(LIST_FIELDS).await else {
+            return;
+        };
+        let save = |id: i32, mode: SubscribeMode| {
+            update(
+                &e.db,
+                &e.owner,
+                id,
+                FormInput {
+                    name: "Waitlist".into(),
+                    list_id: Some(e.list.id),
+                    subscribe_mode: mode,
+                    fields: defs(),
+                },
+            )
+        };
+
+        // NEVER → ALWAYS between the first attempt and the retry: nothing was
+        // planned, so the retry subscribes nobody.
+        let f = e.form(SubscribeMode::Never, true).await;
+        let a = e.email("switched");
+        let mut i = input(f.id, &a, serde_json::json!({"City": "Lyon"}));
+        i.idempotency_key = Some(format!("switched-{}", e.tag));
+        let (first, o) = submit(&e.db, &e.owner, APP, i.clone()).await.unwrap();
+        assert_eq!(
+            (o, first.outcome.clone(), first.subscribe_list_id),
+            (None, None, None)
+        );
+        save(f.id, SubscribeMode::Always).await.unwrap();
+        let (again, o) = submit(&e.db, &e.owner, APP, i).await.unwrap();
+        assert_eq!((again.id, o, again.outcome), (first.id, None, None));
+        assert!(e.subscriber(&a).await.is_none());
+
+        // ALWAYS → NEVER with a subscribe still pending: the stored plan is
+        // finished.
+        let g = e.form(SubscribeMode::Always, true).await;
+        let (b, key) = (e.email("planned"), format!("planned-{}", e.tag));
+        stranded(&e, &g, &b, &key, false, Some(e.list.id)).await;
+        save(g.id, SubscribeMode::Never).await.unwrap();
+        let (_, o) = submit(&e.db, &e.owner, APP, retry_of(&g, &b, &key))
+            .await
+            .unwrap();
+        assert_eq!(o, Some(SubscribeOutcome::Subscribed));
+        assert!(e.subscriber(&b).await.is_some());
+
+        // The planned list was deleted: the row is left with no outcome.
+        let gone = lists::ActiveModel {
+            app: Set(Some(e.brand.id)),
+            user_id: Set(Some(e.owner.user_id)),
+            name: Set(Some("Gone".into())),
+            ..Default::default()
+        }
+        .insert(&e.db)
+        .await
+        .unwrap();
+        let h = e.form(SubscribeMode::Always, true).await;
+        let (c, key) = (e.email("gone"), format!("gone-{}", e.tag));
+        let row = stranded(&e, &h, &c, &key, false, Some(gone.id)).await;
+        crate::services::lists::delete(&e.db, &e.owner, gone.id)
+            .await
+            .unwrap();
+        let (again, o) = submit(&e.db, &e.owner, APP, retry_of(&h, &c, &key))
+            .await
+            .unwrap();
+        assert_eq!((again.id, o, again.outcome), (row.id, None, None));
+        assert_eq!(stored(&e, row.id).await.outcome, None);
+        assert!(e.subscriber(&c).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn db_subscribe_step_runs_once() {
+        let Some(e) = env(LIST_FIELDS).await else {
+            return;
+        };
+        let f = e.form(SubscribeMode::Always, true).await;
+
+        // Of concurrent claims on one pending row exactly one wins.
+        let row = stranded(
+            &e,
+            &f,
+            &e.email("claim"),
+            &format!("claim-{}", e.tag),
+            false,
+            Some(e.list.id),
+        )
+        .await;
+        let (x, y) = tokio::join!(claim(&e.db, row.id), claim(&e.db, row.id));
+        assert_eq!([x.unwrap(), y.unwrap()].iter().filter(|w| **w).count(), 1);
+
+        // A row another attempt is still subscribing is returned as stored,
+        // without a second subscribe, and its state never leaks.
+        let (a, key) = (e.email("busy"), format!("busy-{}", e.tag));
+        let row = stranded(&e, &f, &a, &key, false, Some(e.list.id)).await;
+        move_outcome(&e.db, row.id, PENDING, Some(PROCESSING))
+            .await
+            .unwrap();
+        let (again, o) = submit(&e.db, &e.owner, APP, retry_of(&f, &a, &key))
+            .await
+            .unwrap();
+        assert_eq!((again.id, o), (row.id, None));
+        assert_eq!(outcome_of(&again), None);
+        assert_eq!(
+            stored(&e, row.id).await.outcome.as_deref(),
+            Some(PROCESSING)
+        );
+        assert!(e.subscriber(&a).await.is_none());
+        let (_, csv) = export_csv(&e.db, &e.owner, f.id).await.unwrap();
+        let csv = String::from_utf8(csv).unwrap();
+        // The last column, the outcome, is empty for both rows.
+        assert!(csv.lines().skip(1).all(|l| l.ends_with(',')), "{csv}");
+
+        // Two concurrent first attempts with one key subscribe once.
+        let b = e.email("race");
+        let mut race = input(f.id, &b, serde_json::json!({"City": "Lyon"}));
+        race.idempotency_key = Some(format!("race-{}", e.tag));
+        let (x, y) = tokio::join!(
+            submit(&e.db, &e.owner, APP, race.clone()),
+            submit(&e.db, &e.owner, APP, race.clone())
+        );
+        let (x, y) = (x.unwrap(), y.unwrap());
+        assert_eq!(x.0.id, y.0.id);
+        assert!(
+            x.1 == Some(SubscribeOutcome::Subscribed) || y.1 == Some(SubscribeOutcome::Subscribed)
+        );
+        assert_eq!(
+            stored(&e, x.0.id).await.outcome.as_deref(),
+            Some("subscribed")
+        );
+        assert_eq!(subscriber_count(&e, &b).await, 1);
+    }
+
+    #[tokio::test]
+    async fn db_failed_subscribe_is_retried_once() {
+        let Some(e) = env(LIST_FIELDS).await else {
+            return;
+        };
+        let f = e.form(SubscribeMode::Always, true).await;
+        let (a, key) = (e.email("failed"), format!("failed-{}", e.tag));
+        let row = stranded(&e, &f, &a, &key, false, Some(e.list.id)).await;
+        // The claimed step fails (a lost connection, say): the error comes
+        // back and the row returns to pending for the next retry.
+        let failed = run_claimed(&e.db, row.clone(), |_| async {
+            Err(AppError::Internal("connection lost".into()))
+        })
+        .await;
+        assert!(matches!(failed, Err(AppError::Internal(_))));
+        assert_eq!(stored(&e, row.id).await.outcome.as_deref(), Some(PENDING));
+        assert!(e.subscriber(&a).await.is_none());
+
+        // A retry finishes it, and later retries do not subscribe again.
+        let retry = retry_of(&f, &a, &key);
+        let (done, o) = submit(&e.db, &e.owner, APP, retry.clone()).await.unwrap();
+        assert_eq!((done.id, o), (row.id, Some(SubscribeOutcome::Subscribed)));
+        let (again, o) = submit(&e.db, &e.owner, APP, retry).await.unwrap();
+        assert_eq!((again.id, o), (row.id, Some(SubscribeOutcome::Subscribed)));
+        assert_eq!(subscriber_count(&e, &a).await, 1);
+        assert_eq!(e.submissions(f.id).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn db_long_email_cannot_join_a_list() {
+        let Some(e) = env(LIST_FIELDS).await else {
+            return;
+        };
+        // `subscribers.email` holds 100 characters.
+        let sized = |n: usize, who: &str| {
+            let domain = format!("@{who}.example.com");
+            format!("{}{domain}", "l".repeat(n - domain.len()))
+        };
+        let (fits, long) = (sized(100, "fits"), sized(101, "long"));
+        let fields = serde_json::json!({"City": "Lyon"});
+        let always = e.form(SubscribeMode::Always, true).await;
+        let err = submit(
+            &e.db,
+            &e.owner,
+            APP,
+            input(always.id, &long, fields.clone()),
+        )
+        .await
+        .unwrap_err();
+        match err {
+            AppError::Validation { field, message } => {
+                assert_eq!(field, "email");
+                assert_eq!(
+                    message,
+                    "Email addresses longer than 100 characters can't join a list"
+                );
+            }
+            other => panic!("expected VALIDATION, got {other:?}"),
+        }
+        assert!(e.submissions(always.id).await.is_empty());
+        let (_, o) = submit(
+            &e.db,
+            &e.owner,
+            APP,
+            input(always.id, &fits, fields.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(o, Some(SubscribeOutcome::Subscribed));
+        assert!(e.subscriber(&fits).await.is_some());
+
+        // Only a submission that subscribes is limited.
+        let consent = e.form(SubscribeMode::WithMarketingConsent, true).await;
+        let (_, o) = submit(
+            &e.db,
+            &e.owner,
+            APP,
+            input(consent.id, &long, fields.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(o, None);
+        let mut marketing = input(consent.id, &long, fields.clone());
+        marketing.consent.marketing = true;
+        let err = submit(&e.db, &e.owner, APP, marketing).await.unwrap_err();
+        assert_eq!(field_of(err), "email");
+        let never = e.form(SubscribeMode::Never, true).await;
+        let longest = sized(254, "never");
+        let (row, _) = submit(&e.db, &e.owner, APP, input(never.id, &longest, fields))
+            .await
+            .unwrap();
+        assert_eq!(row.email, longest);
+        assert_eq!(e.submissions(consent.id).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn db_long_name_is_cut_for_the_subscriber() {
+        let Some(e) = env(LIST_FIELDS).await else {
+            return;
+        };
+        let f = e.form(SubscribeMode::Always, true).await;
+        let a = e.email("named");
+        let named = |name: String| {
+            let mut i = input(f.id, &a, serde_json::json!({"City": "Lyon"}));
+            i.name = Some(name);
+            i
+        };
+        let first = format!("A{}", "n".repeat(MAX_NAME - 1));
+        let (row, o) = submit(&e.db, &e.owner, APP, named(first.clone()))
+            .await
+            .unwrap();
+        assert_eq!(o, Some(SubscribeOutcome::Subscribed));
+        assert_eq!(row.name.as_deref(), Some(first.as_str()));
+        let sub = e.subscriber(&a).await.unwrap();
+        let cut: String = first.chars().take(MAX_SUBSCRIBER_NAME).collect();
+        assert_eq!(sub.name.as_deref(), Some(cut.as_str()));
+
+        // A resubmission updates the name through `update_from_form`, also
+        // cut.
+        let second = format!("B{}", "m".repeat(MAX_NAME - 1));
+        let (row, o) = submit(&e.db, &e.owner, APP, named(second.clone()))
+            .await
+            .unwrap();
+        assert_eq!(o, Some(SubscribeOutcome::AlreadySubscribed));
+        assert_eq!(row.name.as_deref(), Some(second.as_str()));
+        let cut: String = second.chars().take(MAX_SUBSCRIBER_NAME).collect();
+        assert_eq!(
+            e.subscriber(&a).await.unwrap().name.as_deref(),
+            Some(cut.as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn db_unsubscribed_person_needs_marketing_consent() {
+        let Some(e) = env(LIST_FIELDS).await else {
+            return;
+        };
+        let f = e.form(SubscribeMode::Always, true).await;
+        let a = e.email("left");
+        let mut first = input(f.id, &a, serde_json::json!({"City": "Lyon"}));
+        first.name = Some("Ann".into());
+        submit(&e.db, &e.owner, APP, first).await.unwrap();
+        let sub = e.subscriber(&a).await.unwrap();
+        let mut left: subscribers::ActiveModel = sub.clone().into();
+        left.unsubscribed = Set(Some(1));
+        left.update(&e.db).await.unwrap();
+
+        // Without marketing consent they stay unsubscribed and untouched.
+        let mut again = input(f.id, &a, serde_json::json!({"City": "Paris"}));
+        again.name = Some("Changed".into());
+        let (row, o) = submit(&e.db, &e.owner, APP, again.clone()).await.unwrap();
+        assert_eq!(o, Some(SubscribeOutcome::Unsubscribed));
+        assert_eq!(row.outcome.as_deref(), Some("unsubscribed"));
+        assert_eq!(outcome_of(&row), o);
+        assert_eq!(row.subscriber_id, Some(sub.id));
+        let after = e.subscriber(&a).await.unwrap();
+        assert_eq!(after.unsubscribed, Some(1));
+        assert_eq!(after.name.as_deref(), Some("Ann"));
+        assert_eq!(e.values(&a).await[0], "City=Lyon");
+
+        // With marketing consent the person opts back in.
+        again.consent.marketing = true;
+        let (_, o) = submit(&e.db, &e.owner, APP, again).await.unwrap();
+        assert_eq!(o, Some(SubscribeOutcome::Subscribed));
+        let after = e.subscriber(&a).await.unwrap();
+        assert_eq!(after.unsubscribed, Some(0));
+        assert_eq!(after.name.as_deref(), Some("Changed"));
+        assert_eq!(e.values(&a).await[0], "City=Paris");
+    }
+
+    #[tokio::test]
+    async fn db_binding_a_list_needs_subscriber_scopes() {
+        let Some(e) = env(LIST_FIELDS).await else {
+            return;
+        };
+        let scoped = |extra: &[Scope]| {
+            let scopes = [Scope::FormsRead, Scope::FormsWrite]
+                .into_iter()
+                .chain(extra.iter().copied())
+                .collect();
+            actor_of(e.owner.user_id, scopes)
+        };
+        let forms_only = scoped(&[]);
+        let input_for = |list: Option<i32>, mode| FormInput {
+            name: "Signup".into(),
+            list_id: list,
+            subscribe_mode: mode,
+            fields: Vec::new(),
+        };
+        let forbidden = |r: AppResult<forms::Model>| matches!(r, Err(AppError::Forbidden));
+        let list = Some(e.list.id);
+        for mode in [SubscribeMode::Always, SubscribeMode::WithMarketingConsent] {
+            assert!(forbidden(
+                create(&e.db, &forms_only, e.brand.id, input_for(list, mode)).await
+            ));
+        }
+        // Both scopes are needed.
+        for extra in [Scope::SubscribersWrite, Scope::ListsRead] {
+            let partial = scoped(&[extra]);
+            let r = create(
+                &e.db,
+                &partial,
+                e.brand.id,
+                input_for(list, SubscribeMode::Always),
+            )
+            .await;
+            assert!(forbidden(r), "{extra:?}");
+        }
+        let full = scoped(&[Scope::SubscribersWrite, Scope::ListsRead]);
+        assert!(
+            create(
+                &e.db,
+                &full,
+                e.brand.id,
+                input_for(list, SubscribeMode::Always)
+            )
+            .await
+            .is_ok()
+        );
+
+        // A NEVER form, with or without a list, needs forms:write only.
+        let never = create(
+            &e.db,
+            &forms_only,
+            e.brand.id,
+            input_for(list, SubscribeMode::Never),
+        )
+        .await
+        .unwrap();
+        create(
+            &e.db,
+            &forms_only,
+            e.brand.id,
+            input_for(None, SubscribeMode::Never),
+        )
+        .await
+        .unwrap();
+        // It cannot turn subscribing on, nor save a form an owner bound.
+        assert!(forbidden(
+            update(
+                &e.db,
+                &forms_only,
+                never.id,
+                input_for(list, SubscribeMode::Always)
+            )
+            .await
+        ));
+        let bound = e.form(SubscribeMode::Always, true).await;
+        let rename = FormInput {
+            name: "Renamed".into(),
+            list_id: list,
+            subscribe_mode: SubscribeMode::Always,
+            fields: defs(),
+        };
+        assert!(forbidden(
+            update(&e.db, &forms_only, bound.id, rename).await
+        ));
+        assert_eq!(
+            get(&e.db, &e.owner, bound.id).await.unwrap().name,
+            "Waitlist"
+        );
+
+        // It still submits to the bound form, which subscribes.
+        let a = e.email("bound");
+        let (_, o) = submit(
+            &e.db,
+            &forms_only,
+            APP,
+            input(bound.id, &a, serde_json::json!({"City": "Lyon"})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(o, Some(SubscribeOutcome::Subscribed));
+        assert!(e.subscriber(&a).await.is_some());
     }
 
     #[tokio::test]

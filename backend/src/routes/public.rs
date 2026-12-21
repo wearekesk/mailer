@@ -62,6 +62,7 @@ fn outcome_slug(o: SubscribeOutcome) -> &'static str {
         SubscribeOutcome::Suppressed => "suppressed",
         SubscribeOutcome::Bounced => "bounced",
         SubscribeOutcome::InvalidList => "invalid_list",
+        SubscribeOutcome::Unsubscribed => "unsubscribed",
     }
 }
 

@@ -177,7 +177,7 @@ impl MailerMcpServer {
         name = "create_rule",
         description = "Create an enabled automation rule in a brand. `notify` needs \
                        notification_email; `webhook` needs an http(s) webhook_url. A \
-                       `form_submitted` rule may be limited to one form with form_id.",
+                       `form_submitted` rule needs forms:read and may be limited to one form with form_id.",
         title = "Create rule",
         annotations(
             read_only_hint = false,

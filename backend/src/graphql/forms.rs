@@ -341,7 +341,7 @@ impl FormSubmission {
     }
 
     /// Result of subscribing the submitter; null when the form did not
-    /// subscribe them.
+    /// subscribe them or the subscribe step has not finished.
     async fn outcome(&self) -> Option<SubscribeOutcome> {
         svc::outcome_of(&self.0).map(Into::into)
     }
@@ -358,7 +358,8 @@ pub struct SubmitFormResult {
     /// The stored submission (the original one on an idempotent retry).
     pub submission: FormSubmission,
     /// Result of subscribing the submitter; null when the form's mode did
-    /// not subscribe them.
+    /// not subscribe them, or on a retry while the first attempt is still
+    /// subscribing them.
     pub outcome: Option<SubscribeOutcome>,
 }
 
@@ -431,7 +432,10 @@ pub struct FormInput {
     /// At most 150 characters.
     pub name: String,
     /// List of the form's brand to subscribe people to. Required unless the
-    /// mode is NEVER.
+    /// mode is NEVER. With any other mode the caller also needs
+    /// `subscribers:write` and `lists:read` (FORBIDDEN otherwise): binding
+    /// the list is what lets `submitForm` subscribe people with only
+    /// `forms:write`.
     pub list_id: Option<OpaqueId<ListTag>>,
     /// When a submission subscribes the submitter.
     pub subscribe_mode: FormSubscribeMode,
@@ -492,9 +496,10 @@ pub struct FormSourceInput {
 pub struct SubmitFormInput {
     /// The form to submit to.
     pub form_id: OpaqueId<FormTag>,
-    /// The submitter's email; trimmed and lowercased.
+    /// The submitter's email; trimmed and lowercased. At most 100 characters
+    /// when the submission subscribes them, 254 otherwise.
     pub email: String,
-    /// At most 150 characters; also set on the subscriber.
+    /// At most 150 characters; also set on the subscriber, cut to 100.
     pub name: Option<String>,
     /// Language tag such as `en` or `pt-BR` (at most 35 characters). Copied
     /// to the list's `locale` Text field when it has one.
@@ -607,6 +612,12 @@ impl FormsMutation {
     /// form and calls this with an API key that has `forms:write`. Any other
     /// caller, including a signed-in browser session, gets FORBIDDEN. There
     /// is no public endpoint, hosted page or embed for forms.
+    ///
+    /// The key needs no `subscribers:write`: the authority to subscribe
+    /// people through the form was granted by whoever bound it to its list,
+    /// as with a public signup form. Someone who unsubscribed from the list
+    /// is only resubscribed when `consent.marketing` is true; otherwise the
+    /// outcome is UNSUBSCRIBED.
     async fn submit_form(
         &self,
         ctx: &Context<'_>,

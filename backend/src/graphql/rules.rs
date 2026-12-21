@@ -21,7 +21,8 @@ pub enum RuleTrigger {
     Unsubscribe,
     CampaignSending,
     CampaignSent,
-    /// A form of the brand stored a new submission.
+    /// A form of the brand stored a new submission. Creating or saving such
+    /// a rule needs `forms:read`.
     FormSubmitted,
 }
 

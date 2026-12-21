@@ -180,13 +180,17 @@ pub fn validate_target(
 
 /// Validate the input against `brand_id`: the target fields, and that the
 /// referenced list / autoresponder / form belong to the brand (`NOT_FOUND`
-/// otherwise). Only `FormSubmitted` rules may name a form.
+/// otherwise). Only `FormSubmitted` rules may name a form, and they need
+/// `forms:read` with or without one, since they send submissions out.
 async fn validate<C: ConnectionTrait>(
     db: &C,
     actor: &Actor,
     brand_id: i32,
     input: &RuleInput,
 ) -> AppResult<Target> {
+    if input.trigger == Trigger::FormSubmitted {
+        actor.require(Scope::FormsRead)?;
+    }
     let target = validate_target(
         input.action,
         input.notification_email.as_deref(),
@@ -824,6 +828,7 @@ mod tests {
             utm: None,
             ip: None,
             country: None,
+            subscribe_list_id: None,
             subscriber_id: None,
             outcome: None,
             idempotency_key: None,
@@ -1075,5 +1080,73 @@ mod tests {
         ));
         assert!(get(&e.db, &e.owner, on_b.id).await.is_ok());
         assert!(get(&e.db, &e.owner, any_form.id).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn db_form_rules_need_forms_read() {
+        let Some(e) = env().await else {
+            return;
+        };
+        let f = e.form("A").await;
+        let no_forms = Actor {
+            scopes: ScopeSet::all()
+                .iter()
+                .filter(|s| *s != Scope::FormsRead)
+                .collect(),
+            ..e.owner.clone()
+        };
+        let input = |trigger, form_id| RuleInput {
+            trigger,
+            action: Action::Notify,
+            notification_email: Some("ops@example.com".into()),
+            webhook_url: None,
+            list_id: None,
+            autoresponder_id: None,
+            form_id,
+        };
+        let forbidden = |r: AppResult<rules::Model>| matches!(r, Err(AppError::Forbidden));
+        // With or without a form.
+        for form_id in [None, Some(f.id)] {
+            let r = create(
+                &e.db,
+                &no_forms,
+                e.brand,
+                input(Trigger::FormSubmitted, form_id),
+            )
+            .await;
+            assert!(forbidden(r), "{form_id:?}");
+        }
+        // Nor may an existing rule be saved as, or switched to, a form rule.
+        let on_form = e.rule(Trigger::FormSubmitted, None).await.unwrap();
+        let r = update(
+            &e.db,
+            &no_forms,
+            on_form.id,
+            input(Trigger::FormSubmitted, None),
+        )
+        .await;
+        assert!(forbidden(r));
+        let on_subscribe = create(&e.db, &no_forms, e.brand, input(Trigger::Subscribe, None))
+            .await
+            .unwrap();
+        let r = update(
+            &e.db,
+            &no_forms,
+            on_subscribe.id,
+            input(Trigger::FormSubmitted, None),
+        )
+        .await;
+        assert!(forbidden(r));
+        // Other rules are unaffected, including turning a form rule into one.
+        assert!(
+            update(
+                &e.db,
+                &no_forms,
+                on_form.id,
+                input(Trigger::Subscribe, None)
+            )
+            .await
+            .is_ok()
+        );
     }
 }

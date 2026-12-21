@@ -198,7 +198,10 @@ Errors carry `extensions.code`: `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`,
 endpoint, hosted page or embed, so the site that collects the data validates
 and rate-limits its visitors, then calls `submitForm` with the visitor's
 details, consent, source and IP. Pass an `idempotencyKey` so a retry never
-stores a submission twice.
+stores a submission twice. Binding a form to a list so that it subscribes
+people also needs `subscribers:write` and `lists:read`; after that,
+`forms:write` alone can submit to it. Someone who unsubscribed from the list
+is only resubscribed with marketing consent.
 
 ## MCP (AI agents)
 

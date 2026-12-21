@@ -28,8 +28,13 @@ pub struct Model {
     pub utm: Option<Json>,
     pub ip: Option<String>,
     pub country: Option<String>,
+    /// The list the submission was planned to join when stored; null when
+    /// no subscribe was planned.
+    pub subscribe_list_id: Option<i32>,
     pub subscriber_id: Option<i32>,
-    /// `SubscribeOutcome` in snake_case; null when nobody was subscribed.
+    /// `SubscribeOutcome` in snake_case once the subscribe step finished;
+    /// `pending` / `processing` while a planned one is unfinished (never
+    /// exposed); null when none was planned.
     pub outcome: Option<String>,
     pub idempotency_key: Option<String>,
     pub created_at: i64,

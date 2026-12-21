@@ -97,7 +97,7 @@ pub struct SubmissionOut {
     /// ISO 3166-1 alpha-2 country of the client IP, when known.
     pub country: Option<String>,
     /// Result of subscribing the submitter; null when the form did not
-    /// subscribe them.
+    /// subscribe them or the subscribe step has not finished.
     pub outcome: Option<SubscribeOutcome>,
     /// RFC 3339.
     pub created_at: String,
@@ -142,7 +142,8 @@ pub struct SubmitOut {
     /// The stored submission (the original one on an idempotent retry).
     pub submission: SubmissionOut,
     /// Result of subscribing the submitter; null when the form's mode did
-    /// not subscribe them.
+    /// not subscribe them, or on a retry while the first attempt is still
+    /// subscribing them.
     pub outcome: Option<SubscribeOutcome>,
 }
 
@@ -163,7 +164,8 @@ pub struct FormFields {
     /// At most 150 characters.
     pub name: String,
     /// List of the same brand to subscribe people to. Required unless
-    /// subscribe_mode is `never`.
+    /// subscribe_mode is `never`; with any other mode the key also needs
+    /// subscribers:write and lists:read.
     pub list_id: Option<OpaqueId<List>>,
     /// When a submission subscribes the submitter.
     pub subscribe_mode: SubscribeMode,
@@ -242,9 +244,10 @@ pub struct SourceArg {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SubmitFormArgs {
     pub form_id: OpaqueId<Form>,
-    /// The submitter's email.
+    /// The submitter's email. At most 100 characters when the submission
+    /// subscribes them, 254 otherwise.
     pub email: String,
-    /// At most 150 characters; also set on the subscriber.
+    /// At most 150 characters; also set on the subscriber, cut to 100.
     pub name: Option<String>,
     /// Language tag such as `en` or `pt-BR`.
     pub locale: Option<String>,
@@ -461,8 +464,11 @@ impl MailerMcpServer {
                        subscribe_mode says so, subscribe them to its list (double opt-in, \
                        confirmation or thank-you email and `subscribe` rules apply; someone \
                        already subscribed only gets their name and synced fields updated). \
-                       consent.processing must be true. Everything is validated before \
-                       anything is written. With an idempotency_key, a retry returns the \
+                       consent.processing must be true. Someone who unsubscribed from the \
+                       list is only resubscribed with consent.marketing (outcome \
+                       `unsubscribed` otherwise). Needs forms:write only: whoever bound the \
+                       form to its list granted the right to subscribe through it. \
+                       Everything is validated before anything is written. With an idempotency_key, a retry returns the \
                        stored submission instead of storing it again.",
         title = "Submit form",
         annotations(

@@ -39,6 +39,7 @@ enum FormSubmissions {
     Utm,
     Ip,
     Country,
+    SubscribeListId,
     SubscriberId,
     Outcome,
     IdempotencyKey,
@@ -159,13 +160,22 @@ impl MigrationTrait for Migration {
                             .string_len(2)
                             .null(),
                     )
+                    // The list the submission was planned to join when it was
+                    // stored; null when no subscribe was planned.
+                    .col(
+                        ColumnDef::new(FormSubmissions::SubscribeListId)
+                            .integer()
+                            .null(),
+                    )
                     .col(
                         ColumnDef::new(FormSubmissions::SubscriberId)
                             .integer()
                             .null(),
                     )
-                    // `services::subscribers::SubscribeOutcome`, snake_case; null
-                    // when the submission subscribed nobody.
+                    // `services::subscribers::SubscribeOutcome`, snake_case, once
+                    // the subscribe step finished; `pending` / `processing` while
+                    // a planned subscribe is unfinished; null when none was
+                    // planned.
                     .col(
                         ColumnDef::new(FormSubmissions::Outcome)
                             .string_len(32)

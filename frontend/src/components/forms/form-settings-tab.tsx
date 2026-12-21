@@ -17,7 +17,7 @@ import { formatCount } from "@/lib/format"
 import { useSdkMutation } from "@/lib/graphql/hooks"
 import { brandHref } from "@/lib/routes"
 import { applyServerErrors, FormEditor } from "./form-editor"
-import { formSchema, toInput, toValues, type FormValues } from "./form-utils"
+import { canEditForms, formSchema, toInput, toValues, type FormValues } from "./form-utils"
 
 function SettingsForm({ brandId, form: stored }: { brandId: string; form: FormDetailFieldsFragment }) {
   const form = useForm<FormValues>({ resolver: zodResolver(formSchema), defaultValues: toValues(stored) })
@@ -64,13 +64,16 @@ export function FormSettingsTab({ brandId, form }: { brandId: string; form: Form
 
   return (
     <div className="flex flex-col gap-6">
-      {access.lists ? (
+      {canEditForms(access) ? (
         <SettingsForm key={form.id} brandId={brandId} form={form} />
       ) : (
         <Alert>
           <InfoIcon />
-          <AlertTitle>Editing needs access to lists</AlertTitle>
-          <AlertDescription>The form&apos;s list is part of its definition, so only people who can read lists can change it.</AlertDescription>
+          <AlertTitle>Editing needs access to lists and subscribers</AlertTitle>
+          <AlertDescription>
+            The form&apos;s list is part of its definition and submissions can subscribe people to it, so only people who
+            can read lists and add subscribers can change it.
+          </AlertDescription>
         </Alert>
       )}
       <Card>

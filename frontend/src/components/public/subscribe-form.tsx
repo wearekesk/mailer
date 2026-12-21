@@ -62,6 +62,12 @@ const OUTCOME: Record<
     ok: false,
     icon: TriangleAlertIcon,
   },
+  UNSUBSCRIBED: {
+    title: "You're not subscribed",
+    description: "This address unsubscribed from the list earlier.",
+    ok: false,
+    icon: TriangleAlertIcon,
+  },
 }
 
 type Result = { title: string; description: string; ok: boolean; icon: typeof CircleCheckIcon }

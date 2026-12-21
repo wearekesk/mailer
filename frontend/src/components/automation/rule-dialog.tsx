@@ -89,7 +89,7 @@ export function RuleDialog({
   rule: AutomationRuleFieldsFragment | null
   lists: { id: string; name: string }[]
   autoresponders: { id: string; name: string }[]
-  /** Forms to limit a FORM_SUBMITTED rule to; null hides the picker. */
+  /** Forms to limit a FORM_SUBMITTED rule to; null (no forms:read) hides that trigger. */
   forms: { id: string; name: string }[] | null
 }) {
   const form = useForm<Values>({
@@ -138,6 +138,8 @@ export function RuleDialog({
     { label: "Any autoresponder", value: null as string | null },
     ...autoresponders.map((a) => ({ label: a.name, value: a.id })),
   ]
+  // FORM_SUBMITTED rules need forms:read on the server.
+  const triggers = TRIGGERS.filter((t) => t.value !== "FORM_SUBMITTED" || forms !== null)
   const formItems = [
     { label: "Any form", value: null as string | null },
     ...(forms ?? []).map((f) => ({ label: f.name, value: f.id })),
@@ -159,7 +161,7 @@ export function RuleDialog({
                 <FieldSet>
                   <FieldLegend variant="label">When</FieldLegend>
                   <RadioGroup value={field.value} onValueChange={field.onChange} className="grid gap-2 sm:grid-cols-2">
-                    {TRIGGERS.map((t) => (
+                    {triggers.map((t) => (
                       <FieldLabel key={t.value} htmlFor={`trigger-${t.value}`}>
                         <Field orientation="horizontal">
                           <FieldContent>

@@ -83,6 +83,9 @@ pub enum SubscribeOutcome {
     Bounced,
     /// The list does not exist.
     InvalidList,
+    /// The person had unsubscribed from the list and gave no marketing
+    /// consent, so they were not resubscribed.
+    Unsubscribed,
 }
 
 impl From<Outcome> for SubscribeOutcome {
@@ -94,6 +97,7 @@ impl From<Outcome> for SubscribeOutcome {
             Outcome::Suppressed => Self::Suppressed,
             Outcome::Bounced => Self::Bounced,
             Outcome::InvalidList => Self::InvalidList,
+            Outcome::Unsubscribed => Self::Unsubscribed,
         }
     }
 }

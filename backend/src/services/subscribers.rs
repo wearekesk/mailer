@@ -1064,6 +1064,9 @@ pub enum SubscribeOutcome {
     Suppressed,
     Bounced,
     InvalidList,
+    /// The person had unsubscribed from the list and gave no marketing
+    /// consent, so they were not resubscribed (form submissions only).
+    Unsubscribed,
 }
 
 /// Subscribe an email address to a list (no authorization: callers have
