@@ -4,6 +4,7 @@ import * as React from "react"
 import { useTheme } from "next-themes"
 import {
   BuildingIcon,
+  FileInputIcon,
   FileTextIcon,
   FilterIcon,
   LayoutDashboardIcon,
@@ -126,6 +127,7 @@ export function CommandPalette() {
           ? [{ label: "Campaigns", icon: SendIcon, href: brandHref(brandId, "campaigns") }]
           : []),
         ...(access.lists ? [{ label: "Lists", icon: UsersIcon, href: brandHref(brandId, "lists") }] : []),
+        ...(access.forms ? [{ label: "Forms", icon: FileInputIcon, href: brandHref(brandId, "forms") }] : []),
         ...(access.templates
           ? [{ label: "Templates", icon: LayoutTemplateIcon, href: brandHref(brandId, "templates") }]
           : []),
@@ -147,6 +149,9 @@ export function CommandPalette() {
       : []),
     ...(brandId && access.writeLists
       ? [{ label: "New list", icon: PlusIcon, href: brandHref(brandId, "lists?new=1") }]
+      : []),
+    ...(brandId && access.writeForms && access.lists
+      ? [{ label: "New form", icon: PlusIcon, href: brandHref(brandId, "forms?new=1") }]
       : []),
     ...(brandId && access.writeTemplates
       ? [{ label: "New template", icon: FileTextIcon, href: brandHref(brandId, "templates/new") }]

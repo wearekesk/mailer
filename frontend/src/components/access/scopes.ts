@@ -13,8 +13,9 @@ export interface ScopeArea {
 /** Rows of the scope matrix, in display order. */
 export const SCOPE_AREAS: ScopeArea[] = [
   { key: "BRANDS", label: "Brands", description: "Brand settings and sending", levels: ["READ", "WRITE"] },
-  { key: "LISTS", label: "Lists", description: "Lists, custom fields, forms", levels: ["READ", "WRITE"] },
+  { key: "LISTS", label: "Lists", description: "Lists, custom fields, signup forms", levels: ["READ", "WRITE"] },
   { key: "SUBSCRIBERS", label: "Subscribers", description: "Subscribers and imports", levels: ["READ", "WRITE"] },
+  { key: "FORMS", label: "Forms", description: "Forms and their submissions", levels: ["READ", "WRITE"] },
   { key: "SEGMENTS", label: "Segments", description: "Audience segments", levels: ["READ", "WRITE"] },
   { key: "CAMPAIGNS", label: "Campaigns", description: "Drafts, scheduling, sending", levels: ["READ", "WRITE", "SEND"] },
   { key: "TEMPLATES", label: "Templates", description: "Email templates", levels: ["READ", "WRITE"] },
@@ -40,7 +41,8 @@ export const SCOPE_PRESETS: { label: string; scopes: Scope[] }[] = [
     label: "Campaigns only",
     scopes: [...rw("CAMPAIGNS", "TEMPLATES", "MEDIA"), "CAMPAIGNS_SEND", ...r("LISTS", "SEGMENTS", "REPORTS")],
   },
-  { label: "Lists only", scopes: rw("LISTS", "SUBSCRIBERS", "SEGMENTS") },
+  { label: "Lists only", scopes: rw("LISTS", "SUBSCRIBERS", "SEGMENTS", "FORMS") },
+  { label: "Form submissions", scopes: rw("FORMS") },
   { label: "Templates only", scopes: rw("TEMPLATES", "MEDIA") },
 ]
 

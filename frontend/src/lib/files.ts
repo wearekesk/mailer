@@ -14,6 +14,7 @@ export const files = {
   aresEmailReportCsv: (aresEmailId: string) =>
     `/files/autoresponder-emails/${enc(aresEmailId)}/report.csv`,
   segmentMembersCsv: (segmentId: string) => `/files/segments/${enc(segmentId)}/members.csv`,
+  formSubmissionsCsv: (formId: string) => `/files/forms/${enc(formId)}/submissions.csv`,
   suppressionCsv: (brandId: string) => `/files/brands/${enc(brandId)}/suppression.csv`,
   blockedDomainsCsv: (brandId: string) => `/files/brands/${enc(brandId)}/blocked-domains.csv`,
   campaignsCsv: (brandId: string) => `/files/brands/${enc(brandId)}/campaigns.csv`,

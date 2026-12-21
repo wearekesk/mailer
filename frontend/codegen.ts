@@ -20,6 +20,8 @@ const idScalars = [
   "ContentVersionId",
   "ApiKeyId",
   "LinkId",
+  "FormId",
+  "FormSubmissionId",
 ] as const
 
 /**

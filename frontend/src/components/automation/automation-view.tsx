@@ -53,6 +53,7 @@ import type { AutomationRuleFieldsFragment, SchemaRuleAction, SchemaRuleTrigger 
 import { formatNumber } from "@/lib/format"
 import { useSdkMutation, useSdkQuery } from "@/lib/graphql/hooks"
 import { brandHref } from "@/lib/routes"
+import { canEditRule } from "./rule-access"
 import { ACTIONS, RuleDialog, TRIGGERS } from "./rule-dialog"
 
 type Rule = AutomationRuleFieldsFragment
@@ -75,6 +76,7 @@ function RuleEnabledSwitch({ rule }: { rule: Rule }) {
 export function AutomationView({ brandId }: { brandId: string }) {
   const access = useAccess()
   const { data, isPending } = useSdkQuery("AutomationOverview", { brandId })
+  const formOptions = useSdkQuery("FormOptions", { brandId }, { enabled: access.forms })
   const [editing, setEditing] = React.useState<Rule | null>(null)
   const [dialogOpen, setDialogOpen] = React.useState(false)
   const [toDelete, setToDelete] = React.useState<Rule | null>(null)
@@ -126,9 +128,10 @@ export function AutomationView({ brandId }: { brandId: string }) {
       header: "Scope",
       cell: ({ row }) => {
         const r = row.original
-        if (!r.list && !r.autoresponder) return <span className="text-muted-foreground">All</span>
+        if (!r.list && !r.autoresponder && !r.form) return <span className="text-muted-foreground">All</span>
         return (
           <div className="flex flex-wrap gap-1">
+            {r.form && <Badge variant="secondary">{r.form.name}</Badge>}
             {r.list && <Badge variant="secondary">{r.list.name}</Badge>}
             {r.autoresponder && <Badge variant="secondary">{r.autoresponder.name}</Badge>}
           </div>
@@ -149,18 +152,22 @@ export function AutomationView({ brandId }: { brandId: string }) {
               <EllipsisIcon />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuGroup>
-                <DropdownMenuItem
-                  onClick={() => {
-                    setEditing(row.original)
-                    setDialogOpen(true)
-                  }}
-                >
-                  <PencilIcon />
-                  Edit
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
-              <DropdownMenuSeparator />
+              {canEditRule(row.original.trigger as SchemaRuleTrigger, access.forms) && (
+                <>
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem
+                      onClick={() => {
+                        setEditing(row.original)
+                        setDialogOpen(true)
+                      }}
+                    >
+                      <PencilIcon />
+                      Edit
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                </>
+              )}
               <DropdownMenuGroup>
                 <DropdownMenuItem variant="destructive" onClick={() => setToDelete(row.original)}>
                   <Trash2Icon />
@@ -179,7 +186,7 @@ export function AutomationView({ brandId }: { brandId: string }) {
       <SetBreadcrumbs brandId={brandId} items={[{ label: "Automation" }]} />
       <PageHeader
         title="Automation"
-        description="Rules react to subscriber and campaign events. Autoresponders send email sequences."
+        description="Rules react to subscriber, campaign and form events. Autoresponders send email sequences."
         actions={
           access.writeRules && (
             <Button onClick={openNew}>
@@ -302,6 +309,7 @@ export function AutomationView({ brandId }: { brandId: string }) {
         rule={editing}
         lists={lists}
         autoresponders={autoresponders.map((a) => ({ id: a.id, name: a.name }))}
+        forms={access.forms ? (formOptions.data?.brand?.forms.nodes ?? []) : null}
       />
       <ConfirmDialog
         open={toDelete !== null}

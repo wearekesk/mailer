@@ -45,6 +45,7 @@ export const TRIGGERS: { value: SchemaRuleTrigger; label: string; description: s
   { value: "UNSUBSCRIBE", label: "Someone unsubscribes", description: "A subscriber leaves a list." },
   { value: "CAMPAIGN_SENDING", label: "Campaign starts sending", description: "A campaign begins delivery." },
   { value: "CAMPAIGN_SENT", label: "Campaign finished", description: "A campaign has been fully sent." },
+  { value: "FORM_SUBMITTED", label: "Form submitted", description: "A form stores a new submission." },
 ]
 
 export const ACTIONS: { value: SchemaRuleAction; label: string; description: string }[] = [
@@ -54,12 +55,13 @@ export const ACTIONS: { value: SchemaRuleAction; label: string; description: str
 
 const schema = z
   .object({
-    trigger: z.enum(["SUBSCRIBE", "UNSUBSCRIBE", "CAMPAIGN_SENDING", "CAMPAIGN_SENT"]),
+    trigger: z.enum(["SUBSCRIBE", "UNSUBSCRIBE", "CAMPAIGN_SENDING", "CAMPAIGN_SENT", "FORM_SUBMITTED"]),
     action: z.enum(["NOTIFY", "WEBHOOK"]),
     notificationEmail: z.string(),
     webhookUrl: z.string(),
     listId: z.string().nullable(),
     autoresponderId: z.string().nullable(),
+    formId: z.string().nullable(),
   })
   .superRefine((v, ctx) => {
     if (v.action === "NOTIFY" && !z.email().safeParse(v.notificationEmail).success) {
@@ -79,6 +81,7 @@ export function RuleDialog({
   rule,
   lists,
   autoresponders,
+  forms,
 }: {
   brandId: string
   open: boolean
@@ -86,6 +89,8 @@ export function RuleDialog({
   rule: AutomationRuleFieldsFragment | null
   lists: { id: string; name: string }[]
   autoresponders: { id: string; name: string }[]
+  /** Forms to limit a FORM_SUBMITTED rule to; null hides the picker. */
+  forms: { id: string; name: string }[] | null
 }) {
   const form = useForm<Values>({
     resolver: zodResolver(schema),
@@ -96,6 +101,7 @@ export function RuleDialog({
       webhookUrl: rule?.webhookUrl ?? "",
       listId: rule?.list?.id ?? null,
       autoresponderId: rule?.autoresponder?.id ?? null,
+      formId: rule?.form?.id ?? null,
     },
   })
   const close = () => onOpenChange(false)
@@ -111,6 +117,7 @@ export function RuleDialog({
   })
   const pending = create.isPending || update.isPending
   const action = useWatch({ control: form.control, name: "action" })
+  const trigger = useWatch({ control: form.control, name: "trigger" })
 
   const onSubmit = form.handleSubmit((v) => {
     const input = {
@@ -120,6 +127,7 @@ export function RuleDialog({
       webhookUrl: v.action === "WEBHOOK" ? v.webhookUrl : null,
       listId: v.listId,
       autoresponderId: v.autoresponderId,
+      formId: v.trigger === "FORM_SUBMITTED" ? v.formId : null,
     }
     if (rule) update.mutate({ id: rule.id, input })
     else create.mutate({ brandId, input })
@@ -129,6 +137,10 @@ export function RuleDialog({
   const arItems = [
     { label: "Any autoresponder", value: null as string | null },
     ...autoresponders.map((a) => ({ label: a.name, value: a.id })),
+  ]
+  const formItems = [
+    { label: "Any form", value: null as string | null },
+    ...(forms ?? []).map((f) => ({ label: f.name, value: f.id })),
   ]
 
   return (
@@ -212,6 +224,31 @@ export function RuleDialog({
                     />
                     <FieldDescription>Receives a JSON POST with the event details.</FieldDescription>
                     <FieldError errors={[fieldState.error]} />
+                  </Field>
+                )}
+              />
+            )}
+            {trigger === "FORM_SUBMITTED" && forms && (
+              <Controller
+                name="formId"
+                control={form.control}
+                render={({ field }) => (
+                  <Field>
+                    <FieldLabel htmlFor="rule-form">Only for form</FieldLabel>
+                    <Select items={formItems} value={field.value} onValueChange={(v) => field.onChange(v ?? null)}>
+                      <SelectTrigger id="rule-form" className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {formItems.map((item) => (
+                            <SelectItem key={item.value ?? "any"} value={item.value}>
+                              {item.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
                   </Field>
                 )}
               />

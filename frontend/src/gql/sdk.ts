@@ -18,6 +18,8 @@ export type Scalars = {
   ContentVersionId: { input: string; output: string; }
   Date: { input: string; output: string; }
   DateTime: { input: string; output: string; }
+  FormId: { input: string; output: string; }
+  FormSubmissionId: { input: string; output: string; }
   ImportJobId: { input: string; output: string; }
   JSON: { input: unknown; output: unknown; }
   LinkId: { input: string; output: string; }
@@ -297,6 +299,8 @@ export type SchemaBrand = {
   dashboard: SchemaBrandDashboard;
   /** New lists default to double opt-in. */
   defaultDoubleOptIn: Scalars['Boolean']['output'];
+  /** The brand's forms, by name (`forms:read`). */
+  forms: SchemaFormConnection;
   fromEmail: Maybe<Scalars['String']['output']>;
   fromName: Maybe<Scalars['String']['output']>;
   gdprOnly: Scalars['Boolean']['output'];
@@ -370,6 +374,14 @@ export type SchemaBrandCampaignsArgs = {
 
 export type SchemaBrandDashboardArgs = {
   days?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaBrandFormsArgs = {
+  after: InputMaybe<Scalars['String']['input']>;
+  before: InputMaybe<Scalars['String']['input']>;
+  first: InputMaybe<Scalars['Int']['input']>;
+  last: InputMaybe<Scalars['Int']['input']>;
 };
 
 
@@ -1151,6 +1163,343 @@ export type SchemaEmailFormat =
   /** Text only (`text/plain`). Opens can't be tracked. */
   | 'PLAIN';
 
+/**
+ * A form of a brand. Every submission is stored; subscribing the submitter
+ * to the form's list depends on `subscribeMode`.
+ */
+export type SchemaForm = {
+  __typename?: 'Form';
+  /** When the form was created. */
+  createdAt: Scalars['DateTime']['output'];
+  /** The form's fields, in order. */
+  fields: Array<SchemaFormField>;
+  /** Pass this to `submitForm` as `formId`. */
+  id: Scalars['FormId']['output'];
+  /**
+   * The list submitters are subscribed to. Null when the form has none,
+   * its list was deleted, or the caller cannot read lists.
+   */
+  list: Maybe<SchemaList>;
+  /** Name shown in the app. */
+  name: Scalars['String']['output'];
+  /** Number of stored submissions. */
+  submissionCount: Scalars['Int']['output'];
+  /** Stored submissions, newest first. `search` matches email or name. */
+  submissions: SchemaFormSubmissionConnection;
+  /** When a submission subscribes the submitter. */
+  subscribeMode: SchemaFormSubscribeMode;
+  /** When the form's definition last changed. */
+  updatedAt: Scalars['DateTime']['output'];
+};
+
+
+/**
+ * A form of a brand. Every submission is stored; subscribing the submitter
+ * to the form's list depends on `subscribeMode`.
+ */
+export type SchemaFormSubmissionsArgs = {
+  after: InputMaybe<Scalars['String']['input']>;
+  before: InputMaybe<Scalars['String']['input']>;
+  first: InputMaybe<Scalars['Int']['input']>;
+  last: InputMaybe<Scalars['Int']['input']>;
+  search: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaFormConnection = {
+  __typename?: 'FormConnection';
+  /** A list of edges. */
+  edges: Array<SchemaFormEdge>;
+  /** A list of nodes. */
+  nodes: Array<SchemaForm>;
+  /** Information to aid in pagination. */
+  pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
+  totalCount: Scalars['Int']['output'];
+};
+
+/** The consent recorded with a submission. */
+export type SchemaFormConsent = {
+  __typename?: 'FormConsent';
+  /** When the consent was given. */
+  givenAt: Scalars['DateTime']['output'];
+  /** Consent to marketing email. */
+  marketing: Scalars['Boolean']['output'];
+  /** Consent to storing and processing the submission (always true). */
+  processing: Scalars['Boolean']['output'];
+  /** The consent wording shown to the person. */
+  text: Maybe<Scalars['String']['output']>;
+};
+
+/** Consent given with a submission. */
+export type SchemaFormConsentInput = {
+  /** When the person gave consent. */
+  givenAt: Scalars['DateTime']['input'];
+  /**
+   * Consent to marketing email. A WITH_MARKETING_CONSENT form only
+   * subscribes when this is true.
+   */
+  marketing: Scalars['Boolean']['input'];
+  /** Consent to storing and processing the submission. Must be true. */
+  processing: Scalars['Boolean']['input'];
+  /** The consent wording shown to the person (at most 5000 characters). */
+  text?: InputMaybe<Scalars['String']['input']>;
+};
+
+/** An edge in a connection. */
+export type SchemaFormEdge = {
+  __typename?: 'FormEdge';
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: SchemaForm;
+};
+
+/** A field of a form. Submissions send its value under `fields.<name>`. */
+export type SchemaFormField = {
+  __typename?: 'FormField';
+  /** Help text shown with the field. */
+  hint: Maybe<Scalars['String']['output']>;
+  /** Type of the value. */
+  kind: SchemaFormFieldKind;
+  /** Human-readable label. */
+  label: Maybe<Scalars['String']['output']>;
+  /** Key of the value in a submission's `fields`. */
+  name: Scalars['String']['output'];
+  /**
+   * The choices of a SELECT, RADIO or MULTI_SELECT field; empty for other
+   * kinds.
+   */
+  options: Array<SchemaFormFieldOption>;
+  /** Placeholder shown in an empty input. */
+  placeholder: Maybe<Scalars['String']['output']>;
+  /**
+   * Submissions without a value (missing, null, an empty string or an
+   * empty array) are rejected, and a required CHECKBOX must be true.
+   */
+  required: Scalars['Boolean']['output'];
+  /**
+   * When the submission subscribes, the value is copied to the list's
+   * custom field of the same name (DATE to a Date field, every other kind
+   * to a Text field; MULTI_SELECT choices joined with `, `).
+   */
+  syncToList: Scalars['Boolean']['output'];
+};
+
+/** A form field definition. */
+export type SchemaFormFieldInput = {
+  /** Help text shown with the field (at most 500 characters). */
+  hint?: InputMaybe<Scalars['String']['input']>;
+  /** Type of the value. */
+  kind: SchemaFormFieldKind;
+  /** Human-readable label (at most 200 characters). */
+  label?: InputMaybe<Scalars['String']['input']>;
+  /**
+   * Key of the value in submissions: letters, digits and most
+   * punctuation except `:`, `[`, `]`; unique (case-insensitive). `email`,
+   * `name`, `locale` and `message` are reserved.
+   */
+  name: Scalars['String']['input'];
+  /**
+   * Choices, required for SELECT, RADIO and MULTI_SELECT (1 to 100) and
+   * not allowed for other kinds.
+   */
+  options?: Array<SchemaFormFieldOptionInput>;
+  /** Placeholder shown in an empty input (at most 150 characters). */
+  placeholder?: InputMaybe<Scalars['String']['input']>;
+  /**
+   * Reject submissions without a value (missing, null, an empty string or
+   * an empty array); a required CHECKBOX must be true.
+   */
+  required?: Scalars['Boolean']['input'];
+  /**
+   * Copy the value to the list's custom field of the same name when the
+   * submission subscribes. The list must have that field (DATE needs a
+   * Date field; every other kind a Text field).
+   */
+  syncToList?: Scalars['Boolean']['input'];
+};
+
+/** Type of a form field's value. */
+export type SchemaFormFieldKind =
+  /**
+   * A single yes/no checkbox: a JSON boolean. A required checkbox must be
+   * `true`, like HTML `required`.
+   */
+  | 'CHECKBOX'
+  /**
+   * A calendar date, sent as `YYYY-MM-DD` or a Unix epoch and stored as
+   * `YYYY-MM-DD`.
+   */
+  | 'DATE'
+  /** An email address, stored lowercased. */
+  | 'EMAIL'
+  /** Multi-line text (a string), at most 10000 characters. */
+  | 'LONG_TEXT'
+  /**
+   * Any of the field's options: a JSON array of distinct option values.
+   * Exported to CSV joined with `; `.
+   */
+  | 'MULTI_SELECT'
+  /** A number (JSON number or numeric string), stored as a JSON number. */
+  | 'NUMBER'
+  /**
+   * A phone number (a string): digits, spaces and `+-()`, 5 to 40
+   * characters.
+   */
+  | 'PHONE'
+  /**
+   * One of the field's option values (exact match), shown as radio
+   * buttons.
+   */
+  | 'RADIO'
+  /** One of the field's option values (exact match), shown as a dropdown. */
+  | 'SELECT'
+  /** One line of text (a string), at most 2000 characters. */
+  | 'TEXT'
+  /** An absolute http(s) URL. */
+  | 'URL';
+
+/** A choice of a SELECT, RADIO or MULTI_SELECT field. */
+export type SchemaFormFieldOption = {
+  __typename?: 'FormFieldOption';
+  /** Text shown for the choice; null means show the value. */
+  label: Maybe<Scalars['String']['output']>;
+  /** The value submitted and stored. */
+  value: Scalars['String']['output'];
+};
+
+/** A choice of a SELECT, RADIO or MULTI_SELECT field. */
+export type SchemaFormFieldOptionInput = {
+  /**
+   * Text shown for the choice, at most 150 characters (defaults to the
+   * value).
+   */
+  label?: InputMaybe<Scalars['String']['input']>;
+  /**
+   * The value submitted and stored: at most 100 characters, unique within
+   * the field (case-sensitive).
+   */
+  value: Scalars['String']['input'];
+};
+
+/** A form's full definition (create and replace). */
+export type SchemaFormInput = {
+  /** At most 50 fields, in display order. */
+  fields?: Array<SchemaFormFieldInput>;
+  /**
+   * List of the form's brand to subscribe people to. Required unless the
+   * mode is NEVER.
+   */
+  listId?: InputMaybe<Scalars['ListId']['input']>;
+  /** At most 150 characters. */
+  name: Scalars['String']['input'];
+  /** When a submission subscribes the submitter. */
+  subscribeMode: SchemaFormSubscribeMode;
+};
+
+/**
+ * Where a submission came from. Values are trimmed and cut to length
+ * (page URL 2000 characters, the rest 500), never rejected.
+ */
+export type SchemaFormSourceInput = {
+  /**
+   * Page the form was submitted from; also stored as the subscriber's
+   * referrer.
+   */
+  pageUrl?: InputMaybe<Scalars['String']['input']>;
+  /** Referrer of that page. */
+  referrer?: InputMaybe<Scalars['String']['input']>;
+  /** `utm_campaign` of the page URL. */
+  utmCampaign?: InputMaybe<Scalars['String']['input']>;
+  /** `utm_content` of the page URL. */
+  utmContent?: InputMaybe<Scalars['String']['input']>;
+  /** `utm_medium` of the page URL. */
+  utmMedium?: InputMaybe<Scalars['String']['input']>;
+  /** `utm_source` of the page URL. */
+  utmSource?: InputMaybe<Scalars['String']['input']>;
+  /** `utm_term` of the page URL. */
+  utmTerm?: InputMaybe<Scalars['String']['input']>;
+};
+
+/** One stored submission of a form. */
+export type SchemaFormSubmission = {
+  __typename?: 'FormSubmission';
+  /** The consent given with the submission. */
+  consent: SchemaFormConsent;
+  /** ISO 3166-1 alpha-2 country of the client IP, when known. */
+  country: Maybe<Scalars['String']['output']>;
+  /** When the submission was stored. */
+  createdAt: Scalars['DateTime']['output'];
+  /** Lowercased email address. */
+  email: Scalars['String']['output'];
+  /**
+   * Field name → value, as validated against the form: text as strings,
+   * dates as `YYYY-MM-DD`, numbers and checkboxes as JSON numbers and
+   * booleans, MULTI_SELECT as an array of option values.
+   */
+  fields: Scalars['JSON']['output'];
+  /** The form, or null when the caller cannot read forms. */
+  form: Maybe<SchemaForm>;
+  /** Identifier of the stored submission. */
+  id: Scalars['FormSubmissionId']['output'];
+  /** Language tag sent with the submission, e.g. `en` or `pt-BR`. */
+  locale: Maybe<Scalars['String']['output']>;
+  /** Free-text message. */
+  message: Maybe<Scalars['String']['output']>;
+  /** The submitter's name, when given. */
+  name: Maybe<Scalars['String']['output']>;
+  /**
+   * Result of subscribing the submitter; null when the form did not
+   * subscribe them.
+   */
+  outcome: Maybe<SchemaSubscribeOutcome>;
+  /** Page the form was submitted from. */
+  pageUrl: Maybe<Scalars['String']['output']>;
+  /** Referrer of that page. */
+  referrer: Maybe<Scalars['String']['output']>;
+  /**
+   * The subscriber the submission created or updated. Null when nobody
+   * was subscribed, the subscriber was deleted, or the caller cannot read
+   * subscribers.
+   */
+  subscriber: Maybe<SchemaSubscriber>;
+  /**
+   * UTM parameters: an object with any of `source`, `medium`,
+   * `campaign`, `term` and `content`.
+   */
+  utm: Maybe<Scalars['JSON']['output']>;
+};
+
+export type SchemaFormSubmissionConnection = {
+  __typename?: 'FormSubmissionConnection';
+  /** A list of edges. */
+  edges: Array<SchemaFormSubmissionEdge>;
+  /** A list of nodes. */
+  nodes: Array<SchemaFormSubmission>;
+  /** Information to aid in pagination. */
+  pageInfo: SchemaPageInfo;
+  /** Total number of items across all pages. */
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type SchemaFormSubmissionEdge = {
+  __typename?: 'FormSubmissionEdge';
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: SchemaFormSubmission;
+};
+
+/** When a submission subscribes the submitter to the form's list. */
+export type SchemaFormSubscribeMode =
+  /** Every submission subscribes the submitter. */
+  | 'ALWAYS'
+  /** Submissions are stored; nobody is subscribed. */
+  | 'NEVER'
+  /** Only submissions with `consent.marketing` subscribe. */
+  | 'WITH_MARKETING_CONSENT';
+
 export type SchemaHousekeepingAction =
   /** Remove duplicate emails within the list. */
   | 'DEDUPE'
@@ -1538,6 +1887,8 @@ export type SchemaMutation = {
    * `versionHistory.create`). Save first: the stored content is versioned.
    */
   createContentVersion: SchemaContentVersion;
+  /** Create a form in a brand (`forms:write`). */
+  createForm: SchemaForm;
   createList: SchemaList;
   createRule: SchemaRule;
   createSegment: SchemaSegment;
@@ -1553,6 +1904,8 @@ export type SchemaMutation = {
   deleteCampaign: Scalars['Boolean']['output'];
   deleteCampaignAttachment: Array<SchemaAttachment>;
   deleteCustomField: SchemaList;
+  /** Delete a form and all its submissions (`forms:write`). */
+  deleteForm: Scalars['Boolean']['output'];
   deleteList: Scalars['Boolean']['output'];
   deleteMediaAssets: Scalars['Int']['output'];
   deleteRule: Scalars['Boolean']['output'];
@@ -1612,6 +1965,19 @@ export type SchemaMutation = {
   setupSesEvents: SchemaSesSetupStatus;
   startSubscriberImport: SchemaImportJob;
   stopCampaign: SchemaCampaign;
+  /**
+   * Store a submission and, when the form's mode says so, subscribe the
+   * submitter to its list through the normal pipeline (double opt-in,
+   * confirmation or thank-you email, `subscribe` rules). Someone already
+   * subscribed gets their name and synced fields updated, and no email.
+   * Everything is validated before anything is written.
+   *
+   * Submissions are server-to-server: your backend receives the person's
+   * form and calls this with an API key that has `forms:write`. Any other
+   * caller, including a signed-in browser session, gets FORBIDDEN. There
+   * is no public endpoint, hosted page or embed for forms.
+   */
+  submitForm: SchemaSubmitFormResult;
   subscribe: SchemaSubscribeResult;
   unscheduleCampaign: SchemaCampaign;
   unsubscribe: SchemaUnsubscribeResult;
@@ -1625,6 +1991,11 @@ export type SchemaMutation = {
   /** Save the audience without sending (draft). */
   updateCampaignAudience: SchemaCampaign;
   updateCampaignContent: SchemaCampaign;
+  /**
+   * Replace a form's definition (`forms:write`). Stored submissions keep
+   * their values.
+   */
+  updateForm: SchemaForm;
   updateList: SchemaList;
   updateProfile: SchemaMe;
   updateRule: SchemaRule;
@@ -1744,6 +2115,12 @@ export type SchemaMutationCreateContentVersionArgs = {
 };
 
 
+export type SchemaMutationCreateFormArgs = {
+  brandId: Scalars['BrandId']['input'];
+  input: SchemaFormInput;
+};
+
+
 export type SchemaMutationCreateListArgs = {
   brandId: Scalars['BrandId']['input'];
   input: SchemaCreateListInput;
@@ -1817,6 +2194,11 @@ export type SchemaMutationDeleteCampaignAttachmentArgs = {
 export type SchemaMutationDeleteCustomFieldArgs = {
   listId: Scalars['ListId']['input'];
   name: Scalars['String']['input'];
+};
+
+
+export type SchemaMutationDeleteFormArgs = {
+  id: Scalars['FormId']['input'];
 };
 
 
@@ -2031,6 +2413,11 @@ export type SchemaMutationStopCampaignArgs = {
 };
 
 
+export type SchemaMutationSubmitFormArgs = {
+  input: SchemaSubmitFormInput;
+};
+
+
 export type SchemaMutationSubscribeArgs = {
   input: SchemaPublicSubscribeInput;
 };
@@ -2091,6 +2478,12 @@ export type SchemaMutationUpdateCampaignAudienceArgs = {
 export type SchemaMutationUpdateCampaignContentArgs = {
   content: SchemaEmailContentInput;
   id: Scalars['CampaignId']['input'];
+};
+
+
+export type SchemaMutationUpdateFormArgs = {
+  id: Scalars['FormId']['input'];
+  input: SchemaFormInput;
 };
 
 
@@ -2272,6 +2665,8 @@ export type SchemaQuery = {
    * exist or isn't the caller's.
    */
   contentVersion: Maybe<SchemaContentVersion>;
+  /** A form by id; null when it does not exist or is not visible. */
+  form: Maybe<SchemaForm>;
   importJob: Maybe<SchemaImportJob>;
   list: Maybe<SchemaList>;
   /** Null when not authenticated (never errors). */
@@ -2342,6 +2737,11 @@ export type SchemaQueryCompileMjmlArgs = {
 
 export type SchemaQueryContentVersionArgs = {
   id: Scalars['ContentVersionId']['input'];
+};
+
+
+export type SchemaQueryFormArgs = {
+  id: Scalars['FormId']['input'];
 };
 
 
@@ -2561,6 +2961,11 @@ export type SchemaRule = {
   /** Optional autoresponder scope. */
   autoresponder: Maybe<SchemaAutoresponder>;
   enabled: Scalars['Boolean']['output'];
+  /**
+   * Optional form scope of a FORM_SUBMITTED rule. Null when unset, the
+   * form is gone, or the caller cannot read forms.
+   */
+  form: Maybe<SchemaForm>;
   id: Scalars['RuleId']['output'];
   /** Optional list scope. */
   list: Maybe<SchemaList>;
@@ -2599,6 +3004,11 @@ export type SchemaRuleEdge = {
 export type SchemaRuleInput = {
   action: SchemaRuleAction;
   autoresponderId?: InputMaybe<Scalars['AutoresponderId']['input']>;
+  /**
+   * Limit a FORM_SUBMITTED rule to one form of the brand. Any other
+   * trigger fails with VALIDATION on `formId`.
+   */
+  formId?: InputMaybe<Scalars['FormId']['input']>;
   listId?: InputMaybe<Scalars['ListId']['input']>;
   notificationEmail?: InputMaybe<Scalars['String']['input']>;
   trigger: SchemaRuleTrigger;
@@ -2608,6 +3018,8 @@ export type SchemaRuleInput = {
 export type SchemaRuleTrigger =
   | 'CAMPAIGN_SENDING'
   | 'CAMPAIGN_SENT'
+  /** A form of the brand stored a new submission. */
+  | 'FORM_SUBMITTED'
   | 'SUBSCRIBE'
   | 'UNSUBSCRIBE';
 
@@ -2633,6 +3045,8 @@ export type SchemaScope =
   | 'CAMPAIGNS_WRITE'
   | 'DELIVERABILITY_READ'
   | 'DELIVERABILITY_WRITE'
+  | 'FORMS_READ'
+  | 'FORMS_WRITE'
   | 'LISTS_READ'
   | 'LISTS_WRITE'
   | 'MEDIA_READ'
@@ -2932,12 +3346,74 @@ export type SchemaStartImportInput = {
   mode: SchemaImportMode;
 };
 
+/**
+ * A submission, posted by a server on the submitter's behalf with an API
+ * key.
+ */
+export type SchemaSubmitFormInput = {
+  /**
+   * The submitter's IP address, used for the country and stored under the
+   * install's IP storage policy.
+   */
+  clientIp?: InputMaybe<Scalars['String']['input']>;
+  /** The consent the submitter gave; `processing` must be true. */
+  consent: SchemaFormConsentInput;
+  /** The submitter's email; trimmed and lowercased. */
+  email: Scalars['String']['input'];
+  /**
+   * JSON object of field name → value. Unknown names, missing required
+   * fields and values of the wrong type fail with VALIDATION and
+   * `extensions.field = "fields.<name>"`.
+   */
+  fields?: InputMaybe<Scalars['JSON']['input']>;
+  /** The form to submit to. */
+  formId: Scalars['FormId']['input'];
+  /**
+   * Unique per form (at most 128 characters). A retry with the same key
+   * returns the stored submission without storing or subscribing again.
+   */
+  idempotencyKey?: InputMaybe<Scalars['String']['input']>;
+  /**
+   * Language tag such as `en` or `pt-BR` (at most 35 characters). Copied
+   * to the list's `locale` Text field when it has one.
+   */
+  locale?: InputMaybe<Scalars['String']['input']>;
+  /** Free-text message (at most 5000 characters). */
+  message?: InputMaybe<Scalars['String']['input']>;
+  /** At most 150 characters; also set on the subscriber. */
+  name?: InputMaybe<Scalars['String']['input']>;
+  /** Page, referrer and UTM parameters of the submission. */
+  source?: InputMaybe<SchemaFormSourceInput>;
+};
+
+/** Result of `submitForm`. */
+export type SchemaSubmitFormResult = {
+  __typename?: 'SubmitFormResult';
+  /**
+   * Result of subscribing the submitter; null when the form's mode did
+   * not subscribe them.
+   */
+  outcome: Maybe<SchemaSubscribeOutcome>;
+  /** The stored submission (the original one on an idempotent retry). */
+  submission: SchemaFormSubmission;
+};
+
+/** Result of subscribing an email address to a list. */
 export type SchemaSubscribeOutcome =
+  /** Already a confirmed subscriber; nothing was sent. */
   | 'ALREADY_SUBSCRIBED'
+  /** The address has hard-bounced; not subscribed. */
   | 'BOUNCED'
+  /** The list uses double opt-in; a confirmation email was sent. */
   | 'CONFIRMATION_SENT'
+  /** The list does not exist. */
   | 'INVALID_LIST'
+  /** Subscribed and confirmed. */
   | 'SUBSCRIBED'
+  /**
+   * On the brand's suppression list, a blocked domain, or a past
+   * complaint; not subscribed.
+   */
   | 'SUPPRESSED';
 
 export type SchemaSubscribeResult = {
@@ -3506,6 +3982,118 @@ export type EmailFormat =
   /** Text only (`text/plain`). Opens can't be tracked. */
   | 'PLAIN';
 
+/** A form field definition. */
+export type FormFieldInput = {
+  /** Help text shown with the field (at most 500 characters). */
+  hint?: string | null | undefined;
+  /** Type of the value. */
+  kind: FormFieldKind;
+  /** Human-readable label (at most 200 characters). */
+  label?: string | null | undefined;
+  /**
+   * Key of the value in submissions: letters, digits and most
+   * punctuation except `:`, `[`, `]`; unique (case-insensitive). `email`,
+   * `name`, `locale` and `message` are reserved.
+   */
+  name: string;
+  /**
+   * Choices, required for SELECT, RADIO and MULTI_SELECT (1 to 100) and
+   * not allowed for other kinds.
+   */
+  options?: Array<FormFieldOptionInput>;
+  /** Placeholder shown in an empty input (at most 150 characters). */
+  placeholder?: string | null | undefined;
+  /**
+   * Reject submissions without a value (missing, null, an empty string or
+   * an empty array); a required CHECKBOX must be true.
+   */
+  required?: boolean;
+  /**
+   * Copy the value to the list's custom field of the same name when the
+   * submission subscribes. The list must have that field (DATE needs a
+   * Date field; every other kind a Text field).
+   */
+  syncToList?: boolean;
+};
+
+/** Type of a form field's value. */
+export type FormFieldKind =
+  /**
+   * A single yes/no checkbox: a JSON boolean. A required checkbox must be
+   * `true`, like HTML `required`.
+   */
+  | 'CHECKBOX'
+  /**
+   * A calendar date, sent as `YYYY-MM-DD` or a Unix epoch and stored as
+   * `YYYY-MM-DD`.
+   */
+  | 'DATE'
+  /** An email address, stored lowercased. */
+  | 'EMAIL'
+  /** Multi-line text (a string), at most 10000 characters. */
+  | 'LONG_TEXT'
+  /**
+   * Any of the field's options: a JSON array of distinct option values.
+   * Exported to CSV joined with `; `.
+   */
+  | 'MULTI_SELECT'
+  /** A number (JSON number or numeric string), stored as a JSON number. */
+  | 'NUMBER'
+  /**
+   * A phone number (a string): digits, spaces and `+-()`, 5 to 40
+   * characters.
+   */
+  | 'PHONE'
+  /**
+   * One of the field's option values (exact match), shown as radio
+   * buttons.
+   */
+  | 'RADIO'
+  /** One of the field's option values (exact match), shown as a dropdown. */
+  | 'SELECT'
+  /** One line of text (a string), at most 2000 characters. */
+  | 'TEXT'
+  /** An absolute http(s) URL. */
+  | 'URL';
+
+/** A choice of a SELECT, RADIO or MULTI_SELECT field. */
+export type FormFieldOptionInput = {
+  /**
+   * Text shown for the choice, at most 150 characters (defaults to the
+   * value).
+   */
+  label?: string | null | undefined;
+  /**
+   * The value submitted and stored: at most 100 characters, unique within
+   * the field (case-sensitive).
+   */
+  value: string;
+};
+
+/** A form's full definition (create and replace). */
+export type FormInput = {
+  /** At most 50 fields, in display order. */
+  fields?: Array<FormFieldInput>;
+  /**
+   * List of the form's brand to subscribe people to. Required unless the
+   * mode is NEVER.
+   */
+  listId?: string | null | undefined;
+  /** At most 150 characters. */
+  name: string;
+  /** When a submission subscribes the submitter. */
+  subscribeMode: FormSubscribeMode;
+};
+
+/** When a submission subscribes the submitter to the form's list. */
+export type FormSubscribeMode =
+  /** Every submission subscribes the submitter. */
+  | 'ALWAYS'
+  /** Submissions are stored; nobody is subscribed. */
+  | 'NEVER'
+  /** Only submissions with `consent.marketing` subscribe. */
+  | 'WITH_MARKETING_CONSENT';
+
 export type HousekeepingAction =
   /** Remove duplicate emails within the list. */
   | 'DEDUPE'
@@ -3600,6 +4188,11 @@ export type RuleAction =
 export type RuleInput = {
   action: RuleAction;
   autoresponderId?: string | null | undefined;
+  /**
+   * Limit a FORM_SUBMITTED rule to one form of the brand. Any other
+   * trigger fails with VALIDATION on `formId`.
+   */
+  formId?: string | null | undefined;
   listId?: string | null | undefined;
   notificationEmail?: string | null | undefined;
   trigger: RuleTrigger;
@@ -3609,6 +4202,8 @@ export type RuleInput = {
 export type RuleTrigger =
   | 'CAMPAIGN_SENDING'
   | 'CAMPAIGN_SENT'
+  /** A form of the brand stored a new submission. */
+  | 'FORM_SUBMITTED'
   | 'SUBSCRIBE'
   | 'UNSUBSCRIBE';
 
@@ -3634,6 +4229,8 @@ export type Scope =
   | 'CAMPAIGNS_WRITE'
   | 'DELIVERABILITY_READ'
   | 'DELIVERABILITY_WRITE'
+  | 'FORMS_READ'
+  | 'FORMS_WRITE'
   | 'LISTS_READ'
   | 'LISTS_WRITE'
   | 'MEDIA_READ'
@@ -3750,12 +4347,22 @@ export type StartImportInput = {
   mode: ImportMode;
 };
 
+/** Result of subscribing an email address to a list. */
 export type SubscribeOutcome =
+  /** Already a confirmed subscriber; nothing was sent. */
   | 'ALREADY_SUBSCRIBED'
+  /** The address has hard-bounced; not subscribed. */
   | 'BOUNCED'
+  /** The list uses double opt-in; a confirmation email was sent. */
   | 'CONFIRMATION_SENT'
+  /** The list does not exist. */
   | 'INVALID_LIST'
+  /** Subscribed and confirmed. */
   | 'SUBSCRIBED'
+  /**
+   * On the brand's suppression list, a blocked domain, or a past
+   * complaint; not subscribed.
+   */
   | 'SUPPRESSED';
 
 export type SubscriberSource =
@@ -4044,14 +4651,14 @@ export type ResetPasswordMutationVariables = Exact<{
 
 export type ResetPasswordMutation = { resetPassword: boolean };
 
-export type AutomationRuleFieldsFragment = { id: string, trigger: RuleTrigger, action: RuleAction, notificationEmail: string | null, webhookUrl: string | null, enabled: boolean, list: { id: string, name: string } | null, autoresponder: { id: string, name: string } | null };
+export type AutomationRuleFieldsFragment = { id: string, trigger: RuleTrigger, action: RuleAction, notificationEmail: string | null, webhookUrl: string | null, enabled: boolean, list: { id: string, name: string } | null, autoresponder: { id: string, name: string } | null, form: { id: string, name: string } | null };
 
 export type AutomationOverviewQueryVariables = Exact<{
   brandId: string;
 }>;
 
 
-export type AutomationOverviewQuery = { brand: { id: string, rules: { totalCount: number, nodes: Array<{ id: string, trigger: RuleTrigger, action: RuleAction, notificationEmail: string | null, webhookUrl: string | null, enabled: boolean, list: { id: string, name: string } | null, autoresponder: { id: string, name: string } | null }> }, autoresponders: { totalCount: number, nodes: Array<{ id: string, name: string, type: AutoresponderType, customField: string | null, list: { id: string, name: string }, emails: { totalCount: number, nodes: Array<{ id: string, enabled: boolean }> } }> }, lists: { nodes: Array<{ id: string, name: string }> } } | null };
+export type AutomationOverviewQuery = { brand: { id: string, rules: { totalCount: number, nodes: Array<{ id: string, trigger: RuleTrigger, action: RuleAction, notificationEmail: string | null, webhookUrl: string | null, enabled: boolean, list: { id: string, name: string } | null, autoresponder: { id: string, name: string } | null, form: { id: string, name: string } | null }> }, autoresponders: { totalCount: number, nodes: Array<{ id: string, name: string, type: AutoresponderType, customField: string | null, list: { id: string, name: string }, emails: { totalCount: number, nodes: Array<{ id: string, enabled: boolean }> } }> }, lists: { nodes: Array<{ id: string, name: string }> } } | null };
 
 export type AutomationCreateRuleMutationVariables = Exact<{
   brandId: string;
@@ -4059,7 +4666,7 @@ export type AutomationCreateRuleMutationVariables = Exact<{
 }>;
 
 
-export type AutomationCreateRuleMutation = { createRule: { id: string, trigger: RuleTrigger, action: RuleAction, notificationEmail: string | null, webhookUrl: string | null, enabled: boolean, list: { id: string, name: string } | null, autoresponder: { id: string, name: string } | null } };
+export type AutomationCreateRuleMutation = { createRule: { id: string, trigger: RuleTrigger, action: RuleAction, notificationEmail: string | null, webhookUrl: string | null, enabled: boolean, list: { id: string, name: string } | null, autoresponder: { id: string, name: string } | null, form: { id: string, name: string } | null } };
 
 export type AutomationUpdateRuleMutationVariables = Exact<{
   id: string;
@@ -4067,7 +4674,7 @@ export type AutomationUpdateRuleMutationVariables = Exact<{
 }>;
 
 
-export type AutomationUpdateRuleMutation = { updateRule: { id: string, trigger: RuleTrigger, action: RuleAction, notificationEmail: string | null, webhookUrl: string | null, enabled: boolean, list: { id: string, name: string } | null, autoresponder: { id: string, name: string } | null } };
+export type AutomationUpdateRuleMutation = { updateRule: { id: string, trigger: RuleTrigger, action: RuleAction, notificationEmail: string | null, webhookUrl: string | null, enabled: boolean, list: { id: string, name: string } | null, autoresponder: { id: string, name: string } | null, form: { id: string, name: string } | null } };
 
 export type AutomationSetRuleEnabledMutationVariables = Exact<{
   id: string;
@@ -4778,6 +5385,81 @@ export type RestoreContentVersionMutationVariables = Exact<{
 
 export type RestoreContentVersionMutation = { restoreContentVersion: { id: string, createdAt: string, content: unknown, html: string | null, plainText: string | null, format: EmailFormat } };
 
+export type FormFieldDefFieldsFragment = { name: string, label: string | null, kind: FormFieldKind, required: boolean, hint: string | null, placeholder: string | null, syncToList: boolean, options: Array<{ value: string, label: string | null }> };
+
+export type FormSummaryFieldsFragment = { id: string, name: string, subscribeMode: FormSubscribeMode, submissionCount: number, createdAt: string, updatedAt: string, list: { id: string, name: string } | null };
+
+export type FormDetailFieldsFragment = { id: string, name: string, subscribeMode: FormSubscribeMode, submissionCount: number, createdAt: string, updatedAt: string, fields: Array<{ name: string, label: string | null, kind: FormFieldKind, required: boolean, hint: string | null, placeholder: string | null, syncToList: boolean, options: Array<{ value: string, label: string | null }> }>, list: { id: string, name: string } | null };
+
+export type FormSubmissionFieldsFragment = { id: string, email: string, name: string | null, locale: string | null, fields: unknown, message: string | null, pageUrl: string | null, referrer: string | null, utm: unknown, country: string | null, outcome: SubscribeOutcome | null, createdAt: string, consent: { processing: boolean, marketing: boolean, givenAt: string, text: string | null }, subscriber: { id: string, list: { id: string } } | null };
+
+export type FormsIndexQueryVariables = Exact<{
+  brandId: string;
+  first?: number | null | undefined;
+  after?: string | null | undefined;
+  last?: number | null | undefined;
+  before?: string | null | undefined;
+}>;
+
+
+export type FormsIndexQuery = { brand: { id: string, forms: { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ id: string, name: string, subscribeMode: FormSubscribeMode, submissionCount: number, createdAt: string, updatedAt: string, fields: Array<{ name: string, label: string | null, kind: FormFieldKind, required: boolean, hint: string | null, placeholder: string | null, syncToList: boolean, options: Array<{ value: string, label: string | null }> }>, list: { id: string, name: string } | null }> } } | null };
+
+export type FormDetailQueryVariables = Exact<{
+  id: string;
+}>;
+
+
+export type FormDetailQuery = { form: { id: string, name: string, subscribeMode: FormSubscribeMode, submissionCount: number, createdAt: string, updatedAt: string, fields: Array<{ name: string, label: string | null, kind: FormFieldKind, required: boolean, hint: string | null, placeholder: string | null, syncToList: boolean, options: Array<{ value: string, label: string | null }> }>, list: { id: string, name: string } | null } | null };
+
+export type FormSubmissionsQueryVariables = Exact<{
+  id: string;
+  first?: number | null | undefined;
+  after?: string | null | undefined;
+  last?: number | null | undefined;
+  before?: string | null | undefined;
+  search?: string | null | undefined;
+}>;
+
+
+export type FormSubmissionsQuery = { form: { id: string, submissions: { totalCount: number, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null }, nodes: Array<{ id: string, email: string, name: string | null, locale: string | null, fields: unknown, message: string | null, pageUrl: string | null, referrer: string | null, utm: unknown, country: string | null, outcome: SubscribeOutcome | null, createdAt: string, consent: { processing: boolean, marketing: boolean, givenAt: string, text: string | null }, subscriber: { id: string, list: { id: string } } | null }> } } | null };
+
+export type FormListOptionsQueryVariables = Exact<{
+  brandId: string;
+}>;
+
+
+export type FormListOptionsQuery = { brand: { id: string, lists: { nodes: Array<{ id: string, name: string }> } } | null };
+
+export type FormOptionsQueryVariables = Exact<{
+  brandId: string;
+}>;
+
+
+export type FormOptionsQuery = { brand: { id: string, forms: { nodes: Array<{ id: string, name: string }> } } | null };
+
+export type FormsCreateMutationVariables = Exact<{
+  brandId: string;
+  input: FormInput;
+}>;
+
+
+export type FormsCreateMutation = { createForm: { id: string, name: string, subscribeMode: FormSubscribeMode, submissionCount: number, createdAt: string, updatedAt: string, fields: Array<{ name: string, label: string | null, kind: FormFieldKind, required: boolean, hint: string | null, placeholder: string | null, syncToList: boolean, options: Array<{ value: string, label: string | null }> }>, list: { id: string, name: string } | null } };
+
+export type FormsUpdateMutationVariables = Exact<{
+  id: string;
+  input: FormInput;
+}>;
+
+
+export type FormsUpdateMutation = { updateForm: { id: string, name: string, subscribeMode: FormSubscribeMode, submissionCount: number, createdAt: string, updatedAt: string, fields: Array<{ name: string, label: string | null, kind: FormFieldKind, required: boolean, hint: string | null, placeholder: string | null, syncToList: boolean, options: Array<{ value: string, label: string | null }> }>, list: { id: string, name: string } | null } };
+
+export type FormsDeleteMutationVariables = Exact<{
+  id: string;
+}>;
+
+
+export type FormsDeleteMutation = { deleteForm: boolean };
+
 export type ImportJobFieldsFragment = { id: string, mode: ImportMode, status: ImportStatus, filename: string | null, totalRows: number | null, processedRows: number, affected: number, skipped: number, error: string | null, skippedRowsUrl: string | null, startedAt: string, finishedAt: string | null };
 
 export type ImportsLatestQueryVariables = Exact<{
@@ -5242,6 +5924,10 @@ export const AutomationRuleFieldsFragmentDoc = `
     id
     name
   }
+  form {
+    id
+    name
+  }
 }
     `;
 export const AutoresponderEmailSummaryFieldsFragmentDoc = `
@@ -5486,6 +6172,95 @@ export const ContentVersionSummaryFragmentDoc = `
   author {
     id
     name
+  }
+}
+    `;
+export const FormSummaryFieldsFragmentDoc = `
+    fragment FormSummaryFields on Form {
+  id
+  name
+  subscribeMode
+  submissionCount
+  createdAt
+  updatedAt
+  list {
+    id
+    name
+  }
+}
+    `;
+export const FormFieldDefFieldsFragmentDoc = `
+    fragment FormFieldDefFields on FormField {
+  name
+  label
+  kind
+  required
+  hint
+  placeholder
+  syncToList
+  options {
+    value
+    label
+  }
+}
+    `;
+export const FormDetailFieldsFragmentDoc = `
+    fragment FormDetailFields on Form {
+  ...FormSummaryFields
+  fields {
+    ...FormFieldDefFields
+  }
+}
+    fragment FormFieldDefFields on FormField {
+  name
+  label
+  kind
+  required
+  hint
+  placeholder
+  syncToList
+  options {
+    value
+    label
+  }
+}
+fragment FormSummaryFields on Form {
+  id
+  name
+  subscribeMode
+  submissionCount
+  createdAt
+  updatedAt
+  list {
+    id
+    name
+  }
+}`;
+export const FormSubmissionFieldsFragmentDoc = `
+    fragment FormSubmissionFields on FormSubmission {
+  id
+  email
+  name
+  locale
+  fields
+  message
+  pageUrl
+  referrer
+  utm
+  country
+  outcome
+  createdAt
+  consent {
+    processing
+    marketing
+    givenAt
+    text
+  }
+  subscriber {
+    id
+    list {
+      id
+    }
   }
 }
     `;
@@ -6049,6 +6824,10 @@ export const AutomationOverviewDocument = `
     id
     name
   }
+  form {
+    id
+    name
+  }
 }`;
 export const AutomationCreateRuleDocument = `
     mutation AutomationCreateRule($brandId: BrandId!, $input: RuleInput!) {
@@ -6071,6 +6850,10 @@ export const AutomationCreateRuleDocument = `
     id
     name
   }
+  form {
+    id
+    name
+  }
 }`;
 export const AutomationUpdateRuleDocument = `
     mutation AutomationUpdateRule($id: RuleId!, $input: RuleInput!) {
@@ -6090,6 +6873,10 @@ export const AutomationUpdateRuleDocument = `
     name
   }
   autoresponder {
+    id
+    name
+  }
+  form {
     id
     name
   }
@@ -7646,6 +8433,247 @@ export const RestoreContentVersionDocument = `
   }
 }
     `;
+export const FormsIndexDocument = `
+    query FormsIndex($brandId: BrandId!, $first: Int, $after: String, $last: Int, $before: String) {
+  brand(id: $brandId) {
+    id
+    forms(first: $first, after: $after, last: $last, before: $before) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        hasPreviousPage
+        startCursor
+        endCursor
+      }
+      nodes {
+        ...FormDetailFields
+      }
+    }
+  }
+}
+    fragment FormFieldDefFields on FormField {
+  name
+  label
+  kind
+  required
+  hint
+  placeholder
+  syncToList
+  options {
+    value
+    label
+  }
+}
+fragment FormSummaryFields on Form {
+  id
+  name
+  subscribeMode
+  submissionCount
+  createdAt
+  updatedAt
+  list {
+    id
+    name
+  }
+}
+fragment FormDetailFields on Form {
+  ...FormSummaryFields
+  fields {
+    ...FormFieldDefFields
+  }
+}`;
+export const FormDetailDocument = `
+    query FormDetail($id: FormId!) {
+  form(id: $id) {
+    ...FormDetailFields
+  }
+}
+    fragment FormFieldDefFields on FormField {
+  name
+  label
+  kind
+  required
+  hint
+  placeholder
+  syncToList
+  options {
+    value
+    label
+  }
+}
+fragment FormSummaryFields on Form {
+  id
+  name
+  subscribeMode
+  submissionCount
+  createdAt
+  updatedAt
+  list {
+    id
+    name
+  }
+}
+fragment FormDetailFields on Form {
+  ...FormSummaryFields
+  fields {
+    ...FormFieldDefFields
+  }
+}`;
+export const FormSubmissionsDocument = `
+    query FormSubmissions($id: FormId!, $first: Int, $after: String, $last: Int, $before: String, $search: String) {
+  form(id: $id) {
+    id
+    submissions(
+      first: $first
+      after: $after
+      last: $last
+      before: $before
+      search: $search
+    ) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        hasPreviousPage
+        startCursor
+        endCursor
+      }
+      nodes {
+        ...FormSubmissionFields
+      }
+    }
+  }
+}
+    fragment FormSubmissionFields on FormSubmission {
+  id
+  email
+  name
+  locale
+  fields
+  message
+  pageUrl
+  referrer
+  utm
+  country
+  outcome
+  createdAt
+  consent {
+    processing
+    marketing
+    givenAt
+    text
+  }
+  subscriber {
+    id
+    list {
+      id
+    }
+  }
+}`;
+export const FormListOptionsDocument = `
+    query FormListOptions($brandId: BrandId!) {
+  brand(id: $brandId) {
+    id
+    lists(first: 500, includeHidden: true) {
+      nodes {
+        id
+        name
+      }
+    }
+  }
+}
+    `;
+export const FormOptionsDocument = `
+    query FormOptions($brandId: BrandId!) {
+  brand(id: $brandId) {
+    id
+    forms(first: 500) {
+      nodes {
+        id
+        name
+      }
+    }
+  }
+}
+    `;
+export const FormsCreateDocument = `
+    mutation FormsCreate($brandId: BrandId!, $input: FormInput!) {
+  createForm(brandId: $brandId, input: $input) {
+    ...FormDetailFields
+  }
+}
+    fragment FormFieldDefFields on FormField {
+  name
+  label
+  kind
+  required
+  hint
+  placeholder
+  syncToList
+  options {
+    value
+    label
+  }
+}
+fragment FormSummaryFields on Form {
+  id
+  name
+  subscribeMode
+  submissionCount
+  createdAt
+  updatedAt
+  list {
+    id
+    name
+  }
+}
+fragment FormDetailFields on Form {
+  ...FormSummaryFields
+  fields {
+    ...FormFieldDefFields
+  }
+}`;
+export const FormsUpdateDocument = `
+    mutation FormsUpdate($id: FormId!, $input: FormInput!) {
+  updateForm(id: $id, input: $input) {
+    ...FormDetailFields
+  }
+}
+    fragment FormFieldDefFields on FormField {
+  name
+  label
+  kind
+  required
+  hint
+  placeholder
+  syncToList
+  options {
+    value
+    label
+  }
+}
+fragment FormSummaryFields on Form {
+  id
+  name
+  subscribeMode
+  submissionCount
+  createdAt
+  updatedAt
+  list {
+    id
+    name
+  }
+}
+fragment FormDetailFields on Form {
+  ...FormSummaryFields
+  fields {
+    ...FormFieldDefFields
+  }
+}`;
+export const FormsDeleteDocument = `
+    mutation FormsDelete($id: FormId!) {
+  deleteForm(id: $id)
+}
+    `;
 export const ImportsLatestDocument = `
     query ImportsLatest($listId: ListId!) {
   list(id: $listId) {
@@ -8759,6 +9787,30 @@ export function getSdk(client: GraphQLClient, withWrapper: SdkFunctionWrapper = 
     },
     RestoreContentVersion(variables: RestoreContentVersionMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<RestoreContentVersionMutation> {
       return withWrapper((wrappedRequestHeaders) => client.request<RestoreContentVersionMutation>({ document: RestoreContentVersionDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'RestoreContentVersion', 'mutation', variables);
+    },
+    FormsIndex(variables: FormsIndexQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<FormsIndexQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<FormsIndexQuery>({ document: FormsIndexDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'FormsIndex', 'query', variables);
+    },
+    FormDetail(variables: FormDetailQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<FormDetailQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<FormDetailQuery>({ document: FormDetailDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'FormDetail', 'query', variables);
+    },
+    FormSubmissions(variables: FormSubmissionsQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<FormSubmissionsQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<FormSubmissionsQuery>({ document: FormSubmissionsDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'FormSubmissions', 'query', variables);
+    },
+    FormListOptions(variables: FormListOptionsQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<FormListOptionsQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<FormListOptionsQuery>({ document: FormListOptionsDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'FormListOptions', 'query', variables);
+    },
+    FormOptions(variables: FormOptionsQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<FormOptionsQuery> {
+      return withWrapper((wrappedRequestHeaders) => client.request<FormOptionsQuery>({ document: FormOptionsDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'FormOptions', 'query', variables);
+    },
+    FormsCreate(variables: FormsCreateMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<FormsCreateMutation> {
+      return withWrapper((wrappedRequestHeaders) => client.request<FormsCreateMutation>({ document: FormsCreateDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'FormsCreate', 'mutation', variables);
+    },
+    FormsUpdate(variables: FormsUpdateMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<FormsUpdateMutation> {
+      return withWrapper((wrappedRequestHeaders) => client.request<FormsUpdateMutation>({ document: FormsUpdateDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'FormsUpdate', 'mutation', variables);
+    },
+    FormsDelete(variables: FormsDeleteMutationVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<FormsDeleteMutation> {
+      return withWrapper((wrappedRequestHeaders) => client.request<FormsDeleteMutation>({ document: FormsDeleteDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'FormsDelete', 'mutation', variables);
     },
     ImportsLatest(variables: ImportsLatestQueryVariables, requestHeaders?: GraphQLClientRequestHeaders, signal?: RequestInit['signal']): Promise<ImportsLatestQuery> {
       return withWrapper((wrappedRequestHeaders) => client.request<ImportsLatestQuery>({ document: ImportsLatestDocument, variables, requestHeaders: { ...requestHeaders, ...wrappedRequestHeaders }, signal }), 'ImportsLatest', 'query', variables);
