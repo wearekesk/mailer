@@ -16,13 +16,14 @@ use super::common::{Ack, actor, err};
 use crate::database::entities::rules;
 use crate::services::pagination::PageRequest;
 use crate::services::rules::{self as svc, Action, Trigger};
-use crate::utils::opaque_id::{Autoresponder, Brand, List, OpaqueId, Rule};
+use crate::utils::opaque_id::{Autoresponder, Brand, Form, List, OpaqueId, Rule};
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct RuleOut {
     pub id: OpaqueId<Rule>,
     pub brand_id: Option<OpaqueId<Brand>>,
-    /// `subscribe`, `unsubscribe`, `campaign_sending` or `campaign_sent`.
+    /// `subscribe`, `unsubscribe`, `campaign_sending`, `campaign_sent` or
+    /// `form_submitted`.
     pub trigger: Option<Trigger>,
     /// `notify` or `webhook`.
     pub action: Option<Action>,
@@ -30,6 +31,7 @@ pub struct RuleOut {
     pub webhook_url: Option<String>,
     pub list_id: Option<OpaqueId<List>>,
     pub autoresponder_id: Option<OpaqueId<Autoresponder>>,
+    pub form_id: Option<OpaqueId<Form>>,
     pub enabled: bool,
 }
 
@@ -45,6 +47,7 @@ impl From<rules::Model> for RuleOut {
             webhook_url: r.endpoint.filter(|s| !s.is_empty()),
             list_id: r.list.map(OpaqueId::new),
             autoresponder_id: r.ares_id.map(OpaqueId::new),
+            form_id: r.form.map(OpaqueId::new),
         }
     }
 }
@@ -86,6 +89,9 @@ pub struct RuleFields {
     pub list_id: Option<OpaqueId<List>>,
     /// Optional autoresponder scope (opaque id of the same brand).
     pub autoresponder_id: Option<OpaqueId<Autoresponder>>,
+    /// Optional form scope (opaque form id of the same brand); only for
+    /// `form_submitted`.
+    pub form_id: Option<OpaqueId<Form>>,
 }
 
 impl From<RuleFields> for svc::RuleInput {
@@ -97,6 +103,7 @@ impl From<RuleFields> for svc::RuleInput {
             webhook_url: f.webhook_url,
             list_id: f.list_id.map(|id| id.raw()),
             autoresponder_id: f.autoresponder_id.map(|id| id.raw()),
+            form_id: f.form_id.map(|id| id.raw()),
         }
     }
 }
@@ -169,7 +176,8 @@ impl MailerMcpServer {
     #[tool(
         name = "create_rule",
         description = "Create an enabled automation rule in a brand. `notify` needs \
-                       notification_email; `webhook` needs an http(s) webhook_url.",
+                       notification_email; `webhook` needs an http(s) webhook_url. A \
+                       `form_submitted` rule needs forms:read and may be limited to one form with form_id.",
         title = "Create rule",
         annotations(
             read_only_hint = false,

@@ -4,6 +4,7 @@ import * as React from "react"
 import { useTheme } from "next-themes"
 import {
   BuildingIcon,
+  FileInputIcon,
   FileTextIcon,
   FilterIcon,
   LayoutDashboardIcon,
@@ -35,6 +36,7 @@ import {
   CommandShortcut,
 } from "@/components/ui/command"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
+import { canEditForms } from "@/components/forms/form-utils"
 import { Spinner } from "@/components/ui/spinner"
 import type { SearchHitKind } from "@/gql/sdk"
 import { useSdkQuery } from "@/lib/graphql/hooks"
@@ -126,6 +128,7 @@ export function CommandPalette() {
           ? [{ label: "Campaigns", icon: SendIcon, href: brandHref(brandId, "campaigns") }]
           : []),
         ...(access.lists ? [{ label: "Lists", icon: UsersIcon, href: brandHref(brandId, "lists") }] : []),
+        ...(access.forms ? [{ label: "Forms", icon: FileInputIcon, href: brandHref(brandId, "forms") }] : []),
         ...(access.templates
           ? [{ label: "Templates", icon: LayoutTemplateIcon, href: brandHref(brandId, "templates") }]
           : []),
@@ -147,6 +150,9 @@ export function CommandPalette() {
       : []),
     ...(brandId && access.writeLists
       ? [{ label: "New list", icon: PlusIcon, href: brandHref(brandId, "lists?new=1") }]
+      : []),
+    ...(brandId && canEditForms(access)
+      ? [{ label: "New form", icon: PlusIcon, href: brandHref(brandId, "forms?new=1") }]
       : []),
     ...(brandId && access.writeTemplates
       ? [{ label: "New template", icon: FileTextIcon, href: brandHref(brandId, "templates/new") }]

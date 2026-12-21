@@ -1,0 +1,142 @@
+fragment FormFieldDefFields on FormField {
+  name
+  label
+  kind
+  required
+  hint
+  placeholder
+  syncToList
+  options {
+    value
+    label
+  }
+}
+
+fragment FormSummaryFields on Form {
+  id
+  name
+  subscribeMode
+  submissionCount
+  createdAt
+  updatedAt
+  list {
+    id
+    name
+  }
+}
+
+fragment FormDetailFields on Form {
+  ...FormSummaryFields
+  fields {
+    ...FormFieldDefFields
+  }
+}
+
+fragment FormSubmissionFields on FormSubmission {
+  id
+  email
+  name
+  locale
+  fields
+  message
+  pageUrl
+  referrer
+  utm
+  country
+  outcome
+  createdAt
+  consent {
+    processing
+    marketing
+    givenAt
+    text
+  }
+  subscriber {
+    id
+    list {
+      id
+    }
+  }
+}
+
+query FormsIndex($brandId: BrandId!, $first: Int, $after: String, $last: Int, $before: String) {
+  brand(id: $brandId) {
+    id
+    forms(first: $first, after: $after, last: $last, before: $before) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        hasPreviousPage
+        startCursor
+        endCursor
+      }
+      nodes {
+        ...FormDetailFields
+      }
+    }
+  }
+}
+
+query FormDetail($id: FormId!) {
+  form(id: $id) {
+    ...FormDetailFields
+  }
+}
+
+query FormSubmissions($id: FormId!, $first: Int, $after: String, $last: Int, $before: String, $search: String) {
+  form(id: $id) {
+    id
+    submissions(first: $first, after: $after, last: $last, before: $before, search: $search) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        hasPreviousPage
+        startCursor
+        endCursor
+      }
+      nodes {
+        ...FormSubmissionFields
+      }
+    }
+  }
+}
+
+query FormListOptions($brandId: BrandId!) {
+  brand(id: $brandId) {
+    id
+    lists(first: 500, includeHidden: true) {
+      nodes {
+        id
+        name
+      }
+    }
+  }
+}
+
+query FormOptions($brandId: BrandId!) {
+  brand(id: $brandId) {
+    id
+    forms(first: 500) {
+      nodes {
+        id
+        name
+      }
+    }
+  }
+}
+
+mutation FormsCreate($brandId: BrandId!, $input: FormInput!) {
+  createForm(brandId: $brandId, input: $input) {
+    ...FormDetailFields
+  }
+}
+
+mutation FormsUpdate($id: FormId!, $input: FormInput!) {
+  updateForm(id: $id, input: $input) {
+    ...FormDetailFields
+  }
+}
+
+mutation FormsDelete($id: FormId!) {
+  deleteForm(id: $id)
+}

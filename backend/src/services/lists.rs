@@ -178,7 +178,7 @@ pub fn merge_values(
     Ok(pack_values(&values))
 }
 
-fn validate_field_name(name: &str) -> AppResult<String> {
+pub(crate) fn validate_field_name(name: &str) -> AppResult<String> {
     let name = name.trim();
     if name.is_empty() {
         return Err(AppError::validation("name", "Field name is required"));
@@ -592,7 +592,8 @@ pub async fn set_hidden<C: ConnectionTrait>(
 }
 
 /// Delete a list with its subscribers, segments, autoresponders and
-/// list-scoped rules, atomically.
+/// list-scoped rules, atomically. Forms that subscribed to it are kept but
+/// stop subscribing.
 pub async fn delete(db: &DatabaseConnection, actor: &Actor, id: i32) -> AppResult<()> {
     actor.require(Scope::ListsWrite)?;
     authz::list(db, actor, id).await?;
@@ -669,6 +670,7 @@ pub(crate) async fn delete_lists_in<C: ConnectionTrait>(db: &C, list_ids: &[i32]
         .filter(subscribers::Column::List.is_in(ids()))
         .exec(db)
         .await?;
+    crate::services::forms::detach_lists(db, list_ids).await?;
     lists::Entity::delete_many()
         .filter(lists::Column::Id.is_in(ids()))
         .exec(db)

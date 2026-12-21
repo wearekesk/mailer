@@ -5,13 +5,14 @@ use async_graphql::{Context, Enum, InputObject, Object, Result};
 
 use super::autoresponders::Autoresponder;
 use super::context::{actor, db};
+use super::forms::Form;
 use super::lists::List;
 use crate::database::entities::rules;
 use crate::services::rules as svc;
 use crate::utils::errors::AppError;
 use crate::utils::opaque_id::{
-    Autoresponder as AutoresponderTag, Brand as BrandTag, List as ListTag, OpaqueId,
-    Rule as RuleTag,
+    Autoresponder as AutoresponderTag, Brand as BrandTag, Form as FormTag, List as ListTag,
+    OpaqueId, Rule as RuleTag,
 };
 
 #[derive(Enum, Copy, Clone, Debug, PartialEq, Eq)]
@@ -20,6 +21,9 @@ pub enum RuleTrigger {
     Unsubscribe,
     CampaignSending,
     CampaignSent,
+    /// A form of the brand stored a new submission. Creating or saving such
+    /// a rule needs `forms:read`.
+    FormSubmitted,
 }
 
 impl From<svc::Trigger> for RuleTrigger {
@@ -29,6 +33,7 @@ impl From<svc::Trigger> for RuleTrigger {
             svc::Trigger::Unsubscribe => Self::Unsubscribe,
             svc::Trigger::CampaignSending => Self::CampaignSending,
             svc::Trigger::CampaignSent => Self::CampaignSent,
+            svc::Trigger::FormSubmitted => Self::FormSubmitted,
         }
     }
 }
@@ -40,6 +45,7 @@ impl From<RuleTrigger> for svc::Trigger {
             RuleTrigger::Unsubscribe => Self::Unsubscribe,
             RuleTrigger::CampaignSending => Self::CampaignSending,
             RuleTrigger::CampaignSent => Self::CampaignSent,
+            RuleTrigger::FormSubmitted => Self::FormSubmitted,
         }
     }
 }
@@ -113,6 +119,12 @@ impl Rule {
             .map(Autoresponder))
     }
 
+    /// Optional form scope of a FORM_SUBMITTED rule. Null when unset, the
+    /// form is gone, or the caller cannot read forms.
+    async fn form(&self, ctx: &Context<'_>) -> Result<Option<Form>> {
+        Ok(svc::form_of(db(ctx), actor(ctx)?, &self.0).await?.map(Form))
+    }
+
     async fn enabled(&self) -> bool {
         svc::is_enabled(&self.0)
     }
@@ -126,6 +138,9 @@ pub struct RuleInput {
     pub webhook_url: Option<String>,
     pub list_id: Option<OpaqueId<ListTag>>,
     pub autoresponder_id: Option<OpaqueId<AutoresponderTag>>,
+    /// Limit a FORM_SUBMITTED rule to one form of the brand. Any other
+    /// trigger fails with VALIDATION on `formId`.
+    pub form_id: Option<OpaqueId<FormTag>>,
 }
 
 impl From<RuleInput> for svc::RuleInput {
@@ -137,6 +152,7 @@ impl From<RuleInput> for svc::RuleInput {
             webhook_url: i.webhook_url,
             list_id: i.list_id.map(|id| id.raw()),
             autoresponder_id: i.autoresponder_id.map(|id| id.raw()),
+            form_id: i.form_id.map(|id| id.raw()),
         }
     }
 }

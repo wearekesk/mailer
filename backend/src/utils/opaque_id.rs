@@ -101,6 +101,14 @@ define_tag!(
     /// Tag for `api_keys` rows.
     ApiKey => "api_key"
 );
+define_tag!(
+    /// Tag for `forms` rows.
+    Form => "form"
+);
+define_tag!(
+    /// Tag for `form_submissions` rows.
+    FormSubmission => "form_submission"
+);
 
 /// Opaque public identifier for a resource of type `Tag`.
 #[derive(Default)]

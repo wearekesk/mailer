@@ -43,8 +43,14 @@ and a Model Context Protocol (MCP) server for AI agents.
   housekeeping, double opt-in, a preference center, GDPR data deletion, and
   embeddable signup forms with a honeypot, **Cloudflare Turnstile** or
   **Google reCAPTCHA**.
+- **Forms:** typed forms (text, email, phone, number, URL, date, checkbox,
+  dropdown, radio and checkboxes, with hints and options) that your own server
+  submits through the API. Every submission is stored with its consent and
+  source. A form can subscribe the person to a list (always, only with
+  marketing consent, or never) and copy fields into the list's custom fields.
+  Submissions can be searched and exported as CSV.
 - **Automation:** autoresponders (on signup or on a date field) and rules
-  (notify by email or webhook on events).
+  (notify by email or webhook on subscriber, campaign and form events).
 - **Access control:**
   - **Owners** have full access.
   - **Team members** get access to one or more brands and granular
@@ -53,7 +59,7 @@ and a Model Context Protocol (MCP) server for AI agents.
     scopes, can expire, and are revocable.
   - Server-side sessions, TOTP 2FA and CSRF protection.
 - **APIs:** the GraphQL API (`/graphql`, Relay connections, typed opaque
-  ids) and an MCP server (`/v1/mcp`) with about 75 annotated tools.
+  ids) and an MCP server (`/v1/mcp`) with about 80 annotated tools.
 
 ---
 
@@ -186,6 +192,16 @@ also limited per account (email) and 2FA attempts per user, regardless of IP.
 Errors carry `extensions.code`: `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`,
 `VALIDATION` (plus `extensions.field`), `CONFLICT`, `RATE_LIMITED` or
 `INTERNAL`. Live campaign progress is a subscription over `/graphql/ws`.
+
+**Forms** are submitted server-to-server: `submitForm` accepts API keys only
+(scope `forms:write`) and refuses browser sessions. Forms have no public
+endpoint, hosted page or embed, so the site that collects the data validates
+and rate-limits its visitors, then calls `submitForm` with the visitor's
+details, consent, source and IP. Pass an `idempotencyKey` so a retry never
+stores a submission twice. Binding a form to a list so that it subscribes
+people also needs `subscribers:write` and `lists:read`; after that,
+`forms:write` alone can submit to it. Someone who unsubscribed from the list
+is only resubscribed with marketing consent.
 
 ## MCP (AI agents)
 

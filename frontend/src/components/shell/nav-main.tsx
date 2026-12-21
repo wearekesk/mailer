@@ -4,6 +4,7 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import {
   BuildingIcon,
+  FileInputIcon,
   LayoutDashboardIcon,
   LayoutTemplateIcon,
   SendIcon,
@@ -86,6 +87,7 @@ export function NavMain() {
           { title: "Overview", href: href(""), icon: LayoutDashboardIcon, exact: true, show: true },
           { title: "Campaigns", href: href("campaigns"), icon: SendIcon, show: access.campaigns },
           { title: "Lists", href: href("lists"), icon: UsersIcon, show: access.lists },
+          { title: "Forms", href: href("forms"), icon: FileInputIcon, show: access.forms },
           { title: "Templates", href: href("templates"), icon: LayoutTemplateIcon, show: access.templates },
           { title: "Automation", href: href("automation"), icon: WorkflowIcon, show: access.automation },
         ]}

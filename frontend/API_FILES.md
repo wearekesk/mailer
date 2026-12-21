@@ -10,6 +10,7 @@ apply the same brand-scope authorization as GraphQL (unknown/foreign ids →
 | --- | --- | --- | --- |
 | GET | `/files/lists/{listId}/subscribers.csv?status=` | CSV; optional `status` = `active\|unconfirmed\|unsubscribed\|bounced\|complained` | Lists index, list subscribers tab |
 | GET | `/files/segments/{segmentId}/members.csv` | CSV | Segments tab |
+| GET | `/files/forms/{formId}/submissions.csv` | CSV of a form's submissions (one column per form field) | Forms index, form submissions tab |
 | GET | `/files/imports/{jobId}/skipped.csv` | CSV of skipped rows (email, reason) | Import tab (fallback when `ImportJob.skippedRowsUrl` is null) |
 | GET | `/files/samples/subscribers.csv` | Example import CSV (email,name,custom…) | Import tab |
 | GET | `/files/brands/{brandId}/campaigns.csv` | CSV | Campaigns list |

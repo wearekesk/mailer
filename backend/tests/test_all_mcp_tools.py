@@ -58,9 +58,15 @@ SAMPLES = {
     "webhook_url": "https://example.com/mailer-webhook",
     "notification_email": "ops@example.com",
     "query": "mcp",
+    "consent": {
+        "processing": True,
+        "marketing": False,
+        "given_at": "2026-01-01T00:00:00Z",
+        "text": "I agree to the processing of my data.",
+    },
 }
-# Preferred enum values by argument name.
-ENUM_PREFERENCE = {"action": "webhook", "trigger": "subscribe"}
+# Preferred enum values by argument name. A form needs no list with `never`.
+ENUM_PREFERENCE = {"action": "webhook", "trigger": "subscribe", "subscribe_mode": "never"}
 
 
 class McpClient:

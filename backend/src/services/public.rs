@@ -542,7 +542,8 @@ pub async fn request_data_deletion(
 }
 
 /// Delete every subscriber row of the token's email address across the
-/// brand's lists. Returns `false` for invalid/expired tokens.
+/// brand's lists, and its submissions to the brand's forms. Returns `false`
+/// for invalid/expired tokens.
 pub async fn confirm_data_deletion(db: &DatabaseConnection, token: &str) -> AppResult<bool> {
     let Some((list_id, sub_id)) = parse_deletion_token(token, chrono::Utc::now().timestamp())
     else {
@@ -581,6 +582,7 @@ pub async fn confirm_data_deletion(db: &DatabaseConnection, token: &str) -> AppR
         .filter(subscribers::Column::Id.is_in(ids))
         .exec(&txn)
         .await?;
+    crate::services::forms::delete_submissions_by_email(&txn, brand.id, &email).await?;
     txn.commit().await?;
     Ok(true)
 }

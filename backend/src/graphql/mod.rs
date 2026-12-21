@@ -17,6 +17,7 @@ pub mod account;
 pub mod autoresponders;
 pub mod brands;
 pub mod deliverability;
+pub mod forms;
 pub mod lists;
 pub mod permissions;
 pub mod personalization;
@@ -64,6 +65,7 @@ pub struct Query(
     autoresponders::AutorespondersQuery,
     personalization::PersonalizationQuery,
     content_versions::ContentVersionsQuery,
+    forms::FormsQuery,
 );
 
 #[derive(MergedObject, Default)]
@@ -81,6 +83,7 @@ pub struct Mutation(
     autoresponders::AutorespondersMutation,
     content_versions::ContentVersionsMutation,
     permissions::PermissionsMutation,
+    forms::FormsMutation,
 );
 
 #[derive(MergedSubscription, Default)]

@@ -67,14 +67,25 @@ pub struct PublicSubscribeInput {
     pub referrer: Option<String>,
 }
 
+/// Result of subscribing an email address to a list.
 #[derive(Enum, Copy, Clone, Eq, PartialEq)]
 pub enum SubscribeOutcome {
+    /// Subscribed and confirmed.
     Subscribed,
+    /// Already a confirmed subscriber; nothing was sent.
     AlreadySubscribed,
+    /// The list uses double opt-in; a confirmation email was sent.
     ConfirmationSent,
+    /// On the brand's suppression list, a blocked domain, or a past
+    /// complaint; not subscribed.
     Suppressed,
+    /// The address has hard-bounced; not subscribed.
     Bounced,
+    /// The list does not exist.
     InvalidList,
+    /// The person had unsubscribed from the list and gave no marketing
+    /// consent, so they were not resubscribed.
+    Unsubscribed,
 }
 
 impl From<Outcome> for SubscribeOutcome {
@@ -86,6 +97,7 @@ impl From<Outcome> for SubscribeOutcome {
             Outcome::Suppressed => Self::Suppressed,
             Outcome::Bounced => Self::Bounced,
             Outcome::InvalidList => Self::InvalidList,
+            Outcome::Unsubscribed => Self::Unsubscribed,
         }
     }
 }

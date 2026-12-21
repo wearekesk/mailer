@@ -58,6 +58,8 @@ scope_enum!(
     TeamWrite,
     MediaRead,
     MediaWrite,
+    FormsRead,
+    FormsWrite,
 );
 
 pub fn scopes_out(set: ScopeSet) -> Vec<Scope> {

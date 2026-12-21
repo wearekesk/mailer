@@ -13,6 +13,7 @@
 pub mod brands;
 pub mod common;
 pub mod deliverability;
+pub mod forms;
 pub mod lists;
 pub mod personalization;
 pub mod rules;
@@ -62,7 +63,8 @@ impl MailerMcpServer {
                 + Self::reports_router()
                 + Self::autoresponders_router()
                 + Self::personalization_router()
-                + Self::delivery_router(),
+                + Self::delivery_router()
+                + Self::forms_router(),
         }
     }
 }
@@ -74,8 +76,8 @@ impl ServerHandler for MailerMcpServer {
             .with_server_info(Implementation::new("mailer", env!("CARGO_PKG_VERSION")))
             .with_instructions(
                 "Manage Mailer email marketing: brands, lists, subscribers, campaigns, \
-                 templates, segments, autoresponders, rules and deliverability. All ids are \
-                 opaque strings; pass ids returned by list/get tools back unchanged.",
+                 templates, segments, autoresponders, rules, forms and deliverability. All \
+                 ids are opaque strings; pass ids returned by list/get tools back unchanged.",
             )
     }
 }

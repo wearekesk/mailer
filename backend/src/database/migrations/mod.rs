@@ -30,6 +30,8 @@ mod m20261209_000060_permissions;
 mod m20261210_000010_sns_topic_allowlist;
 mod m20261210_000020_totp_last_step;
 mod m20261211_000010_email_body_format;
+mod m20261222_000010_forms;
+mod m20261222_000020_rule_form;
 
 pub struct Migrator;
 
@@ -67,6 +69,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261210_000010_sns_topic_allowlist::Migration),
             Box::new(m20261210_000020_totp_last_step::Migration),
             Box::new(m20261211_000010_email_body_format::Migration),
+            Box::new(m20261222_000010_forms::Migration),
+            Box::new(m20261222_000020_rule_form::Migration),
         ]
     }
 }

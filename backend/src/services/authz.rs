@@ -11,7 +11,7 @@ use sea_orm::{ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter}
 
 use crate::auth::{Actor, BrandScope};
 use crate::database::entities::{
-    apps, ares, ares_emails, blocked_domains, campaigns, lists, login, rules, seg, seg_cons,
+    apps, ares, ares_emails, blocked_domains, campaigns, forms, lists, login, rules, seg, seg_cons,
     subscribers, suppression_list, template,
 };
 use crate::utils::errors::{AppError, AppResult};
@@ -220,6 +220,19 @@ pub async fn rule<C: ConnectionTrait>(
         .await?
         .ok_or_else(|| nf("rule", rule_id))?;
     brand_of(db, actor, row.brand.or(row.app), "rule", rule_id).await?;
+    Ok(row)
+}
+
+pub async fn form<C: ConnectionTrait>(
+    db: &C,
+    actor: &Actor,
+    form_id: i32,
+) -> AppResult<forms::Model> {
+    let row = forms::Entity::find_by_id(form_id)
+        .one(db)
+        .await?
+        .ok_or_else(|| nf("form", form_id))?;
+    brand_of(db, actor, Some(row.brand_id), "form", form_id).await?;
     Ok(row)
 }
 

@@ -16,6 +16,8 @@ pub struct Model {
     pub app: Option<i32>,
     pub ares_id: Option<i32>,
     pub enabled: Option<i16>,
+    /// Form a `form_submitted` rule is limited to.
+    pub form: Option<i32>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
