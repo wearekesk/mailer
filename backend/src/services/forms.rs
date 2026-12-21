@@ -454,11 +454,13 @@ pub async fn update<C: ConnectionTrait>(
     Ok(active.update(db).await?)
 }
 
-/// Delete a form and its submissions, atomically.
+/// Delete a form with its submissions and the rules limited to it,
+/// atomically.
 pub async fn delete(db: &DatabaseConnection, actor: &Actor, id: i32) -> AppResult<()> {
     actor.require(Scope::FormsWrite)?;
     authz::form(db, actor, id).await?;
     let txn = db.begin().await?;
+    crate::services::rules::delete_for_form(&txn, id).await?;
     fs::Entity::delete_many()
         .filter(fs::Column::FormId.eq(id))
         .exec(&txn)
@@ -603,6 +605,11 @@ fn value_text(v: &Json, sep: &str) -> String {
             .join(sep),
         other => other.to_string(),
     }
+}
+
+/// A stored value as one line of text, as synced to a list.
+pub(crate) fn value_display(v: &Json) -> String {
+    value_text(v, LIST_SEP)
 }
 
 fn is_option(def: &FieldDef, v: &str) -> bool {
@@ -971,6 +978,7 @@ async fn replay(
 /// nobody was subscribed). A retry with the same idempotency key returns
 /// the stored submission and its outcome, first finishing the subscribe
 /// step if an earlier attempt stored the row but failed before it.
+/// `form_submitted` rules fire once, for the newly stored row.
 ///
 /// The subscriber's `gdpr` flag is set from `consent.processing`, which is
 /// required: on an ALWAYS form that consent covers the list's emails, and a
@@ -1068,6 +1076,17 @@ pub async fn submit(
             return Err(e.into());
         }
     };
+
+    // Only a newly stored submission fires rules, never a replay. Spawned so
+    // a slow webhook never holds up the caller.
+    let (rules_db, rules_form, rules_row) = (db.clone(), form.clone(), row.clone());
+    tokio::spawn(async move {
+        if let Err(e) =
+            crate::services::rules::dispatch_form_event(&rules_db, &rules_form, &rules_row).await
+        {
+            tracing::warn!(error = %e, form = rules_form.id, "form_submitted rules failed");
+        }
+    });
 
     match plan {
         Some(plan) => finish_subscribe(db, app_url, row, plan).await,
@@ -2632,6 +2651,22 @@ mod tests {
         )
         .await
         .unwrap();
+        let rule = crate::services::rules::create(
+            &e.db,
+            &e.owner,
+            e.brand.id,
+            crate::services::rules::RuleInput {
+                trigger: crate::services::rules::Trigger::FormSubmitted,
+                action: crate::services::rules::Action::Notify,
+                notification_email: Some("ops@example.com".into()),
+                webhook_url: None,
+                list_id: None,
+                autoresponder_id: None,
+                form_id: Some(f.id),
+            },
+        )
+        .await
+        .unwrap();
         let uploads = std::env::temp_dir().join(format!("mailer-forms-{}", e.tag));
         crate::services::brands::delete(&e.db, &e.owner, uploads.to_str().unwrap(), e.brand.id)
             .await
@@ -2644,5 +2679,12 @@ mod tests {
                 .is_none()
         );
         assert!(e.submissions(f.id).await.is_empty());
+        assert!(
+            crate::database::entities::rules::Entity::find_by_id(rule.id)
+                .one(&e.db)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 }
