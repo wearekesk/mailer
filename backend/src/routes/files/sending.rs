@@ -63,7 +63,7 @@ fn status_for(e: &AppError) -> StatusCode {
     match e {
         AppError::NotFound(_) => StatusCode::NOT_FOUND,
         AppError::Unauthorized => StatusCode::UNAUTHORIZED,
-        AppError::Forbidden => StatusCode::FORBIDDEN,
+        AppError::Forbidden | AppError::Denied(_) => StatusCode::FORBIDDEN,
         AppError::Validation { .. } | AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
         AppError::Conflict(_) => StatusCode::CONFLICT,
         AppError::RateLimited => StatusCode::TOO_MANY_REQUESTS,

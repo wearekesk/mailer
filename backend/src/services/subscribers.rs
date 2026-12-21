@@ -1207,6 +1207,43 @@ pub async fn subscribe(
     }
 }
 
+/// Refresh a subscriber who submits a form again while already subscribed:
+/// merge `custom_fields` into the stored values, set the name when given and
+/// bump `timestamp`. Confirmation, consent and join date are left alone, and
+/// no email or rule fires. `None` when the row no longer exists.
+pub(crate) async fn update_from_form<C: ConnectionTrait>(
+    db: &C,
+    list_id: i32,
+    email: &str,
+    name: Option<String>,
+    custom_fields: &[(String, Option<String>)],
+) -> AppResult<Option<subscribers::Model>> {
+    let email = email.trim().to_lowercase();
+    let Some(list) = lists::Entity::find_by_id(list_id).one(db).await? else {
+        return Ok(None);
+    };
+    let Some(row) = subscribers::Entity::find()
+        .filter(subscribers::Column::Email.eq(&email))
+        .filter(subscribers::Column::List.eq(list_id))
+        .one(db)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let packed = merge_values(
+        &custom_fields_of(&list),
+        row.custom_fields.as_deref(),
+        custom_fields,
+    )?;
+    let mut active: subscribers::ActiveModel = row.into();
+    active.custom_fields = Set(Some(packed));
+    if let Some(n) = name {
+        active.name = Set(Some(n));
+    }
+    active.timestamp = Set(Some(chrono::Utc::now().timestamp()));
+    Ok(Some(active.update(db).await?))
+}
+
 /// Mark a subscriber as unsubscribed on a specific list.
 pub async fn unsubscribe(db: &DatabaseConnection, email: &str, list_id: i32) -> AppResult<()> {
     let email = email.trim().to_lowercase();

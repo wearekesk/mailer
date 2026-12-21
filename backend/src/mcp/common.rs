@@ -25,9 +25,10 @@ pub fn err(e: AppError) -> ErrorData {
         AppError::BadRequest(_) | AppError::Validation { .. } | AppError::Conflict(_) => {
             ErrorData::invalid_params(msg, data)
         }
-        AppError::Unauthorized | AppError::Forbidden | AppError::RateLimited => {
-            ErrorData::invalid_request(msg, data)
-        }
+        AppError::Unauthorized
+        | AppError::Forbidden
+        | AppError::Denied(_)
+        | AppError::RateLimited => ErrorData::invalid_request(msg, data),
         AppError::Database(_) | AppError::Internal(_) => ErrorData::internal_error(msg, data),
     }
 }

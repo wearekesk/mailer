@@ -60,6 +60,8 @@ scopes! {
     TeamWrite => "team:write",
     MediaRead => "media:read",
     MediaWrite => "media:write",
+    FormsRead => "forms:read",
+    FormsWrite => "forms:write",
 }
 
 impl Scope {
@@ -211,7 +213,7 @@ mod tests {
 
     #[test]
     fn strings_round_trip() {
-        assert_eq!(Scope::ALL.len(), 25);
+        assert_eq!(Scope::ALL.len(), 27);
         for s in Scope::ALL {
             assert_eq!(Scope::parse(s.as_str()), Some(*s));
         }
@@ -249,6 +251,8 @@ mod tests {
         assert!(!l.contains(Scope::CampaignsWrite));
         let none = ScopeSet::from_legacy_restriction(false, false, false);
         assert!(none.contains(Scope::RulesWrite) && none.contains(Scope::CampaignsSend));
+        assert!(none.contains(Scope::FormsRead) && none.contains(Scope::FormsWrite));
+        assert!(!l.contains(Scope::FormsWrite));
         assert!(!none.contains(Scope::BrandsWrite) && !none.contains(Scope::TeamWrite));
         // The first set flag wins, as before.
         assert_eq!(ScopeSet::from_legacy_restriction(true, true, true), c);

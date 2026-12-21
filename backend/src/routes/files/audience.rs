@@ -1,5 +1,5 @@
 //! Audience CSV exports: list subscribers, segment members, skipped import
-//! rows.
+//! rows, form submissions.
 
 use poem::{
     Request, Response, handler,
@@ -8,9 +8,9 @@ use poem::{
 
 use super::{csv_response, error_response, require_actor};
 use crate::AppState;
-use crate::services::{segments, subscribers};
+use crate::services::{forms, segments, subscribers};
 use crate::utils::errors::AppError;
-use crate::utils::opaque_id::{ImportJob, List, OpaqueId, Segment};
+use crate::utils::opaque_id::{Form, ImportJob, List, OpaqueId, Segment};
 
 fn parse<T: crate::utils::opaque_id::OpaqueTag>(raw: &str, what: &str) -> Result<i32, Response> {
     raw.parse::<OpaqueId<T>>()
@@ -80,6 +80,30 @@ pub async fn segment_members_csv(
     match segments::export_members_csv(&state.db, &actor, id).await {
         Ok((seg, body)) => csv_response(
             &format!("{}-members.csv", slug(seg.name.as_deref(), "segment")),
+            body,
+        ),
+        Err(e) => error_response(&e),
+    }
+}
+
+/// `GET /files/forms/:form_id/submissions.csv`
+#[handler]
+pub async fn form_submissions_csv(
+    req: &Request,
+    Path(form_id): Path<String>,
+    Data(state): Data<&AppState>,
+) -> Response {
+    let actor = match require_actor(state, req).await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let id = match parse::<Form>(&form_id, "form") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    match forms::export_csv(&state.db, &actor, id).await {
+        Ok((form, body)) => csv_response(
+            &format!("{}-submissions.csv", slug(Some(&form.name), "form")),
             body,
         ),
         Err(e) => error_response(&e),

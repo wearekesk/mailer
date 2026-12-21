@@ -29,6 +29,10 @@ pub fn routes() -> Route {
             get(audience::import_skipped_csv),
         )
         .at(
+            "/forms/:form_id/submissions.csv",
+            get(audience::form_submissions_csv),
+        )
+        .at(
             "/brands/:id/suppression.csv",
             get(platform::suppression_csv),
         )
@@ -52,7 +56,7 @@ pub fn error_response(e: &AppError) -> Response {
     let status = match e {
         AppError::NotFound(_) => StatusCode::NOT_FOUND,
         AppError::Unauthorized => StatusCode::UNAUTHORIZED,
-        AppError::Forbidden => StatusCode::FORBIDDEN,
+        AppError::Forbidden | AppError::Denied(_) => StatusCode::FORBIDDEN,
         AppError::Validation { .. } | AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
         AppError::Conflict(_) => StatusCode::CONFLICT,
         AppError::RateLimited => StatusCode::TOO_MANY_REQUESTS,

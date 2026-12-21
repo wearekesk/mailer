@@ -734,6 +734,25 @@ impl Brand {
     }
     // ── end be-platform ─────────────────────────────────────────────────────
 
+    /// The brand's forms, by name (`forms:read`).
+    async fn forms(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
+    ) -> Result<Conn<super::forms::Form>> {
+        let (db, actor) = (db(ctx), actor(ctx)?);
+        let brand_id = self.0.id;
+        paginate(Args::new(after, before, first, last), |page| async move {
+            Ok(crate::services::forms::list(db, actor, brand_id, page)
+                .await?
+                .map(super::forms::Form))
+        })
+        .await
+    }
+
     // ── Sending domain (campaigns, autoresponders) ── owned by the sending
     // branch; keep this block at the end of `impl Brand`.
 

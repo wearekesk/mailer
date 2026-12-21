@@ -10,6 +10,8 @@ pub mod campaigns;
 pub mod content_versions;
 pub mod deliveries;
 pub mod email_format;
+pub mod form_submissions;
+pub mod forms;
 pub mod links;
 pub mod lists;
 pub mod login;

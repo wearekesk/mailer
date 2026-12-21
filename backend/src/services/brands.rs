@@ -478,6 +478,7 @@ pub async fn delete(
         .filter(crate::database::entities::content_versions::Column::BrandId.eq(id))
         .exec(&txn)
         .await?;
+    crate::services::forms::delete_for_brand(&txn, id).await?;
 
     let rule_cond = sea_orm::Condition::any()
         .add(rules::Column::Brand.eq(id))

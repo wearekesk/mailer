@@ -26,6 +26,11 @@ pub enum AppError {
     #[error("Forbidden")]
     Forbidden,
 
+    /// FORBIDDEN with a reason the caller can act on (for example, an
+    /// operation that only API keys may call).
+    #[error("{0}")]
+    Denied(String),
+
     #[error("Too many requests")]
     RateLimited,
 
@@ -55,7 +60,7 @@ impl AppError {
             Self::Validation { .. } => "VALIDATION",
             Self::Conflict(_) => "CONFLICT",
             Self::Unauthorized => "UNAUTHENTICATED",
-            Self::Forbidden => "FORBIDDEN",
+            Self::Forbidden | Self::Denied(_) => "FORBIDDEN",
             Self::RateLimited => "RATE_LIMITED",
         }
     }
