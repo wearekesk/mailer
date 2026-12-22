@@ -1011,4 +1011,35 @@ mod tests {
     fn like_escaping() {
         assert_eq!(like_contains("50%_"), r"%50\%\_%");
     }
+
+    /// Thank-you and goodbye subjects hold a Liquid template of any length,
+    /// such as one `{% case subscriber.locale %}` branch per language.
+    #[tokio::test]
+    async fn db_list_email_subjects_have_no_length_limit() {
+        let Some(db) = crate::database::test_db().await else {
+            return;
+        };
+        let long = format!(
+            "{{% case subscriber.locale %}}{}{{% else %}}Thank you{{% endcase %}}",
+            "{% when \"xx-xx\" %}Thank you for your interest".repeat(80)
+        );
+        assert!(long.chars().count() > 3000);
+        let row = lists::ActiveModel {
+            name: Set(Some("Long subjects".into())),
+            thankyou_subject: Set(Some(long.clone())),
+            goodbye_subject: Set(Some(long.clone())),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let read = lists::Entity::find_by_id(row.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(read.thankyou_subject.as_deref(), Some(long.as_str()));
+        assert_eq!(read.goodbye_subject.as_deref(), Some(long.as_str()));
+        lists::Entity::delete_by_id(row.id).exec(&db).await.unwrap();
+    }
 }
