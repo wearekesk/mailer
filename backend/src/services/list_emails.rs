@@ -1,13 +1,13 @@
 //! List-event emails — confirmation (double opt-in), thank-you (after
 //! confirm or single-opt-in), and goodbye (after unsubscribe).
 //!
-//! Resolves the brand SMTP configuration, renders personalized tags
-//! (`[Name]`, `[Email]`, `[unsubscribe]`, `[confirmation_link]`), and sends via lettre.
+//! Renders personalized tags (`[Name]`, `[Email]`, `[unsubscribe]`,
+//! `[confirmation_link]`) and sends through the brand's sending method.
 
 use sea_orm::{DatabaseConnection, EntityTrait};
 
 use crate::database::entities::{apps, lists, subscribers};
-use crate::services::mailer::{OutboundEmail, StubMailer, mailer_for_brand};
+use crate::services::mailer::{self, OutboundEmail};
 use crate::services::personalization::{Context, render};
 use crate::utils::errors::AppResult;
 use crate::utils::opaque_id::{List, OpaqueId, Subscriber};
@@ -79,14 +79,10 @@ async fn dispatch(
         ..Default::default()
     };
 
-    let mailer: Box<dyn crate::services::mailer::EmailProvider> = brand
-        .map(mailer_for_brand)
-        .unwrap_or_else(|| Box::new(StubMailer));
-
+    let mailer = mailer::for_brand(db, brand).await;
     if let Err(e) = mailer.send(outbound).await {
         tracing::warn!(error = ?e, subscriber = subscriber.id, "list-email send failed");
     }
-    let _ = db; // db not needed for sending; reserved for future logging
     Ok(())
 }
 

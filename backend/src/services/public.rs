@@ -517,6 +517,7 @@ pub async fn request_data_deletion(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "no-reply@mailer.local".into());
     let res = crate::services::mailer::send_via_brand(
+        db,
         &brand,
         crate::services::mailer::OutboundEmail {
             from_name: brand

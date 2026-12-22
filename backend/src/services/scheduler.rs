@@ -18,7 +18,7 @@
 //! helpers of the services instead of the actor-checked API.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use chrono::{Datelike, NaiveDate, TimeZone, Utc};
@@ -35,9 +35,7 @@ use crate::database::entities::{
 };
 use crate::services::campaigns::{self as camp, Audience, CampaignStatus};
 use crate::services::deliveries;
-use crate::services::mailer::{
-    EmailProvider, OutboundEmail, SEND_METHOD_SES, SesApiMailer, SmtpConfig, SmtpMailer, StubMailer,
-};
+use crate::services::mailer::{EmailProvider, OutboundEmail};
 use crate::services::personalization::{self, Context, LinkCache, Prepared, SegmentCache};
 use crate::services::reports::ReportSource;
 use crate::services::{attachments, autoresponders, lists as lists_svc};
@@ -56,61 +54,11 @@ const RATE_LIMIT_SWEEP_EVERY: Duration = Duration::from_secs(5 * 60);
 /// due time (so a long outage doesn't send stale birthday mails).
 const DATE_WINDOW_SECS: i64 = 86_400;
 
-static FALLBACK: OnceLock<Arc<dyn EmailProvider>> = OnceLock::new();
 static WAKE: LazyLock<Notify> = LazyLock::new(Notify::new);
 
 /// Nudge the scheduler to run a tick now (after send-now / schedule).
 pub fn wake() {
     WAKE.notify_one();
-}
-
-/// The brand's SMTP mailer, or the fallback mailer when the brand has no
-/// (working) SMTP configuration. Ignores the brand's sending method; use
-/// [`mailer_for`] to honour SES API sending.
-pub fn brand_mailer(brand: Option<&apps::Model>) -> Arc<dyn EmailProvider> {
-    if let Some(cfg) = brand.and_then(SmtpConfig::from_brand) {
-        match SmtpMailer::new(&cfg) {
-            Ok(m) => {
-                return Arc::new(m.with_ses_configuration_set(
-                    brand.and_then(|b| b.ses_configuration_set.clone()),
-                ));
-            }
-            Err(e) => {
-                tracing::warn!(error = ?e, brand = brand.map(|b| b.id), "SMTP init failed; using fallback mailer")
-            }
-        }
-    }
-    FALLBACK
-        .get()
-        .cloned()
-        .unwrap_or_else(|| Arc::new(StubMailer))
-}
-
-/// The brand's mailer honouring its sending method: the SES v2 API (with
-/// the owner's SES credentials and the brand's configuration set) when
-/// `send_method = 'ses'`, else [`brand_mailer`].
-pub async fn mailer_for<C: ConnectionTrait>(
-    db: &C,
-    brand: Option<&apps::Model>,
-) -> Arc<dyn EmailProvider> {
-    if let Some(b) = brand.filter(|b| b.send_method == SEND_METHOD_SES) {
-        match crate::services::ses_events::credentials(db, b.user_id).await {
-            Ok(Some(creds)) => {
-                return Arc::new(SesApiMailer::new(
-                    creds.sesv2(),
-                    b.ses_configuration_set.clone(),
-                ));
-            }
-            Ok(None) => {
-                tracing::warn!(
-                    brand = b.id,
-                    "SES API sending without SES credentials; using SMTP"
-                )
-            }
-            Err(e) => tracing::warn!(error = %e, brand = b.id, "SES credential lookup failed"),
-        }
-    }
-    brand_mailer(brand)
 }
 
 /// Spawn the scheduler loop.
@@ -119,7 +67,7 @@ pub fn spawn(
     config: Arc<Config>,
     fallback_mailer: Arc<dyn EmailProvider>,
 ) -> tokio::task::JoinHandle<()> {
-    let _ = FALLBACK.set(fallback_mailer);
+    crate::services::mailer::set_fallback(fallback_mailer);
     crate::services::geo_update::spawn();
     tokio::spawn(async move {
         tracing::info!("Scheduler started (tick = {:?})", TICK_INTERVAL);
@@ -433,7 +381,7 @@ async fn send_batch(
         .filter(|id| !done.contains(id))
         .collect();
 
-    let mailer = mailer_for(db, Some(&brand)).await;
+    let mailer = crate::services::mailer::for_brand(db, Some(&brand)).await;
     let files = attachments::load(
         std::path::Path::new(&config.uploads_dir),
         attachments::Owner::Campaign(c.id),
@@ -770,7 +718,7 @@ async fn send_autoresponder(
         exclude.extend(camp::segment_members(db, *s).await?);
     }
 
-    let mailer = mailer_for(db, brand.as_ref()).await;
+    let mailer = crate::services::mailer::for_brand(db, brand.as_ref()).await;
     let public_base = brand.as_ref().map_or_else(
         || config.app_url.clone(),
         |b| crate::services::embed::effective_base_url(b, &config.app_url),

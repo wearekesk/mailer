@@ -275,6 +275,7 @@ pub async fn send_password_reset<C: ConnectionTrait>(
         "Reset your Mailer password (valid for one hour): {link}\n\nIf this wasn't you, ignore this email."
     );
     crate::services::mailer::send_via_brand(
+        db,
         &brand,
         crate::services::mailer::OutboundEmail {
             from_name: brand.from_name.clone().unwrap_or_else(|| "Mailer".into()),
