@@ -144,9 +144,10 @@ pub fn region_from_endpoint(endpoint: &str) -> String {
     "us-east-1".to_string()
 }
 
-/// Trigger a `VerifyEmailIdentity` call. SES sends a confirmation email to
-/// the address; the recipient must click the link before SES will accept
-/// outbound mail from that address.
+/// Ask SES to verify the address `email`. SES sends a confirmation email
+/// to it; the recipient must click the link before SES will accept outbound
+/// mail from that address. Not needed when the address's domain is already a
+/// verified identity: check [`verification_status`] first.
 pub async fn verify_identity(
     access_key: &str,
     secret_key: &str,
@@ -163,8 +164,53 @@ pub async fn verify_identity(
     Ok(())
 }
 
-/// Look up the current verification status for `email`. Returns
-/// `VerificationStatus::NotFound` when SES doesn't recognise the address.
+/// The domain of an address, lowercased: `Hello@News.Example.com` gives
+/// `news.example.com`. `None` when there is no non-empty domain part.
+fn domain_of(email: &str) -> Option<String> {
+    let (_, domain) = email.trim().rsplit_once('@')?;
+    let domain = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+    (!domain.is_empty()).then_some(domain)
+}
+
+/// The status of one SES identity (an address or a domain), or `None` when
+/// SES does not have it or the lookup fails. A caller whose IAM policy names
+/// only some identities gets `AccessDenied` for the others, which is treated
+/// the same as "not there".
+async fn identity_status(client: &Client, identity: &str) -> Option<VerificationStatus> {
+    let out = client
+        .get_email_identity()
+        .email_identity(identity)
+        .send()
+        .await
+        .ok()?;
+    if out.verified_for_sending_status() {
+        return Some(VerificationStatus::Verified);
+    }
+    Some(
+        out.verification_status
+            .map(VerificationStatus::from)
+            .unwrap_or(VerificationStatus::Pending),
+    )
+}
+
+/// Whether SES will send as `email`, from the status of the address identity
+/// and of its domain identity. A verified domain covers every address under
+/// it, so either one being verified is enough; otherwise the address's own
+/// state wins, since that is the identity the verify action creates.
+fn sendable_status(
+    address: Option<VerificationStatus>,
+    domain: Option<VerificationStatus>,
+) -> VerificationStatus {
+    use VerificationStatus::Verified;
+    if address == Some(Verified) || domain == Some(Verified) {
+        return Verified;
+    }
+    address.or(domain).unwrap_or(VerificationStatus::NotFound)
+}
+
+/// Look up whether SES will send as `email`: the address may be a verified
+/// identity itself, or be covered by its verified domain. Returns
+/// `VerificationStatus::NotFound` when SES knows neither.
 pub async fn verification_status(
     access_key: &str,
     secret_key: &str,
@@ -172,24 +218,19 @@ pub async fn verification_status(
     email: &str,
 ) -> AppResult<VerificationStatus> {
     let client = client(access_key, secret_key, region);
-    match client
-        .get_email_identity()
-        .email_identity(email)
-        .send()
-        .await
-    {
-        Ok(out) => {
-            if out.verified_for_sending_status() {
-                return Ok(VerificationStatus::Verified);
-            }
-            // SDK exposes verification status via the verification_status field.
-            if let Some(status) = out.verification_status {
-                return Ok(VerificationStatus::from(status));
-            }
-            Ok(VerificationStatus::Pending)
-        }
-        Err(_) => Ok(VerificationStatus::NotFound),
+    Ok(verification_status_with(&client, email).await)
+}
+
+async fn verification_status_with(client: &Client, email: &str) -> VerificationStatus {
+    let address = identity_status(client, email).await;
+    if address == Some(VerificationStatus::Verified) {
+        return VerificationStatus::Verified;
     }
+    let domain = match domain_of(email) {
+        Some(d) => identity_status(client, &d).await,
+        None => None,
+    };
+    sendable_status(address, domain)
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -265,5 +306,122 @@ mod clean_key_tests {
         );
         assert_eq!(clean_key(Some(" \t\n")), None);
         assert_eq!(clean_key(None), None);
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::VerificationStatus as V;
+    use super::{domain_of, sendable_status, verification_status_with};
+
+    #[test]
+    fn domain_of_address() {
+        assert_eq!(
+            domain_of("Hello@News.Example.com").as_deref(),
+            Some("news.example.com")
+        );
+        assert_eq!(domain_of(" a@b.example. ").as_deref(), Some("b.example"));
+        assert_eq!(domain_of("no-at-sign"), None);
+        assert_eq!(domain_of("trailing@"), None);
+    }
+
+    #[test]
+    fn verified_domain_covers_an_unknown_address() {
+        assert_eq!(sendable_status(None, Some(V::Verified)), V::Verified);
+        assert_eq!(
+            sendable_status(Some(V::Pending), Some(V::Verified)),
+            V::Verified
+        );
+        assert_eq!(sendable_status(Some(V::Verified), None), V::Verified);
+    }
+
+    #[test]
+    fn unverified_states_prefer_the_address() {
+        assert_eq!(
+            sendable_status(Some(V::Pending), Some(V::Failed)),
+            V::Pending
+        );
+        assert_eq!(sendable_status(None, Some(V::Pending)), V::Pending);
+        assert_eq!(sendable_status(None, None), V::NotFound);
+    }
+
+    /// A mock SES that knows only the domain identity `example.com`
+    /// (verified); any other identity is a 404. Returns the request lines it
+    /// served.
+    async fn mock_ses_domain_only() -> (String, tokio::sync::mpsc::UnboundedReceiver<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = sock.read(&mut chunk).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                let head = String::from_utf8_lossy(&buf).to_string();
+                let line = head.lines().next().unwrap_or_default().to_string();
+                let (status, extra, body) = if line
+                    .starts_with("GET /v2/email/identities/example.com ")
+                {
+                    (
+                        "200 OK",
+                        "",
+                        "{\"IdentityType\":\"DOMAIN\",\"VerifiedForSendingStatus\":true,\"VerificationStatus\":\"SUCCESS\"}",
+                    )
+                } else {
+                    (
+                        "404 Not Found",
+                        "x-amzn-errortype: NotFoundException\r\n",
+                        "{\"message\":\"Email identity does not exist.\"}",
+                    )
+                };
+                let out = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                sock.write_all(out.as_bytes()).await.unwrap();
+                let _ = tx.send(line);
+            }
+        });
+        (format!("http://{addr}"), rx)
+    }
+
+    #[tokio::test]
+    async fn address_under_a_verified_domain_is_verified() {
+        let (url, mut rx) = mock_ses_domain_only().await;
+        let client = super::client_with_endpoint("AKID", "SECRET", "us-east-1", Some(&url));
+        assert_eq!(
+            verification_status_with(&client, "Hello@Example.com").await,
+            V::Verified
+        );
+        let first = rx.recv().await.unwrap();
+        let second = rx.recv().await.unwrap();
+        assert!(
+            first.starts_with("GET /v2/email/identities/Hello%40Example.com "),
+            "{first}"
+        );
+        assert!(
+            second.starts_with("GET /v2/email/identities/example.com "),
+            "{second}"
+        );
+    }
+
+    #[tokio::test]
+    async fn address_under_an_unknown_domain_is_not_found() {
+        let (url, _rx) = mock_ses_domain_only().await;
+        let client = super::client_with_endpoint("AKID", "SECRET", "us-east-1", Some(&url));
+        assert_eq!(
+            verification_status_with(&client, "hello@other.example").await,
+            V::NotFound
+        );
     }
 }

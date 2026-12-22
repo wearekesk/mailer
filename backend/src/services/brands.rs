@@ -891,7 +891,8 @@ pub async fn ses_identity_status<C: ConnectionTrait>(
     )
 }
 
-/// Ask SES to verify the brand's from-address, then report its status.
+/// Ask SES to verify the brand's from-address, unless SES already sends as
+/// it (the address or its domain is verified), then report its status.
 pub async fn verify_ses_identity<C: ConnectionTrait>(
     db: &C,
     actor: &Actor,
@@ -910,6 +911,12 @@ pub async fn verify_ses_identity<C: ConnectionTrait>(
             "Add your Amazon SES credentials in account settings first".into(),
         ));
     };
+    // An address under a verified domain needs no identity of its own, and
+    // the credentials may not be allowed to create one.
+    let current = ses_identity_status(db, actor, &brand).await?;
+    if current == SesIdentityStatus::Success {
+        return Ok(current);
+    }
     crate::services::ses::verify_identity(&key, &secret, &region, &email).await?;
     ses_identity_status(db, actor, &brand).await
 }
