@@ -86,6 +86,15 @@ async fn dispatch(
     Ok(())
 }
 
+/// Origin of the links in a list email: the brand's custom domain when it
+/// has one enabled, like campaigns and autoresponders, else `app_url`.
+fn link_base(brand: Option<&apps::Model>, app_url: &str) -> String {
+    brand.map_or_else(
+        || app_url.to_string(),
+        |b| crate::services::embed::effective_base_url(b, app_url),
+    )
+}
+
 /// Personalization context of a list email.
 fn context(
     subscriber: &subscribers::Model,
@@ -126,6 +135,7 @@ pub async fn send_confirmation(
     let brand_id = list.app.unwrap_or_default();
     let brand = apps::Entity::find_by_id(brand_id).one(db).await?;
 
+    let app_url = &link_base(brand.as_ref(), app_url);
     let confirm_url = confirmation_link(app_url, subscriber.id, list.id);
     let subject_template = list
         .confirmation_subject
@@ -179,6 +189,7 @@ pub async fn send_thank_you(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| default_thankyou_body().to_string());
 
+    let app_url = &link_base(brand.as_ref(), app_url);
     let ctx = context(subscriber, list, brand.as_ref(), app_url);
     let subject = render(&subject_template, &ctx);
     let html = render(&body_template, &ctx);
@@ -217,6 +228,7 @@ pub async fn send_goodbye(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| default_goodbye_body().to_string());
 
+    let app_url = &link_base(brand.as_ref(), app_url);
     let ctx = context(subscriber, list, brand.as_ref(), app_url);
     let subject = render(&subject_template, &ctx);
     let html = render(&body_template, &ctx);
@@ -286,6 +298,34 @@ mod tests {
         let with = confirmation_link("http://app.test/", 1, 1);
         let without = confirmation_link("http://app.test", 1, 1);
         assert_eq!(with, without);
+    }
+
+    #[test]
+    fn links_use_the_brand_custom_domain() {
+        crate::utils::crypto::init_secret("test-secret");
+        let app_url = "https://mail.example.com";
+        let brand = apps::Model {
+            custom_domain: Some("news.acme.io".into()),
+            custom_domain_enabled: Some(1),
+            ..Default::default()
+        };
+        let base = link_base(Some(&brand), app_url);
+        assert_eq!(base, "https://news.acme.io");
+        let sub = crate::services::preview::dummy_subscriber("a@b.com", "Ada");
+        let ctx = Context::build(&sub, 3, 0, "", &base);
+        assert!(
+            ctx.unsubscribe_url()
+                .starts_with("https://news.acme.io/unsubscribe/")
+        );
+        assert!(confirmation_link(&base, sub.id, 3).starts_with("https://news.acme.io/confirm?"));
+
+        let disabled = apps::Model {
+            custom_domain_enabled: Some(0),
+            ..brand.clone()
+        };
+        assert_eq!(link_base(Some(&disabled), app_url), app_url);
+        assert_eq!(link_base(Some(&apps::Model::default()), app_url), app_url);
+        assert_eq!(link_base(None, app_url), app_url);
     }
 
     #[test]
