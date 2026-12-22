@@ -508,6 +508,7 @@ async fn send_batch(
                     tags: deliveries::message_tags(ReportSource::Campaign(c.id), brand.id, sub.id),
                     headers,
                     format: c.body_format,
+                    inline_images: Vec::new(),
                 })
                 .await;
             let ok = match result {
@@ -851,6 +852,7 @@ async fn send_autoresponder(
                 tags: deliveries::message_tags(source, brand_id, sub.id),
                 headers,
                 format: email.body_format,
+                inline_images: Vec::new(),
             })
             .await
         {

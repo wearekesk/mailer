@@ -61,9 +61,15 @@ impl Config {
                 .unwrap_or_else(|_| "http://localhost:3000".to_string()),
             secret_key,
             frontend_url: std::env::var("FRONTEND_URL").ok().filter(|s| !s.is_empty()),
-            uploads_dir: std::env::var("UPLOADS_DIR").unwrap_or_else(|_| "./uploads".to_string()),
+            uploads_dir: uploads_dir_from_env(),
         })
     }
+}
+
+/// `UPLOADS_DIR`, for code that sends mail outside a request and has no
+/// `Config` at hand.
+pub fn uploads_dir_from_env() -> String {
+    std::env::var("UPLOADS_DIR").unwrap_or_else(|_| "./uploads".to_string())
 }
 
 #[cfg(test)]

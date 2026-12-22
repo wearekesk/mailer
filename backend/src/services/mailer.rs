@@ -45,6 +45,18 @@ pub struct OutboundEmail {
     pub tags: Vec<(String, String)>,
     /// Which body parts are sent (`html` / `plain` / both).
     pub format: EmailFormat,
+    /// Images carried inside the message and shown by the HTML part through
+    /// `cid:` URLs: the HTML part becomes `multipart/related` with them.
+    pub inline_images: Vec<InlineImage>,
+}
+
+/// An image carried inside an email, referenced from the HTML as
+/// `cid:<content_id>`.
+#[derive(Debug, Clone)]
+pub struct InlineImage {
+    pub content_id: String,
+    pub content_type: String,
+    pub bytes: Vec<u8>,
 }
 
 /// One file attachment for an outbound email.
@@ -201,16 +213,38 @@ pub fn build_message(
         Single(SinglePart),
         Multi(MultiPart),
     }
+    // The HTML part, wrapped with its inline images when there are any.
+    let html_part = || -> Body {
+        let html = SinglePart::html(email.html.clone());
+        if email.inline_images.is_empty() {
+            return Body::Single(html);
+        }
+        let mut related = MultiPart::related().singlepart(html);
+        for img in &email.inline_images {
+            let ct: ContentType = img
+                .content_type
+                .parse()
+                .unwrap_or_else(|_| ContentType::parse("application/octet-stream").unwrap());
+            related = related.singlepart(
+                Attachment::new_inline(img.content_id.clone()).body(img.bytes.clone(), ct),
+            );
+        }
+        Body::Multi(related)
+    };
     let content = match email.format {
         EmailFormat::Plain => Body::Single(SinglePart::plain(email.plain.clone())),
-        EmailFormat::Html => Body::Single(SinglePart::html(email.html.clone())),
+        EmailFormat::Html => html_part(),
         EmailFormat::Both => {
             let plain = if email.plain.is_empty() {
                 strip_html(&email.html)
             } else {
                 email.plain.clone()
             };
-            Body::Multi(MultiPart::alternative_plain_html(plain, email.html.clone()))
+            let alternative = MultiPart::alternative().singlepart(SinglePart::plain(plain));
+            Body::Multi(match html_part() {
+                Body::Single(part) => alternative.singlepart(part),
+                Body::Multi(part) => alternative.multipart(part),
+            })
         }
     };
 
@@ -600,6 +634,7 @@ mod tests {
                 ("subscriber".into(), "7".into()),
             ],
             format: EmailFormat::Both,
+            inline_images: Vec::new(),
         }
     }
 
@@ -635,6 +670,50 @@ mod tests {
                 assert!(raw.contains("List-Unsubscribe: <https://m.example/unsubscribe/a/b>"));
             }
         }
+    }
+
+    #[test]
+    fn inline_images_wrap_the_html_part_in_multipart_related() {
+        for format in [EmailFormat::Html, EmailFormat::Both] {
+            for attachments in [false, true] {
+                let mut email = sample();
+                email.format = format;
+                if !attachments {
+                    email.attachments.clear();
+                }
+                email.html = r#"<img src="cid:banner-1@mailer">"#.into();
+                email.inline_images = vec![InlineImage {
+                    content_id: "banner-1@mailer".into(),
+                    content_type: "image/jpeg".into(),
+                    bytes: vec![0xFF, 0xD8, 0xFF, 0xE0],
+                }];
+                let raw =
+                    String::from_utf8(build_message(&email, "id@x", &[]).unwrap().formatted())
+                        .unwrap();
+                assert!(raw.contains("multipart/related"), "{format:?}");
+                assert!(raw.contains("Content-ID: <banner-1@mailer>"));
+                assert!(raw.contains("Content-Disposition: inline"));
+                assert!(raw.contains("image/jpeg"));
+                assert_eq!(
+                    raw.contains("multipart/alternative"),
+                    format == EmailFormat::Both
+                );
+                assert_eq!(raw.contains("multipart/mixed"), attachments);
+            }
+        }
+        // A plain-only email has no HTML to show the image in.
+        let mut plain = sample();
+        plain.format = EmailFormat::Plain;
+        plain.inline_images = vec![InlineImage {
+            content_id: "x@mailer".into(),
+            content_type: "image/png".into(),
+            bytes: vec![1],
+        }];
+        let raw =
+            String::from_utf8(build_message(&plain, "id@x", &[]).unwrap().formatted()).unwrap();
+        assert!(!raw.contains("multipart/related"));
+        // Without inline images nothing changes.
+        assert!(!raw_with(EmailFormat::Both, true).contains("multipart/related"));
     }
 
     #[test]
