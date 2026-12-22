@@ -1,7 +1,8 @@
 //! Outbound email: SMTP via lettre, or the SES v2 `SendEmail` API with the
 //! same raw MIME message (so attachments and custom headers such as
-//! `List-Unsubscribe` behave identically). `StubMailer` backs tests and
-//! brands without a sending method.
+//! `List-Unsubscribe` behave identically). [`for_brand`] picks the provider
+//! for every outbound email from the brand's sending method; `StubMailer`
+//! backs tests and brands without one.
 //!
 //! [`EmailProvider::send`] returns the provider message id: the SES
 //! `MessageId` for the API, the generated `Message-ID` (without angle
@@ -16,7 +17,12 @@ use crate::database::entities::email_format::EmailFormat;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
+use std::sync::{Arc, OnceLock};
+
+use sea_orm::ConnectionTrait;
+
 use crate::database::entities::apps;
+use crate::services::ses::SesCredentials;
 use crate::utils::errors::AppError;
 
 /// `apps.send_method` values.
@@ -392,30 +398,116 @@ impl EmailProvider for StubMailer {
     }
 }
 
-// ── Per-brand dispatcher ─────────────────────────────────────────────────────
+// ── Per-brand sender ────────────────────────────────────────────────────────
 
-/// Build a mailer for a brand, falling back to [`StubMailer`] if the brand
-/// has no SMTP configured.
-pub fn mailer_for_brand(brand: &apps::Model) -> Box<dyn EmailProvider> {
-    match SmtpConfig::from_brand(brand) {
-        Some(cfg) => match SmtpMailer::new(&cfg) {
-            Ok(m) => Box::new(m),
-            Err(e) => {
-                tracing::warn!(error = ?e, brand = brand.id, "SMTP init failed; falling back to stub");
-                Box::new(StubMailer)
+/// Provider for brands with no usable sending method, set once at startup.
+static FALLBACK: OnceLock<Arc<dyn EmailProvider>> = OnceLock::new();
+
+/// Set the provider used when a brand has no usable sending method. The
+/// first call wins; until then it is [`StubMailer`].
+pub fn set_fallback(mailer: Arc<dyn EmailProvider>) {
+    let _ = FALLBACK.set(mailer);
+}
+
+/// How a brand's email leaves the system.
+pub enum SendRoute {
+    /// The SES v2 API, with the brand owner's SES credentials.
+    SesApi {
+        credentials: SesCredentials,
+        configuration_set: Option<String>,
+    },
+    /// The brand's SMTP server.
+    Smtp {
+        config: SmtpConfig,
+        configuration_set: Option<String>,
+    },
+    /// No usable sending method: the fallback provider.
+    Fallback,
+}
+
+/// The route for a brand's email, following `apps.send_method`: the SES API
+/// when it is `ses` and the owner has SES credentials, otherwise the brand's
+/// SMTP server, otherwise the fallback.
+pub async fn send_route<C: ConnectionTrait>(db: &C, brand: Option<&apps::Model>) -> SendRoute {
+    let Some(b) = brand else {
+        return SendRoute::Fallback;
+    };
+    if b.send_method == SEND_METHOD_SES {
+        match crate::services::ses_events::credentials(db, b.user_id).await {
+            Ok(Some(credentials)) => {
+                return SendRoute::SesApi {
+                    credentials,
+                    configuration_set: b.ses_configuration_set.clone(),
+                };
             }
+            Ok(None) => tracing::warn!(
+                brand = b.id,
+                "SES API sending without SES credentials; trying SMTP"
+            ),
+            Err(e) => {
+                tracing::warn!(error = %e, brand = b.id, "SES credential lookup failed; trying SMTP")
+            }
+        }
+    }
+    match SmtpConfig::from_brand(b) {
+        Some(config) => SendRoute::Smtp {
+            config,
+            configuration_set: b.ses_configuration_set.clone(),
         },
-        None => Box::new(StubMailer),
+        None => SendRoute::Fallback,
     }
 }
 
-/// Helper used by the scheduler.
-pub async fn send_via_brand(brand: &apps::Model, email: OutboundEmail) -> Result<String, AppError> {
-    let mailer = mailer_for_brand(brand);
-    mailer
+/// The provider that sends a brand's email, by [`send_route`]. Every
+/// outbound email picks its provider here, so all of them follow the
+/// brand's sending method.
+pub async fn for_brand<C: ConnectionTrait>(
+    db: &C,
+    brand: Option<&apps::Model>,
+) -> Arc<dyn EmailProvider> {
+    match send_route(db, brand).await {
+        SendRoute::SesApi {
+            credentials,
+            configuration_set,
+        } => Arc::new(SesApiMailer::new(credentials.sesv2(), configuration_set)),
+        SendRoute::Smtp {
+            config,
+            configuration_set,
+        } => match SmtpMailer::new(&config) {
+            Ok(m) => Arc::new(m.with_ses_configuration_set(configuration_set)),
+            Err(e) => {
+                tracing::warn!(error = ?e, brand = brand.map(|b| b.id), "SMTP init failed; using the fallback mailer");
+                fallback()
+            }
+        },
+        SendRoute::Fallback => {
+            tracing::warn!(
+                brand = brand.map(|b| b.id),
+                "brand has no usable sending method; using the fallback mailer"
+            );
+            fallback()
+        }
+    }
+}
+
+fn fallback() -> Arc<dyn EmailProvider> {
+    FALLBACK
+        .get()
+        .cloned()
+        .unwrap_or_else(|| Arc::new(StubMailer))
+}
+
+/// Send one email through the brand's provider.
+pub async fn send_via_brand<C: ConnectionTrait>(
+    db: &C,
+    brand: &apps::Model,
+    email: OutboundEmail,
+) -> Result<String, AppError> {
+    for_brand(db, Some(brand))
+        .await
         .send(email)
         .await
-        .map_err(|e| AppError::Internal(format!("smtp send failed: {e}")))
+        .map_err(|e| AppError::Internal(format!("send failed: {e}")))
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -598,10 +690,68 @@ mod tests {
         assert_eq!(cfg.port, 587);
     }
 
-    #[test]
-    fn mailer_for_brand_falls_back_to_stub_without_smtp() {
-        let b = empty_brand();
-        let _m = mailer_for_brand(&b);
+    #[tokio::test]
+    async fn db_send_route_follows_the_sending_method() {
+        use crate::database::entities::login;
+        use sea_orm::{ActiveModelTrait, Set};
+        let Some(db) = crate::database::test_db().await else {
+            return;
+        };
+        let tag = crate::utils::crypto::random_hex(4);
+        let owner = |keys: bool| login::ActiveModel {
+            username: Set(Some(format!("route-{keys}-{tag}@example.com"))),
+            s3_key: Set(keys.then(|| "AKIDEXAMPLE".into())),
+            s3_secret: Set(keys.then(|| "secret".into())),
+            ses_endpoint: Set(keys.then(|| "email.eu-west-1.amazonaws.com".into())),
+            ..Default::default()
+        };
+        let with_keys = owner(true).insert(&db).await.unwrap();
+        let without_keys = owner(false).insert(&db).await.unwrap();
+        let brand = |owner: i32, method: &str, smtp: bool| apps::ActiveModel {
+            user_id: Set(Some(owner)),
+            app_name: Set(Some(format!("route-{tag}"))),
+            send_method: Set(method.into()),
+            smtp_host: Set(smtp.then(|| "smtp.example.com".into())),
+            ses_configuration_set: Set(Some("events".into())),
+            ..Default::default()
+        };
+
+        let ses = brand(with_keys.id, SEND_METHOD_SES, false)
+            .insert(&db)
+            .await
+            .unwrap();
+        assert!(matches!(
+            send_route(&db, Some(&ses)).await,
+            SendRoute::SesApi { configuration_set: Some(ref c), .. } if c == "events"
+        ));
+
+        let smtp = brand(with_keys.id, SEND_METHOD_SMTP, true)
+            .insert(&db)
+            .await
+            .unwrap();
+        assert!(matches!(
+            send_route(&db, Some(&smtp)).await,
+            SendRoute::Smtp { configuration_set: Some(ref c), .. } if c == "events"
+        ));
+
+        let ses_without_keys = brand(without_keys.id, SEND_METHOD_SES, true)
+            .insert(&db)
+            .await
+            .unwrap();
+        assert!(matches!(
+            send_route(&db, Some(&ses_without_keys)).await,
+            SendRoute::Smtp { .. }
+        ));
+
+        let nothing = brand(without_keys.id, SEND_METHOD_SES, false)
+            .insert(&db)
+            .await
+            .unwrap();
+        assert!(matches!(
+            send_route(&db, Some(&nothing)).await,
+            SendRoute::Fallback
+        ));
+        assert!(matches!(send_route(&db, None).await, SendRoute::Fallback));
     }
 
     fn sample() -> OutboundEmail {

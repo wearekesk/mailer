@@ -1548,7 +1548,7 @@ pub async fn send_test_email(
         .clone()
         .filter(|p| !p.trim().is_empty())
         .unwrap_or_else(|| "[TEST]".to_string());
-    let mailer = crate::services::scheduler::mailer_for(db, Some(&brand)).await;
+    let mailer = crate::services::mailer::for_brand(db, Some(&brand)).await;
     let subject_tpl = personalization::Prepared::new(&t.subject);
     let html_tpl = personalization::Prepared::new(&html);
     let plain_tpl = personalization::Prepared::new(&plain);

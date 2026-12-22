@@ -515,10 +515,7 @@ async fn fire_notify<C: ConnectionTrait>(
         ..Default::default()
     };
 
-    let mailer: Box<dyn crate::services::mailer::EmailProvider> = brand
-        .as_ref()
-        .map(crate::services::mailer::mailer_for_brand)
-        .unwrap_or_else(|| Box::new(crate::services::mailer::StubMailer));
+    let mailer = crate::services::mailer::for_brand(db, brand.as_ref()).await;
 
     if let Err(e) = mailer.send(outbound).await {
         tracing::warn!(error = ?e, rule = rule.id, "rule notify send failed");
