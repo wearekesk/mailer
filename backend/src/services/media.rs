@@ -237,6 +237,149 @@ pub async fn delete_many<C: ConnectionTrait>(
     Ok(n)
 }
 
+// ── Inline images ────────────────────────────────────────────────────────────
+
+/// At most this many images, and this many bytes in all, go inside one
+/// email; the rest stay linked.
+pub const MAX_EMBEDS: usize = 5;
+pub const MAX_EMBED_BYTES: usize = 10 * 1024 * 1024;
+
+fn img_tag_re() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"(?is)<img\b[^>]*>").unwrap())
+}
+
+fn embed_attr_re() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r#"(?i)\sdata-embed(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s/>]+))?(?:[\s/>]|$)"#)
+            .unwrap()
+    })
+}
+
+fn src_attr_re() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r#"(?i)(\ssrc\s*=\s*)("[^"]*"|'[^']*')"#).unwrap())
+}
+
+/// The media-library file a URL points at: the name after `/uploads/media/`,
+/// as `store` names files (random hex plus an image extension).
+fn media_name(src: &str) -> Option<&str> {
+    let name = src.rsplit_once("/uploads/media/")?.1;
+    let (stem, ext) = name.split_once('.')?;
+    let ok = stem.len() == 32
+        && stem.bytes().all(|b| b.is_ascii_hexdigit())
+        && matches!(ext, "png" | "jpg" | "gif" | "webp");
+    ok.then_some(name)
+}
+
+/// An `<img>` tag's `src` when the tag is marked `data-embed`.
+fn embed_src(tag: &str) -> Option<String> {
+    embed_attr_re().find(tag)?;
+    let caps = src_attr_re().captures(tag)?;
+    let quoted = caps.get(2)?.as_str();
+    Some(quoted[1..quoted.len() - 1].to_string())
+}
+
+/// The media-library files that `<img data-embed>` tags in `html` show, in
+/// order of first use.
+pub fn embed_names(html: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for m in img_tag_re().find_iter(html) {
+        if let Some(name) = embed_src(m.as_str()).as_deref().and_then(media_name)
+            && !names.iter().any(|n| n == name)
+        {
+            names.push(name.to_string());
+        }
+    }
+    names
+}
+
+/// Points each `<img data-embed>` whose file is in `cids` at `cid:<id>`, and
+/// drops the `data-embed` marker from the marked tags. Other images stay
+/// linked.
+pub fn apply_embeds(html: &str, cids: &std::collections::HashMap<String, String>) -> String {
+    img_tag_re()
+        .replace_all(html, |c: &regex::Captures| {
+            let tag = &c[0];
+            let Some(src) = embed_src(tag) else {
+                return tag.to_string();
+            };
+            // The match runs from the space before `data-embed` to the
+            // character after it; keep a closing `/` or `>`.
+            let unmarked =
+                embed_attr_re().replace(tag, |m: &regex::Captures| match m[0].chars().last() {
+                    Some(c @ ('/' | '>')) => c.to_string(),
+                    _ => " ".to_string(),
+                });
+            match media_name(&src).and_then(|n| cids.get(n)) {
+                Some(cid) => src_attr_re()
+                    .replace(&unmarked, |m: &regex::Captures| {
+                        format!("{}\"cid:{cid}\"", &m[1])
+                    })
+                    .into_owned(),
+                None => unmarked.into_owned(),
+            }
+        })
+        .into_owned()
+}
+
+/// Carries the brand's own media-library images marked `<img data-embed>`
+/// inside the email instead of linking them, so they show without the reader
+/// loading remote images. Files of other brands, unknown names and anything
+/// past the limits stay linked.
+pub async fn embed_images<C: ConnectionTrait>(
+    db: &C,
+    brand_id: i32,
+    uploads_dir: &str,
+    html: &str,
+) -> (String, Vec<crate::services::mailer::InlineImage>) {
+    let names = embed_names(html);
+    let mut cids = std::collections::HashMap::new();
+    let mut images = Vec::new();
+    if !names.is_empty() {
+        let owned = media_assets::Entity::find()
+            .filter(media_assets::Column::App.eq(brand_id))
+            .filter(media_assets::Column::StoredName.is_in(names.iter().cloned()))
+            .all(db)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!(error = ?e, brand = brand_id, "inline images: media lookup failed");
+                Vec::new()
+            });
+        let mut total = 0;
+        for name in names
+            .iter()
+            .filter(|n| owned.iter().any(|a| &a.stored_name == *n))
+        {
+            if images.len() == MAX_EMBEDS {
+                break;
+            }
+            let bytes = match tokio::fs::read(Path::new(uploads_dir).join("media").join(name)).await
+            {
+                Ok(b) => b,
+                Err(e) => {
+                    tracing::warn!(error = ?e, file = %name, "inline images: file missing; left linked");
+                    continue;
+                }
+            };
+            let Some(kind) = sniff(&bytes) else { continue };
+            if bytes.len() > MAX_IMAGE_BYTES || total + bytes.len() > MAX_EMBED_BYTES {
+                continue;
+            }
+            total += bytes.len();
+            let cid = format!("{}@mailer", crate::utils::crypto::random_hex(12));
+            cids.insert(name.clone(), cid.clone());
+            images.push(crate::services::mailer::InlineImage {
+                content_id: cid,
+                content_type: kind.mime().to_string(),
+                bytes,
+            });
+        }
+    }
+    (apply_embeds(html, &cids), images)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,5 +418,105 @@ mod tests {
     fn rejects_svg_and_empty() {
         assert!(validate_image("file", b"<svg xmlns='http://www.w3.org/2000/svg'/>").is_err());
         assert!(validate_image("file", b"").is_err());
+    }
+
+    const A: &str = "0123456789abcdef0123456789abcdef.jpg";
+    const B: &str = "fedcba9876543210fedcba9876543210.png";
+
+    #[test]
+    fn embed_names_only_take_marked_media_library_images() {
+        let html = format!(
+            r#"<img data-embed src="https://m.example/uploads/media/{A}" alt="a">
+               <img src="https://m.example/uploads/media/{B}">
+               <IMG SRC='/uploads/media/{B}' DATA-EMBED>
+               <img data-embed src="https://elsewhere.example/banner.jpg">
+               <img data-embed src="/uploads/media/../secret.jpg">
+               <img data-embed-x src="/uploads/media/{A}">
+               <img data-embed src="/uploads/media/{A}">"#
+        );
+        assert_eq!(embed_names(&html), vec![A.to_string(), B.to_string()]);
+    }
+
+    #[test]
+    fn apply_embeds_rewrites_known_files_and_drops_the_marker() {
+        let cids = std::collections::HashMap::from([(A.to_string(), "c1@mailer".to_string())]);
+        let html = format!(
+            r#"<img data-embed src="https://m.example/uploads/media/{A}" alt="a"><img src='/uploads/media/{B}' data-embed/><img src="x.png" data-embed>"#
+        );
+        assert_eq!(
+            apply_embeds(&html, &cids),
+            format!(
+                r#"<img src="cid:c1@mailer" alt="a"><img src='/uploads/media/{B}'/><img src="x.png">"#
+            )
+        );
+        // Unmarked images are left exactly as they were.
+        let plain = format!(r#"<p>Hi</p><img src="/uploads/media/{A}" width="560">"#);
+        assert_eq!(apply_embeds(&plain, &cids), plain);
+    }
+
+    /// Only the brand's own files are carried; the rest stay linked.
+    #[tokio::test]
+    async fn db_embed_images_carries_own_files_only() {
+        let Some(db) = crate::database::test_db().await else {
+            return;
+        };
+        let tag = crate::utils::crypto::random_hex(4);
+        let brand = |n: &str| crate::database::entities::apps::ActiveModel {
+            app_name: Set(Some(format!("{n}-{tag}"))),
+            ..Default::default()
+        };
+        let ours = brand("ours").insert(&db).await.unwrap();
+        let theirs = brand("theirs").insert(&db).await.unwrap();
+        let dir = std::env::temp_dir().join(format!("mailer-embed-{tag}"));
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
+        let mut names = Vec::new();
+        for (app, kind) in [(ours.id, ImageKind::Jpeg), (theirs.id, ImageKind::Jpeg)] {
+            let name = store(dir.to_str().unwrap(), "media", kind, &jpeg)
+                .await
+                .unwrap();
+            media_assets::ActiveModel {
+                app: Set(app),
+                stored_name: Set(name.clone()),
+                filename: Set("banner.jpg".into()),
+                created_at: Set(0),
+                ..Default::default()
+            }
+            .insert(&db)
+            .await
+            .unwrap();
+            names.push(name);
+        }
+        let html = format!(
+            r#"<img data-embed src="https://m.example/uploads/media/{}"><img data-embed src="https://m.example/uploads/media/{}">"#,
+            names[0], names[1]
+        );
+        let (out, images) = embed_images(&db, ours.id, dir.to_str().unwrap(), &html).await;
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].content_type, "image/jpeg");
+        assert_eq!(images[0].bytes, jpeg);
+        assert!(out.contains(&format!(r#"src="cid:{}""#, images[0].content_id)));
+        assert!(out.contains(&format!("/uploads/media/{}", names[1])));
+        assert!(!out.contains("data-embed"));
+
+        // A file listed in the library but missing on disk stays linked.
+        tokio::fs::remove_file(dir.join("media").join(&names[0]))
+            .await
+            .unwrap();
+        let (out, images) = embed_images(&db, ours.id, dir.to_str().unwrap(), &html).await;
+        assert!(images.is_empty());
+        assert!(out.contains(&format!("/uploads/media/{}", names[0])));
+
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        for id in [ours.id, theirs.id] {
+            media_assets::Entity::delete_many()
+                .filter(media_assets::Column::App.eq(id))
+                .exec(&db)
+                .await
+                .unwrap();
+            crate::database::entities::apps::Entity::delete_by_id(id)
+                .exec(&db)
+                .await
+                .unwrap();
+        }
     }
 }

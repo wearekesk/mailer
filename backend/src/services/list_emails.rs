@@ -45,6 +45,7 @@ async fn dispatch(
     subscriber: &subscribers::Model,
     subject: String,
     html: String,
+    inline_images: Vec<crate::services::mailer::InlineImage>,
 ) -> AppResult<()> {
     let to_email = match subscriber.email.clone() {
         Some(e) if !e.is_empty() => e,
@@ -74,6 +75,7 @@ async fn dispatch(
         html,
         plain: String::new(),
         attachments: Vec::new(),
+        inline_images,
         ..Default::default()
     };
 
@@ -147,7 +149,14 @@ pub async fn send_confirmation(
     let subject = render(&subject_template, &ctx);
     let html = render(&body_with_link, &ctx);
 
-    dispatch(db, brand.as_ref(), subscriber, subject, html).await
+    let (html, inline_images) = crate::services::media::embed_images(
+        db,
+        brand_id,
+        &crate::utils::config::uploads_dir_from_env(),
+        &html,
+    )
+    .await;
+    dispatch(db, brand.as_ref(), subscriber, subject, html, inline_images).await
 }
 
 /// Send the thank-you / welcome email (only if the list has it enabled).
@@ -178,7 +187,14 @@ pub async fn send_thank_you(
     let subject = render(&subject_template, &ctx);
     let html = render(&body_template, &ctx);
 
-    dispatch(db, brand.as_ref(), subscriber, subject, html).await
+    let (html, inline_images) = crate::services::media::embed_images(
+        db,
+        brand_id,
+        &crate::utils::config::uploads_dir_from_env(),
+        &html,
+    )
+    .await;
+    dispatch(db, brand.as_ref(), subscriber, subject, html, inline_images).await
 }
 
 /// Send the goodbye email (only if the list has it enabled).
@@ -209,7 +225,14 @@ pub async fn send_goodbye(
     let subject = render(&subject_template, &ctx);
     let html = render(&body_template, &ctx);
 
-    dispatch(db, brand.as_ref(), subscriber, subject, html).await
+    let (html, inline_images) = crate::services::media::embed_images(
+        db,
+        brand_id,
+        &crate::utils::config::uploads_dir_from_env(),
+        &html,
+    )
+    .await;
+    dispatch(db, brand.as_ref(), subscriber, subject, html, inline_images).await
 }
 
 #[cfg(test)]

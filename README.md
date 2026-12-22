@@ -30,6 +30,11 @@ and a Model Context Protocol (MCP) server for AI agents.
   `{{ subscriber.name | default: "there" }}`, `{{ links.unsubscribe }}`,
   `{% if subscriber.segments contains "…" %}`. The legacy `[Name]`-style tags
   still render. Templates are validated on save.
+- **Inline images:** in a list's confirmation, thank-you and goodbye emails,
+  `<img data-embed src="…/uploads/media/<file>">` carries that media-library
+  image inside the message (`multipart/related`, `cid:`), so it shows without
+  the reader loading remote images. Only the brand's own files are embedded,
+  up to 5 images and 10 MB per email; anything else stays linked.
 - **Sending:** per brand, through SMTP or the **Amazon SES API** (SESv2), with
   message tags. One click sets up the SES configuration set, SNS topic and
   subscription. Delivery, bounce, complaint and reject events are attributed
