@@ -82,14 +82,39 @@ impl ServerHandler for MailerMcpServer {
     }
 }
 
+/// Host names the MCP endpoint answers on: the ones rmcp allows by default
+/// (loopback, for local development) plus the hosts of `APP_URL` and
+/// `FRONTEND_URL`. rmcp refuses any other `Host` header with 403 as a guard
+/// against DNS rebinding, so without the public host no remote client can
+/// connect.
+fn allowed_hosts(app_url: &str, frontend_url: Option<&str>) -> Vec<String> {
+    let mut hosts = StreamableHttpServerConfig::default().allowed_hosts;
+    for url in [Some(app_url), frontend_url].into_iter().flatten() {
+        let Some(host) = url::Url::parse(url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+        else {
+            continue;
+        };
+        if !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    hosts
+}
+
 /// Streamable-HTTP MCP service (sessions kept in memory).
 pub fn create_mcp_service(
     state: AppState,
 ) -> StreamableHttpService<MailerMcpServer, LocalSessionManager> {
+    let config = StreamableHttpServerConfig::default().with_allowed_hosts(allowed_hosts(
+        &state.config.app_url,
+        state.config.frontend_url.as_deref(),
+    ));
     StreamableHttpService::new(
         move || Ok(MailerMcpServer::new(state.clone())),
         Arc::new(LocalSessionManager::default()),
-        StreamableHttpServerConfig::default(),
+        config,
     )
 }
 
@@ -151,5 +176,34 @@ impl<E: poem::Endpoint> poem::Endpoint for ApiKeyAuthEndpoint<E> {
                     .finish())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::allowed_hosts;
+
+    #[test]
+    fn public_hosts_are_allowed_next_to_loopback() {
+        let hosts = allowed_hosts(
+            "https://links.example.com",
+            Some("https://app.example.com:8443/"),
+        );
+        assert!(hosts.iter().any(|h| h == "localhost"));
+        assert!(hosts.iter().any(|h| h == "links.example.com"));
+        assert!(hosts.iter().any(|h| h == "app.example.com"));
+    }
+
+    #[test]
+    fn same_or_unparsable_urls_add_nothing_twice() {
+        let base = allowed_hosts("http://localhost:8080", None).len();
+        assert_eq!(
+            allowed_hosts("http://localhost:8080", Some("not a url")).len(),
+            base
+        );
+        assert_eq!(
+            allowed_hosts("https://a.example", Some("https://a.example")).len(),
+            base + 1
+        );
     }
 }
